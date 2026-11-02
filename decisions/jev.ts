@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { extractText, getDocumentProxy } from 'unpdf';
 import type { Actor } from '../accounts/accounts.ts';
+import { createApproval } from '../approvals/approvals.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { sourceOf, type Extraction, type Storage } from '../extraction/extract.ts';
 import type { RouteResult, Router } from '../ingestion/pipeline.ts';
@@ -48,7 +49,7 @@ export const defaultJev = (): Jev => ({ client: restClient(), threshold: JEV_CON
 export type Kind = 'routing' | 'risk_tier' | 'confidence';
 export type Decision =
   | { ok: true; label: string; confidence: number; predictionId: string }
-  | { ok: false; reason: string; unavailable?: boolean; predictionId?: string; confidence?: number };
+  | { ok: false; reason: string; unavailable?: boolean; predictionId?: string; confidence?: number; label?: string };
 
 // One typed decision. For a choice, confidence is Jev's confidence in the chosen option; for a
 // yes/no it is the probability of yes. The state is whatever the caller passes, so callers keep it
@@ -82,8 +83,23 @@ export async function decide(a: Actor, jev: Jev, kind: Kind, q: JevQuestion, sta
   await a.dal.insert('jev_predictions', { id: predictionId, kind, question: q.instructions, state, label, confidence, answer, model, sdk_version: SDK_VERSION });
   const low = confidence < threshold;
   await audit(low ? 'jev.low_confidence' : 'jev.decision', { answer, label, confidence, threshold, predictionId }, model);
-  if (low) return { ok: false, reason: `Jev was not sure enough (${confidence.toFixed(2)} for "${label}", needs ${threshold}), so a person decides.`, predictionId, confidence };
+  if (low) return { ok: false, reason: `Jev was not sure enough (${confidence.toFixed(2)} for "${label}", needs ${threshold}), so a person decides.`, predictionId, confidence, label };
   return { ok: true, label, confidence, predictionId };
+}
+
+// When Jev cannot decide (outage, not sure enough), a person decides through an approval card, not a
+// side channel. The card shows why, and Jev's best guess when it had one. Nothing proceeds until it is decided.
+async function needsPersonCard(
+  a: Actor, workflowId: string, step: string, stepType: 'route' | 'extract', d: Extract<Decision, { ok: false }>,
+  c: { change: string; before: unknown; source: { type: string; ref: string; link: string } },
+): Promise<string> {
+  return createApproval(a.dal, {
+    workflowId, step, stepType, createdBy: 'system:jev',
+    proposal: {
+      change: `${c.change} ${d.reason}`, before: c.before, after: d.label ?? null, source: c.source,
+      confidence: { score: d.confidence ?? 'pending', reason: d.reason }, suggested_action: 'edit',
+    },
+  });
 }
 
 // --- Routing -------------------------------------------------------------------------------
@@ -98,14 +114,22 @@ const EXCERPT = 1500;
 
 // State sent to Jev for routing: document type, file name, attachment count, and the first
 // 1500 characters of text (if the type has text). Nothing else.
-export function jevRouter(a: Actor, st: Storage, jev: Jev, extraLabels: Record<string, string> = {}): Router {
+// With a workflowId, an item Jev cannot route becomes an approval card for a person.
+export function jevRouter(a: Actor, st: Storage, jev: Jev, extraLabels: Record<string, string> = {}, workflowId?: string): Router {
   return async (item): Promise<RouteResult> => {
     const [doc] = await a.dal.find<{ type: string; file_path: string }>('source_documents', { id: item.documentId });
     const { text } = sourceOf(doc, await readFile(join(st.root, doc.file_path)));
     const d = await decide(a, jev, 'routing', {
       type: 'choice', instructions: 'What kind of incoming item is this?', criteria: { ...ROUTE_LABELS, ...extraLabels },
     }, { document_type: item.type, filename: item.filename, attachments: item.attachmentIds.length, text: text?.slice(0, EXCERPT) });
-    return d.ok ? { routed: true, label: d.label, confidence: d.confidence } : { routed: false, reason: d.reason };
+    if (d.ok) return { routed: true, label: d.label, confidence: d.confidence };
+    if (workflowId) {
+      await needsPersonCard(a, workflowId, 'route_item', 'route', d, {
+        change: `Where should ${item.filename} go?`, before: null,
+        source: { type: 'document', ref: `source_document:${item.documentId}`, link: `/sources/${item.documentId}` },
+      });
+    }
+    return { routed: false, reason: d.reason };
   };
 }
 
@@ -129,7 +153,7 @@ export const classifyRisk = (a: Actor, jev: Jev, item: RiskItem) =>
 // has text). PDF text is read with unpdf; images have no text to show Jev yet, so their fields stay
 // 'pending' for a person (scanned PDFs the same).
 // Fields below the threshold, unscored, or hit by an outage are returned in `needsHuman` with a reason.
-export async function scoreExtraction(a: Actor, st: Storage, jev: Jev, documentId: string): Promise<{ scored: number; needsHuman: { field: string; reason: string }[] }> {
+export async function scoreExtraction(a: Actor, st: Storage, jev: Jev, documentId: string, workflowId?: string): Promise<{ scored: number; needsHuman: { field: string; reason: string }[] }> {
   const [doc] = await a.dal.find<{ type: string; file_path: string; extracted_content: Extraction | null }>('source_documents', { id: documentId });
   const ex = doc?.extracted_content;
   const out = { scored: 0, needsHuman: [] as { field: string; reason: string }[] };
@@ -155,6 +179,12 @@ export async function scoreExtraction(a: Actor, st: Storage, jev: Jev, documentI
     }
   }
   await a.dal.update('source_documents', { extracted_content: ex }, { id: documentId });
+  if (out.needsHuman.length && workflowId) {
+    await needsPersonCard(a, workflowId, 'check_fields', 'extract', { ok: false, reason: out.needsHuman.map((n) => `${n.field}: ${n.reason}`).join(' ') }, {
+      change: 'Some values from this document could not be checked.', before: null,
+      source: { type: 'document', ref: `source_document:${documentId}`, link: `/sources/${documentId}` },
+    });
+  }
   if (out.needsHuman.length) await appendAudit(a.dal, { actor: 'system', action: 'document.needs_human', entity: `source_document:${documentId}`, after: out, source: `source_document:${documentId}` });
   return out;
 }
