@@ -16,6 +16,34 @@ const TABLES: Record<string, string[]> = {
   role_offers: ['id', 'profile_id', 'role', 'offered_by', 'expires_at', 'accepted_at'],
   sessions: ['id', 'profile_id', 'mfa_verified', 'last_seen', 'revoked'],
   assignments: ['id', 'profile_id', 'kind', 'ref'],
+  organisations: ['id', 'country', 'plan', 'languages', 'settings', 'approval_rules', 'dpa_status'],
+  delegations: ['id', 'delegator_id', 'delegate_id', 'expires_at', 'revoked_at'],
+  counterparties: ['id', 'type', 'name', 'terms'],
+  prices: ['id', 'counterparty_id', 'item', 'value', 'currency', 'unit', 'valid_from', 'valid_to', 'source_reference'],
+  price_changes: ['id', 'price_id', 'previous_value', 'new_value', 'detected_at', 'source', 'status'],
+  order_confirmations: ['id', 'order_reference', 'quote_reference', 'price_used', 'confirmed_price', 'unit', 'quantity', 'valid_from', 'valid_to', 'status', 'source'],
+  quotes: ['id', 'client_id', 'items', 'margin', 'status'],
+  glossary_entries: ['id', 'term', 'meaning', 'language', 'origin', 'status', 'proposed_by', 'reviewed_by', 'source_reference'],
+  source_documents: ['id', 'type', 'filename', 'parent_id', 'file_path', 'extracted_content', 'content_hash', 'received_at'],
+  workflows: ['id', 'name', 'active_version_id', 'approval_mode'],
+  workflow_versions: ['id', 'workflow_id', 'version', 'definition', 'created_by', 'approved_by', 'status'],
+  runs: ['id', 'workflow_version_id', 'trigger', 'steps', 'status', 'outputs'],
+  approvals: [
+    'id', 'kind', 'run_id', 'workflow_id', 'workflow_version_id', 'step', 'step_type', 'proposal', 'payload',
+    'deadline', 'escalate_to', 'status', 'escalated_at', 'decided_by', 'decision', 'reason', 'edited_after', 'decided_at',
+    'via_delegation', 'applied_at', 'created_by', 'model_version', 'prompt_version',
+  ],
+  auto_approval_rules: ['id', 'workflow_id', 'step_type', 'counterparty_id', 'min_value', 'max_value', 'enabled'],
+  strategy_recommendations: ['id', 'evidence', 'recommendation', 'approval_id', 'status'],
+  observations: ['id', 'workflow_version_id', 'issue_type', 'explanation', 'proposed_fix', 'status'],
+  integration_connections: ['id', 'provider', 'scopes', 'status'],
+  memory_items: [
+    'id', 'type', 'entity_key', 'field', 'value', 'unit', 'currency', 'valid_from', 'valid_to', 'trust_level',
+    'risk_tier', 'source_reference', 'author', 'status', 'supersedes_id', 'approved_by', 'training_eligible', 'consent_ref',
+  ],
+  correction_events: ['id', 'memory_item_id', 'old_value', 'new_value', 'reason_code', 'note', 'actor', 'affected_outputs'],
+  jev_predictions: ['id', 'kind', 'question', 'state', 'label', 'confidence', 'answer', 'model', 'sdk_version', 'human_label'],
+  // dataset_snapshots and model_registry are schema only until Stage C: not reachable from the DAL.
   audit_log: [
     'actor', 'action', 'entity', 'before', 'after', 'source',
     'model_version', 'prompt_version', 'workflow_version',
@@ -24,6 +52,9 @@ const TABLES: Record<string, string[]> = {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Row = Record<string, unknown>;
+
+// Objects and arrays go in as jsonb; dates and primitives pass through.
+const param = (v: unknown) => (v !== null && typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v);
 
 export class TenantDal {
   constructor(readonly db: Queryable, readonly tenantId: string) {
@@ -50,7 +81,7 @@ export class TenantDal {
   async insert(table: string, row: Row): Promise<void> {
     const keys = Object.keys(row);
     this.cols(table, keys);
-    const vals = keys.map((k) => (row[k] !== null && typeof row[k] === 'object' ? JSON.stringify(row[k]) : row[k]));
+    const vals = keys.map((k) => param(row[k]));
     await this.db.query(
       `INSERT INTO ${table} (tenant_id, ${keys.join(', ')}) VALUES ($1, ${keys.map((_, i) => `$${i + 2}`).join(', ')})`,
       [this.tenantId, ...vals],
@@ -66,7 +97,7 @@ export class TenantDal {
       `UPDATE ${table} SET ${sk.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE tenant_id = $1 AND ${wk
         .map((k, i) => `${k} = $${i + 2 + sk.length}`)
         .join(' AND ')} RETURNING 1`,
-      [this.tenantId, ...sk.map((k) => set[k]), ...wk.map((k) => where[k])],
+      [this.tenantId, ...sk.map((k) => param(set[k])), ...wk.map((k) => where[k])],
     );
     return r.rows.length;
   }

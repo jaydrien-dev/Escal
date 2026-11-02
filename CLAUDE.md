@@ -12,7 +12,8 @@ If this file, `spec.md`, or `master.md` conflict, stop and ask. Do not resolve t
 - Build the full product in the spec except accounting and HR, which are DEFERRED (spec sections 3.4 and 6.3). Accounting and HR code may exist only behind feature flags that are OFF. Do not build accounting or HR features beyond scaffolding.
 - Agents to build: ops, sales/quoting, admin, customer service, marketing, strategy, and the builder (creator and observer).
 - Released rough. Polish can wait. Guardrails cannot.
-- Rate and price watching is not a built-in Ops behaviour (spec D24). It exists only as a workflow the builder created and a customer approved. Do not build a standing rate watcher.
+- Price watching is not a built-in Ops behaviour (spec D24). It exists only as a workflow the builder created and a customer approved. Do not build a standing price watcher.
+- **Horizontal product (spec D28).** No vertical-specific features, wording, field names, templates, fixtures, or sector rules, in code, tests, docs, or UI. Use generic terms (supplier, client, item, order, price). Industry differences come from the tenant glossary and customer-defined workflows. Before finishing a session, grep for industry terms and remove any you find.
 
 ## Non-negotiables
 - **Approval by default.** Auto-approval is off unless explicitly enabled per workflow, step, and counterparty.

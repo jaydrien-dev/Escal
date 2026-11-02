@@ -1,0 +1,92 @@
+[
+  {
+    "counterparty": {
+      "value": "Supplier Alpha",
+      "location": "line 7"
+    },
+    "item": {
+      "value": "WIDGET-A",
+      "location": "line 7"
+    },
+    "value": {
+      "value": 4.2,
+      "location": "line 7"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "line 7"
+    },
+    "valid_from": {
+      "value": "2026-11-02",
+      "location": "line 6"
+    },
+    "valid_to": {
+      "value": "2026-11-15",
+      "location": "line 6"
+    },
+    "unit": {
+      "value": "per unit",
+      "location": "line 6"
+    }
+  },
+  {
+    "counterparty": {
+      "value": "Supplier Bravo",
+      "location": "line 8"
+    },
+    "item": {
+      "value": "WIDGET-A",
+      "location": "line 8"
+    },
+    "value": {
+      "value": 4.55,
+      "location": "line 8"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "line 8"
+    },
+    "valid_from": {
+      "value": "2026-11-02",
+      "location": "line 6"
+    },
+    "valid_to": {
+      "value": "2026-11-15",
+      "location": "line 6"
+    },
+    "unit": {
+      "value": "per unit",
+      "location": "line 6"
+    }
+  },
+  {
+    "counterparty": {
+      "value": "Supplier Charlie",
+      "location": "line 9"
+    },
+    "item": {
+      "value": "WIDGET-B",
+      "location": "line 9"
+    },
+    "value": {
+      "value": 5.1,
+      "location": "line 9"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "line 9"
+    },
+    "valid_from": {
+      "value": "2026-11-02",
+      "location": "line 6"
+    },
+    "valid_to": {
+      "value": "2026-11-15",
+      "location": "line 6"
+    },
+    "unit": {
+      "value": "per unit",
+      "location": "line 6"
+    }
+  }
+]

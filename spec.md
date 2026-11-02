@@ -24,9 +24,9 @@ Markers used throughout:
 
 ## 1. Vision
 
-A Polsia-style platform for **middlemen in Asia**, for businesses that already exist: freight forwarders, advertising agencies, trading companies, sourcing agents, distributors, and 3PLs. Where Polsia starts a new business from an idea, this platform runs the workflows of a business that already has suppliers, customers, staff, and money flowing through it. Every consequential action goes through an approval step.
+A Polsia-style platform for **middlemen in Asia**, for businesses that already exist, in any industry. Where Polsia starts a new business from an idea, this platform runs the workflows of a business that already has suppliers, customers, staff, and money flowing through it. Every consequential action goes through an approval step.
 
-**Scope:** the platform covers the whole middleman workflow, from enquiry to confirmed booking and customer update. Supplier price and rate changes are one input to that workflow, not the product on their own.
+**Scope:** the platform covers the whole middleman workflow, from enquiry to confirmed order and customer update. Supplier price changes are one input to that workflow, not the product on their own.
 
 Customers already run their businesses. The platform gives them:
 
@@ -54,14 +54,14 @@ Customers already run their businesses. The platform gives them:
 
 Observed in the founder's family businesses; to be validated with outside middlemen.
 
-- **Changing inputs:** supplier and buyer prices change often (for example, airline rates) and arrive by email, portal, WhatsApp, or phone.
+- **Changing inputs:** supplier and buyer prices change often (for example, a supplier's price list) and arrive by email, portal, WhatsApp, or phone.
 - **Manual re-keying:** staff copy each change into spreadsheets, causing delay and errors.
-- **Cost of errors:** a wrong rate or price means a wrong quote and lost margin. Errors are found late.
+- **Cost of errors:** a wrong price means a wrong quote and lost margin. Errors are found late.
 - **Overloaded staff:** too few people for the workload, and hiring is hard.
 - **Unreliable process:** knowledge sits in people's heads. Turnover and inconsistent handling cause mistakes. Owners don't trust others' work.
 - **Language barrier:** some staff are more comfortable in Bahasa Malaysia, Mandarin, or non-native English.
 - **Phone-heavy sales:** the person quoting is also on the phone, so quoting breaks down.
-- **Booking confirmations (FFA)** must match the quote and rate used. Mismatches are found after the fact.
+- **Order confirmations** must match the quote and price used. Mismatches are found after the fact.
 
 ---
 
@@ -69,33 +69,19 @@ Observed in the founder's family businesses; to be validated with outside middle
 
 ### 3.0 Who counts as a middleman (eligibility)
 
-A business is in scope if it **buys capacity, rates, or stock from someone else and resells it with a margin that changes when the supplier's price changes.**
+A business is in scope if it **buys capacity, prices, or stock from someone else and resells it with a margin that changes when the supplier's price changes.**
 
-Businesses that sell only their own time or expertise (clinics, law firms, accountants, consultancies, salons, trades) are **out of scope**.
+Businesses that sell only their own time or expertise are **out of scope**.
 
-**In scope:**
-- Advertising, marketing, creative, PR, and digital agencies that buy media, production, or freelance work and resell it to clients
-- Staffing and manpower agencies that buy candidate or labour rates and resell them
-- Travel agencies and tour operators that buy flights, hotels, and tickets
-- Freight forwarders, customs brokers, and 3PLs
-- Insurance and financial brokers that place products from carriers
-- Sourcing and procurement agents that buy from factories and resell to buyers
-- Event and AV production firms that subcontract venues and equipment
-- Property agents and brokers that earn commissions on others' listings
+The product is **horizontal**. It does not target an industry, and no industry is named. Any business that passes the test above is a customer.
 
-**Out of scope:** clinics, law firms, accountants, consultancies, salons, and trades.
+Eligibility decides who the product is for.
 
-Eligibility decides who the product is for. Priority (section 3.1) decides which segment to build for first.
+### 3.1 No vertical focus
 
-### 3.1 Segments
+The product, its wording, its data fields, its templates, its fixtures, and its sector rules contain nothing specific to one industry (D28). Differences between customers are handled by what the customer defines: the tenant glossary, the workflows the builder creates for them, and their own counterparties and items.
 
-| Segment | Example pain | Priority |
-|---|---|---|
-| Freight forwarders and customs brokers | Airline and carrier rate changes, quoting, booking confirmations | First |
-| Advertising agencies | Media rate changes, quoting, client follow-up | First |
-| Trading and sourcing agents | Supplier price changes, buyer quotes, margin | Second |
-| Distributors | Price list changes, customer quotes | Second |
-| 3PLs and warehousing | Rate cards, storage and handling charges | Third |
+Priority between customers is decided by the pains common to all middlemen: changing supplier prices, manual re-keying, quoting errors, supplier confirmations that do not match the quote, and staff overload (section 2).
 
 ### 3.2 Buyers and users
 
@@ -115,7 +101,7 @@ Eligibility decides who the product is for. Priority (section 3.1) decides which
 **Deferred (not in the current build):**
 - **Accounting:** invoice drafting, reconciliation, payment follow-up, and e-invoicing submission. Reason: tax consequences of errors; needs accountant validation first.
 - **HR:** leave, onboarding, and policy Q&A. Reason: sensitive personal data; needs a written data-handling policy first.
-- **Portal capture:** reading airline or carrier portals directly. Reason: feasibility unknown **[VERIFY]**.
+- **Portal capture:** reading supplier portals directly. Reason: feasibility unknown **[VERIFY]**.
 
 **Not targets:**
 - Technical companies and software teams.
@@ -129,7 +115,7 @@ Eligibility decides who the product is for. Priority (section 3.1) decides which
 ## 4. Product principles
 
 1. **Approval by default.** Any action that changes a record, sends information to a third party, or touches money-related data needs approval, unless the customer has explicitly enabled auto-approval for a specific rule.
-2. **Every value has a source.** Each rate, price, or number links to the email, document, screenshot, or message it came from.
+2. **Every value has a source.** Each price or number links to the email, document, screenshot, or message it came from.
 3. **Plain language, no code.** Customers never see code. They see plain-English descriptions, step diagrams, and change diffs.
 4. **Uncertainty goes to a human.** Low-confidence results route to a person, with the reason shown.
 5. **Reversible by default.** Versioning and one-click rollback for every workflow.
@@ -178,7 +164,7 @@ Observer (builder): watches all runs and proposes fixes
 - **Agents:** departmental agents (section 6), the builder (section 7), and the strategy agent (section 6.1).
 - **Workflow engine:** executes only validated, active workflow versions. Deterministic steps and agent steps both allowed; agents act only inside an active workflow.
 - **Approval gate and audit log:** section 9.
-- **Data store:** per-tenant isolated storage for source documents, rate history, workflow definitions, runs, approvals, and audit events.
+- **Data store:** per-tenant isolated storage for source documents, price history, workflow definitions, runs, approvals, and audit events.
 - **Integrations:** least-privilege connectors (section 13).
 - **Internal ops console:** for our team to support customers. Not visible to customers. Access is logged.
 
@@ -194,19 +180,19 @@ Each agent has a defined scope, memory limited to its tenant, a list of allowed 
 
 | Agent | Responsibilities | Allowed without approval (default) | Key risks |
 |---|---|---|---|
-| **Ops** | FFA (booking confirmation) checks against the quote and rate used; booking and shipment status | Read, extract, compare, draft | Wrong rate applied; stale rate used; FFA mismatch missed |
-| **Sales / quoting** | Enquiry intake; quote drafting from current rates; margin check against the tenant's threshold; follow-up drafts | Read, draft | Quote sent with wrong margin; wrong customer |
+| **Ops** | Order confirmation checks against the quote and price used; order status | Read, extract, compare, draft | Wrong price applied; stale price used; order confirmation mismatch missed |
+| **Sales / quoting** | Enquiry intake; quote drafting from current prices; margin check against the tenant's threshold; follow-up drafts | Read, draft | Quote sent with wrong margin; wrong customer |
 | **Admin** | Document checks; filing; reminders; deadline tracking; scheduling | Read, draft, internal reminders | Missed deadline; wrong document filed |
 | **Customer service** | Inbound message triage; reply drafts; FAQ answers drawn only from the tenant's own knowledge base | Read, draft, internal tagging | Wrong promise made to a client |
 | **Marketing** | Campaign briefs; content drafts; lead follow-up drafts | Read, draft. No sends. | Off-brand or non-compliant content |
 | **Builder** | Creates and edits workflows from plain-language requests; observes all workflows (section 7) | Draft workflows only | See section 7.6 |
 
-**Rate watching is not an Ops built-in (D24).** Watching a supplier's rates or prices for changes exists only when a customer asks the builder to create it. The result is an ordinary workflow: planned in plain English, sandbox-tested, approved, and versioned like any other. Its trigger, "detected rate change" (section 8.1), is available to builder-created workflows only. Ops does not run it by default, and no rate-watch code path runs unless an active, approved workflow includes it.
+**Price watching is not an Ops built-in (D24).** Watching a supplier's prices for changes exists only when a customer asks the builder to create it. The result is an ordinary workflow: planned in plain English, sandbox-tested, approved, and versioned like any other. Its trigger, "detected price change" (section 8.1), is available to builder-created workflows only. Ops does not run it by default, and no price-watch code path runs unless an active, approved workflow includes it.
 
 ### 6.1 Strategy agent
 
-- **Reads:** rate history, margin trends, quote win and loss, KPIs, and workflow performance across departments.
-- **Produces:** recommendations, such as "this carrier's rates moved up 8% in three weeks; three quotes are now below margin," and draft workflow proposals.
+- **Reads:** price history, margin trends, quote win and loss, KPIs, and workflow performance across departments.
+- **Produces:** recommendations, such as "this supplier's prices moved up 8% in three weeks; three quotes are now below margin," and draft workflow proposals.
 - **Cannot act directly.** Every recommendation is an approval item. Accepting one can create a draft workflow, which then follows the normal builder path.
 - **Scope:** one tenant at a time. No cross-tenant analysis, and no benchmarking data shared between customers.
 
@@ -268,7 +254,7 @@ The builder has two roles: it **creates** workflows from plain-language requests
 
 ### 7.1 Creating a workflow
 
-1. **Request:** "Whenever a carrier changes their rates, check the email, update our rate sheet, and tell me if any quote is now below margin."
+1. **Request:** "Whenever a supplier changes their prices, check the email, update our price sheet, and tell me if any quote is now below margin."
 2. **Plan view:** plain-language summary: what triggers it, what data it reads, what it changes, what needs approval, and what it will not do.
 3. **Diagram:** a simple step-by-step flow, each step labelled in plain words.
 4. **Test run:** runs on synthetic or past data in a sandbox and shows the results.
@@ -324,7 +310,7 @@ For each issue, the builder explains the problem in plain language and proposes 
 
 ### 8.1 Components
 
-- **Trigger:** new email, incoming WhatsApp message, schedule, detected rate change, threshold breach (for example, margin below the tenant's set level), or manual start.
+- **Trigger:** new email, incoming WhatsApp message, schedule, detected price change, threshold breach (for example, margin below the tenant's set level), or manual start.
 - **Steps:** extract, lookup, compare, compute, draft, route (via Jev), request approval, act, notify, log.
 - **Per step:** type, inputs, outputs, failure behaviour, and approver role where relevant.
 - **Approval gates:** who approves, what they see, and timeout behaviour (escalate to a manager; never auto-approve by default).
@@ -428,11 +414,11 @@ For each issue, the builder explains the problem in plain language and proposes 
 | Organisation | id, name, country, plan, languages, settings, approval rules, DPA status |
 | Profile | id, name, work email, phone, preferred language, status, notice and consent record |
 | Membership | id, profile, organisation, role (admin or employee), status, assigned workflows and steps, delegation |
-| Counterparty | id, type (carrier, supplier, client, airline), name, terms |
-| Rate or price | id, counterparty, lane or product, value, currency, valid-from, valid-to, source reference |
-| Rate change | id, previous value, new value, detected at, source, status |
-| Booking confirmation (FFA) | id, booking reference, quote reference, rate used, confirmed rate, status, source |
-| Quote | id, client, items, margin, status, approvals |
+| Counterparty | id, type (supplier, client), name, terms |
+| Price | id, counterparty, item, value, currency, unit (what the value is per), valid-from, valid-to, source reference |
+| Price change | id, previous value, new value, detected at, source, status |
+| Order confirmation | id, order reference, quote reference, price used, confirmed price, status, source |
+| Quote | id, client, items (each: the supplier price it is built on, the markup, and the price quoted to the client), margin, status, approvals |
 | Source document | id, type, original file, extracted content, content hash, received at |
 | Workflow | id, tenant, name, active version |
 | Workflow version | id, workflow, definition, created by, approved by, status |
@@ -463,10 +449,10 @@ For each issue, the builder explains the problem in plain language and proposes 
 
 ### 11.3 Accuracy standards
 
-- Start with a labelled test set of **200 or more** real examples, including hard cases: amendments, mid-validity changes, PDF attachments, screenshots, multi-airline emails, and mixed-language messages.
+- Start with a labelled test set of **200 or more** real examples, including hard cases: amendments, mid-validity changes, PDF attachments, screenshots, multi-supplier emails, and mixed-language messages.
 - Labels are set by someone other than the system's builder.
 - Report precision, recall, error types, and how often the system flags its own uncertainty.
-- Launch thresholds **[OPEN: set with design partners]**. Example: zero critical errors on the test set, and a stated maximum rate for minor errors.
+- Launch thresholds **[OPEN: set with design partners]**. Example: zero critical errors on the test set, and a stated maximum price for minor errors.
 
 ---
 
@@ -477,7 +463,7 @@ Shared memory holds what the agents know about the business. Employees upload do
 ### 11A.1 Types and access
 
 - **Documents:** originals with a content hash. Any employee can upload (D22). Visibility follows roles, so restricted documents such as pricing or HR files are visible only to the roles allowed to see them.
-- **Facts:** structured values with an entity key (counterparty, lane or product, field), value, currency, and validity dates.
+- **Facts:** structured values with an entity key (counterparty, item, field), value, currency, and validity dates.
 - **Observations:** notes agents write during tasks. Always labelled as proposals.
 
 ### 11A.2 Trust levels
@@ -490,7 +476,7 @@ Shared memory holds what the agents know about the business. Employees upload do
 
 Every new or changed memory item gets a risk tier from a fixed list of field types:
 
-- **Money:** rates, prices, margins, surcharges
+- **Money:** prices, margins, surcharges
 - **Commitments:** validity dates, payment terms, delivery promises
 - **Identity:** client and supplier names, contact details, bank details
 - **General:** notes, preferences, SOP text
@@ -512,7 +498,7 @@ Jev classifies items. It never decides on its own that a value is true. Truth co
 - A corrected fact is superseded, not overwritten. The old version stays in history.
 
 **Updates**
-- A new document or fact with the same entity key (for example, the same carrier and lane) proposes to supersede the current version. The user confirms.
+- A new document or fact with the same entity key (for example, the same supplier and item) proposes to supersede the current version. The user confirms.
 - If the new item's validity starts before the current one's, the system flags it as a conflict.
 - Two conflicting items from different employees create a conflict item in the Inbox. Nothing is picked silently.
 
@@ -617,8 +603,7 @@ Jev classifies items. It never decides on its own that a value is true. Truth co
 
 ### 14.4 Sector rules
 
-- Freight and customs: document and record requirements by country **[VERIFY]**.
-- Advertising: rules on claims and data use on ad platforms **[VERIFY]**.
+- Rules specific to a customer's industry are the customer's to set. None are built into the product. Any needed later is a **[VERIFY]** item.
 
 ---
 
@@ -662,21 +647,21 @@ Jev classifies items. It never decides on its own that a value is true. Truth co
 
 ### 16.1 Design partners
 
-- Founder's father's freight company
-- Founder's mother's advertising agency
+- Founder's father's business
+- Founder's mother's business
 - Written terms covering data use, feedback, pricing, exit, and confidentiality **[OPEN: draft agreement]**
 - Treat partners as customers, not test subjects. Have outsiders check their results.
 
 ### 16.2 Next customers
 
-- 10 to 15 middleman interviews across at least three segments.
+- 10 to 15 middleman interviews across at least three kinds of business.
 - 3 to 5 paid pilots once design partners are stable.
 - Referrals from design partners.
 
 ### 16.3 Channels
 
 - Accountants, who recommend tools to small businesses
-- Industry associations (freight, advertising, trading)
+- Industry associations
 - WhatsApp and LinkedIn communities for SME owners
 - Referrals
 
@@ -743,13 +728,13 @@ Exit: both partners use it weekly for 30 days; measurable reduction in re-keying
 |---|---|
 | M0 | Scaffold, tenancy, feature flags (all off by default), append-only audit storage, cross-tenant test |
 | M1 | Data model, approval service, approval cards, audit events with version tracking |
-| M2 | Ingestion (email, PDF, Excel, images); extraction with source references; tenant glossary; FFA extraction and checks |
+| M2 | Ingestion (email, PDF, Excel, images); extraction with source references; tenant glossary; order confirmation extraction and checks |
 | M3 | Jev decision layer: typed routing, confidence logging, low-confidence escalation |
 | M4 | Departmental agents: ops, sales, admin, customer service, marketing; strategy agent (recommendations only) |
 | M5 | Workflow engine; builder (creation path): plan view, diagram, sandbox test, versioning, rollback |
 | M6 | Builder as observer: issue detection, plain-language explanations, draft fixes requiring approval |
 | M7 | Evaluation harness: extraction accuracy, Jev calibration, rubric-based checks for generated drafts |
-| M8 | Web app: approval queue, cards, rate history, audit viewer, workflow views, builder chat, department dashboards, early-version labels, English strings with BM and Mandarin keys |
+| M8 | Web app: approval queue, cards, price history, audit viewer, workflow views, builder chat, department dashboards, early-version labels, English strings with BM and Mandarin keys |
 | M9 | Integrations: email, Google Drive and Sheets export; WhatsApp behind a flag |
 | M10 | Release readiness: onboarding flow, error reporting, runbook, rollback drill, PILOT_CHECKLIST.md (human sign-offs, none marked done by the build) |
 
@@ -762,7 +747,7 @@ Exit: both partners use it weekly for 30 days; measurable reduction in re-keying
 | Level | Behaviour | Typical use |
 |---|---|---|
 | 0 | Suggest only; no action | Starting point for new workflows |
-| 1 | Drafts every action; human approves each one | Quotes, client messages, rate changes |
+| 1 | Drafts every action; human approves each one | Quotes, client messages, price changes |
 | 2 | Auto-approves low-risk, defined actions, with undo | Internal reminders and updates |
 | 3 | Acts within defined limits; reports afterwards | Mature, stable, high-accuracy workflows |
 
@@ -813,11 +798,11 @@ Exit: both partners use it weekly for 30 days; measurable reduction in re-keying
 1. Which country is first after Malaysia, and in what order?
 2. Which accounting systems do Malaysian SMEs use most? **[DEFERRED, VERIFY]**
 3. What is the exact PDPA scope for model providers, and what consent wording is needed? **[VERIFY]**
-4. Current e-invoicing requirements and timelines for the target segments? **[DEFERRED, VERIFY]**
+4. Current e-invoicing requirements and timelines for the target customers **[DEFERRED, VERIFY]**
 5. Pricing model: A, B, or C? Target margins?
 6. Launch accuracy thresholds for extraction and quoting?
 7. Which WhatsApp access route is viable (API terms, costs)?
-8. Is portal capture technically feasible for target airlines and carriers? **[DEFERRED]**
+8. Is portal capture technically feasible for target suppliers' portals? **[DEFERRED]**
 9. Who signs off on labels for accuracy testing?
 10. Co-founder: yes or no, and for which role?
 11. Audit log retention period?
@@ -848,24 +833,25 @@ Exit: both partners use it weekly for 30 days; measurable reduction in re-keying
 | D15 | Account model: organisation, profile, and membership; roles are admin and employee; at least one active admin always | Decided | 31 Oct 2026 |
 | D16 | Recommend two admins per organisation; product warns when there is only one | Proposed | 31 Oct 2026 |
 | D17 | Sign-in is email and password to start, with MFA for admins; SSO later | Decided | 31 Oct 2026 |
-| D18 | Positioning: a Polsia-style platform for middlemen in Asia, for existing businesses, with approvals. Scope is the whole middleman workflow, with rate changes as one input, not the lead product | Decided | 31 Oct 2026 |
-| D19 | Eligibility: a business is a middleman if it buys capacity, rates, or stock and resells with a margin that changes with supplier prices. Service businesses that sell only their own time are out of scope. Segment list in section 3.0 approved | Decided | 31 Oct 2026 |
+| D18 | Positioning: a Polsia-style platform for middlemen in Asia, for existing businesses, with approvals. Scope is the whole middleman workflow, with price changes as one input, not the lead product | Decided | 31 Oct 2026 |
+| D19 | Eligibility: a business is a middleman if it buys capacity, prices, or stock and resells with a margin that changes with supplier prices. Service businesses that sell only their own time are out of scope. The industry list in section 3.0 was removed under D28 | Decided | 31 Oct 2026 |
 | D20 | Onboarding and strategy workspace: one chat, a status-based business diagram on the right, resumable sessions. Replaces a multi-step wizard (section 6.4) | Decided | 31 Oct 2026 |
 | D21 | Idea-to-business is a Stage D feature. Discovery runs in the background and nothing is built without a human go decision | Decided | 31 Oct 2026 |
 | D22 | Shared memory: any employee can upload documents. Jev assigns a risk tier to each memory item. Money, commitments, and identity always need approval | Decided | 1 Nov 2026 |
 | D23 | Corrections supersede facts, never overwrite them. Past outputs affected by a correction are listed in the Inbox for a human decision | Decided | 1 Nov 2026 |
-| D24 | Rate and price watching is not a built-in Ops behaviour. It exists only when the builder creates it as a workflow through the normal plan, test, and approval path | Decided | 1 Nov 2026 |
+| D24 | Price watching is not a built-in Ops behaviour. It exists only when the builder creates it as a workflow through the normal plan, test, and approval path | Decided | 1 Nov 2026 |
 | D25 | Provisional product name: Escal. Trademark, company-register, and domain checks are still pending before any external use | Decided (provisional) | 1 Nov 2026 |
 | D26 | Route generation tasks to different models by difficulty to cut API cost. Difficulty is a Jev typed decision. A tier serves a task only after it passes the evaluation harness for that task. Until decided, `claude-sonnet-5-5` only (standing rule 4) | Proposed | 1 Nov 2026 |
 | D27 | Long-term goal: a per-organisation model trained from consented, approved memory, delivered to the customer after review. Built no earlier than Stage C; memory schema carries the training fields now (section 11A.6) | Proposed | 1 Nov 2026 |
+| D28 | The product is horizontal: no vertical-specific features, wording, fields, templates, fixtures, segment priorities, or sector rules anywhere (spec, master.md, code). Replaces the industry list and segment table that D19 referred to | Decided | 2 Nov 2026 |
 
 ---
 
 ## Appendix A: Glossary
 
 - **Middleman:** a business between a supplier and a buyer, earning margin on the difference.
-- **Rate change:** a change to a supplier's price or rate (for example, an airline's freight rate).
-- **FFA:** booking confirmation. Checked against the quote and rate used.
+- **Price change:** a change to a supplier's price (for example, a supplier's updated price list).
+- **Order confirmation:** a supplier's confirmation of an order. Checked against the quote and price used.
 - **Design partner:** an early customer who gives feedback and tests the product under agreed terms.
 - **Decision model (Jev):** a model that returns a typed answer and a probability, not free text.
 - **Approval gate:** a checkpoint where a named person must approve before an action happens.

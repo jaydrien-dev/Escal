@@ -55,8 +55,9 @@
 13. **No real customer data.** Use `fixtures/synthetic/` and `fixtures/labelled/`. Real data is gated by spec section 17.2 and is not allowed in this build.
 14. **No secrets in code.** Use environment variables and a committed `.env.example`.
 15. **Every user-facing screen shows an "early version" label.** UI text is written in English first, with keys for Bahasa Malaysia (ms) and Mandarin (zh).
-16. **No built-in rate watching (spec D24).** Rate and price watching exists only as a workflow the builder created and a customer approved. No agent runs it by default.
+16. **No built-in price watching (spec D24).** Price watching exists only as a workflow the builder created and a customer approved. No agent runs it by default.
 17. **Stop and ask** on any item in "Open decisions" below, and on any `[VERIFY]`, `[OPEN]`, or `[DEFERRED]` item that blocks work. Do not guess legal, tax, pricing, or threshold values.
+18. **Horizontal product (spec D28).** Nothing industry-specific in code, tests, fixtures, docs, or UI. Use generic terms: supplier, client, item, order, price.
 
 ---
 
@@ -174,10 +175,10 @@ These need a founder decision. If a session needs one, it records a placeholder 
 
 **Build:**
 - Ingest `.eml` (with attachments), PDF, Excel (`.xlsx`), images, and pasted plain text. Store each original with a SHA-256 content hash. Deduplicate by hash.
-- Extract rate and price values into the canonical schema. Each field carries a source location (page, cell, or line).
+- Extract price values into the canonical schema. Each field carries a source location (page, cell, or line).
 - Reject any extracted value that has no source reference.
 - Tenant glossary: human-entered entries apply directly. Agent-proposed entries go to a review queue and are never applied automatically.
-- FFA (booking confirmation): extract the booking, compare it with the quote and the rate used, and create an approval request for any mismatch.
+- Order confirmation: extract the order, compare it with the quote and the price used, and create an approval request for any mismatch.
 - Extraction assist uses `claude-sonnet-5-5`. Per-field confidence scores come from the Jev module (Session 4). Until then, mark confidence as `pending` and do not route on it.
 - Route incoming items through a routing interface that Session 4 fills in. Do not route with an LLM.
 
@@ -187,9 +188,9 @@ These need a founder decision. If a session needs one, it records a placeholder 
 - [ ] Each synthetic fixture type ingests end to end.
 - [ ] Ingesting the same file twice stores it once (hash test).
 - [ ] A value with no source reference fails validation (test).
-- [ ] An FFA mismatch creates an approval request (test).
+- [ ] An order confirmation mismatch creates an approval request (test).
 - [ ] An agent-proposed glossary entry is not applied until a human approves it (test).
-- [ ] `fixtures/synthetic/` contains a case for each hard case: amendment, mid-validity change, PDF attachment, screenshot, multi-airline email, and mixed-language message. All synthetic.
+- [ ] `fixtures/synthetic/` contains a case for each hard case: amendment, mid-validity change, PDF attachment, screenshot, multi-supplier email, and mixed-language message. All synthetic.
 
 **Handoff:** `docs/handoff/S3.md`
 
@@ -205,7 +206,7 @@ These need a founder decision. If a session needs one, it records a placeholder 
 
 **Build:**
 - One typed Jev module. Every call goes through it.
-- Decisions it serves: routing (FFA, enquiry, document, other; a builder-created workflow may add its own labels); memory risk tier (money, commitments, identity, general); confidence scoring for extracted fields.
+- Decisions it serves: routing (order confirmation, enquiry, document, other; a builder-created workflow may add its own labels); memory risk tier (money, commitments, identity, general); confidence scoring for extracted fields.
 - Log every call to the audit log: question, state, answer, confidence, and model or SDK version. Keep the state minimal, and document which fields it contains.
 - Confidence below the threshold (config, TBD) routes to a human with the reason shown.
 - Jev outage or timeout: stop the workflow and route to a human. No LLM substitution.
@@ -293,8 +294,8 @@ These need a founder decision. If a session needs one, it records a placeholder 
 **Read first:** CLAUDE.md; spec.md sections 6 (all), 5.2, 9.1.
 
 **Build:** five agents. Each may read, extract, compare, and draft. Any write, send, or record change goes through the approval gate.
-- **Ops:** FFA checks; booking and shipment status. Do not build rate watching here. It is a builder template only (spec D24, standing rule 16).
-- **Sales:** enquiry intake; quote drafts from current rates (verified facts preferred; employee-provided facts labelled); margin check against the tenant's threshold. Quotes stay drafts until approved.
+- **Ops:** order confirmation checks; order status. Do not build price watching here. It is a builder template only (spec D24, standing rule 16).
+- **Sales:** enquiry intake; quote drafts from current prices (verified facts preferred; employee-provided facts labelled); margin check against the tenant's threshold. Quotes stay drafts until approved.
 - **Admin:** document checks; filing proposals; internal reminders; deadline tracking. No external sends.
 - **Customer service:** message triage; reply drafts; answers drawn only from the tenant's knowledge base, with a citation to the memory item used. If the answer is not in the knowledge base, say so.
 - **Marketing:** campaign briefs and content drafts. No sends.
@@ -319,7 +320,7 @@ These need a founder decision. If a session needs one, it records a placeholder 
 **Read first:** CLAUDE.md; spec.md sections 6.1, 6.4 (all), 6.2; decisions D11, D20, D21; the brainstorm rules (strategy agent is a grounded brainstorm partner, unverified ideas labelled).
 
 **Build:**
-- Strategy agent: reads rate history, margin trends, quote win and loss, KPIs, and workflow performance for one tenant only. Outputs are approval items. It cannot act directly.
+- Strategy agent: reads price history, margin trends, quote win and loss, KPIs, and workflow performance for one tenant only. Outputs are approval items. It cannot act directly.
 - Brainstorm mode: every idea is labelled **Unverified** until evidence is attached. Ground ideas in tenant data where possible.
 - Business diagram: nodes are departments and workflows, each with one status (Idea, Researched, Proposed, Approved, Active, Paused). Only Active nodes run. Each node links to its evidence. Edits create drafts.
 - Strategy chat (text only in this session). Saved state. The user can leave and return to the same state.
@@ -375,9 +376,9 @@ For each issue: a plain-English explanation and a proposed fix as a **new draft 
 
 **Build:**
 - Runner over `fixtures/labelled/` (synthetic until Stage B). Reports extraction precision, recall, and error counts by type.
-- Critical fields: rate, currency, lane, validity dates. Report precision for each.
+- Critical fields: price, currency, unit, item, validity dates. Report precision for each.
 - Jev calibration: compare predicted confidence with observed accuracy, in buckets.
-- Hard cases included: amendments, mid-validity changes, PDF attachments, screenshots, multi-airline emails, mixed-language messages.
+- Hard cases included: amendments, mid-validity changes, PDF attachments, screenshots, multi-supplier emails, mixed-language messages.
 - `config/thresholds.json` with every value set to `TBD`. The build fails when a critical-field precision falls below its threshold. For tests, use a separate test-only config with a low threshold. Do not put test values into `thresholds.json`.
 - For generated outputs (quotes, replies, campaigns, strategy notes): a rubric file and a human-label template. No LLM-only grader.
 
@@ -410,7 +411,7 @@ For each issue: a plain-English explanation and a proposed fix as a **new draft 
 **Out of scope:** keyboard shortcuts, dark mode, the Chat, Business, and Settings content (Session 12).
 
 **Done when:**
-- [ ] A tester can approve an FFA mismatch item from the Inbox and open its audit trail, without seeing code.
+- [ ] A tester can approve an order confirmation mismatch item from the Inbox and open its audit trail, without seeing code.
 - [ ] A contrast test checks every text and background token pair in the Ledger file against WCAG AA.
 - [ ] A key-completeness test checks en, ms, and zh.
 - [ ] Layouts are tested at 375px and 1280px wide.

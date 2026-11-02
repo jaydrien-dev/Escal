@@ -1,0 +1,31 @@
+From: prices@supplier-agent.example.test
+To: ops@buyer.example.test
+Subject: Supplier Delta price sheet
+Date: Mon, 02 Nov 2026 09:00:00 +0800
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="BOUNDARY1"
+
+--BOUNDARY1
+Content-Type: text/plain; charset=utf-8
+
+Please see the attached price sheet.
+
+--BOUNDARY1
+Content-Type: application/pdf; name="price-sheet.pdf"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="price-sheet.pdf"
+
+JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2Jq
+CjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2Jq
+CjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIg
+NzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4g
+Pj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAxNDIgPj4Kc3RyZWFtCkJUIC9GMSAxMiBU
+ZiA1MCA3NTAgVGQgMTYgVEwgKFByaWNlIHNoZWV0IC0gU3VwcGxpZXIgRGVsdGEpIFRqIFQqIChX
+SURHRVQtRCAzLjgwIFVTRCBwZXIgdW5pdCkgVGogVCogKFZhbGlkIDIwMjYtMTEtMDEgdG8gMjAy
+Ni0xMS0zMCkgVGogVCogRVQKZW5kc3RyZWFtCmVuZG9iago1IDAgb2JqCjw8IC9UeXBlIC9Gb250
+IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSA+PgplbmRvYmoKeHJlZgowIDYK
+MDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAg
+biAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDA0MzQgMDAw
+MDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo1MDQKJSVF
+T0YK
+--BOUNDARY1--

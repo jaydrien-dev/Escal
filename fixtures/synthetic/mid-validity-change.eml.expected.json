@@ -1,0 +1,50 @@
+[
+  {
+    "counterparty": {
+      "value": "Supplier Bravo",
+      "location": "line 6"
+    },
+    "item": {
+      "value": "WIDGET-A",
+      "location": "line 6"
+    },
+    "value": {
+      "value": 4.55,
+      "location": "line 6"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "line 6"
+    },
+    "valid_to": {
+      "value": "2026-11-09",
+      "location": "line 6"
+    }
+  },
+  {
+    "counterparty": {
+      "value": "Supplier Bravo",
+      "location": "line 7"
+    },
+    "item": {
+      "value": "WIDGET-A",
+      "location": "line 7"
+    },
+    "value": {
+      "value": 4.9,
+      "location": "line 7"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "line 7"
+    },
+    "valid_from": {
+      "value": "2026-11-10",
+      "location": "line 7"
+    },
+    "valid_to": {
+      "value": "2026-11-30",
+      "location": "line 7"
+    }
+  }
+]

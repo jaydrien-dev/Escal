@@ -1,0 +1,32 @@
+[
+  {
+    "counterparty": {
+      "value": "Supplier Alpha",
+      "location": "line 6"
+    },
+    "item": {
+      "value": "WIDGET-A",
+      "location": "line 6"
+    },
+    "value": {
+      "value": 4.35,
+      "location": "line 6"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "line 6"
+    },
+    "valid_from": {
+      "value": "2026-11-05",
+      "location": "line 7"
+    },
+    "valid_to": {
+      "value": "2026-11-15",
+      "location": "line 7"
+    },
+    "unit": {
+      "value": "per unit",
+      "location": "line 6"
+    }
+  }
+]

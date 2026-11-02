@@ -1,32 +1,12 @@
 import { expect, test } from 'vitest';
 import {
   acceptInvite, acceptRoleOffer, adminWarning, assign, authenticate, changeRole, CONFIG, confirmMfa, invite, login,
-  logout, logoutEverywhere, reinstate, signUp, startMfa, suspend, visibleAssignments, type Actor,
+  logout, logoutEverywhere, reinstate, signUp, startMfa, suspend, visibleAssignments,
 } from '../accounts/accounts.ts';
 import { totpNow } from '../accounts/crypto.ts';
 import { listAudit } from '../audit/audit.ts';
-import { asOwner, appDb } from './helpers.ts';
+import { addMember, appDb, asOwner, consent, org, PW } from './helpers.ts';
 
-const PW = 'correct horse battery';
-const consent = true;
-
-type Db = Awaited<ReturnType<typeof appDb>>;
-
-// An organisation whose admin has MFA on and a verified session.
-async function org(db: Db, email = 'a@x.test') {
-  const { tenantId, profileId } = await signUp(db, { orgName: 'Org', name: 'Admin', email, password: PW, consent });
-  let actor = await authenticate(db, await login(db, email, PW));
-  const secret = await startMfa(actor);
-  await confirmMfa(actor, totpNow(secret));
-  actor = await authenticate(db, await login(db, email, PW, totpNow(secret)));
-  return { tenantId, profileId, actor, secret };
-}
-
-async function addMember(db: Db, admin: Actor, email: string, role: 'admin' | 'employee') {
-  const token = await invite(admin, email, role);
-  const { profileId } = await acceptInvite(db, token, { name: email, password: PW, consent });
-  return { profileId, token: await login(db, email, PW) };
-}
 
 test('last admin cannot be removed, suspended or demoted: service layer', async () => {
   const db = await appDb();

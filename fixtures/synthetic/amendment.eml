@@ -1,0 +1,10 @@
+From: prices@supplier-agent.example.test
+To: ops@buyer.example.test
+Subject: AMENDMENT: Supplier Alpha WIDGET-A (replaces prices of 2026-11-02)
+Date: Mon, 02 Nov 2026 09:00:00 +0800
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi team,
+Please amend the earlier price. Supplier Alpha WIDGET-A is now 4.35 USD per unit, not 4.20.
+Valid from 2026-11-05 to 2026-11-15.

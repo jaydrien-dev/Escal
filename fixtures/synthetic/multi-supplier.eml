@@ -1,0 +1,13 @@
+From: prices@supplier-agent.example.test
+To: ops@buyer.example.test
+Subject: Weekly supplier prices, 2026-11-02
+Date: Mon, 02 Nov 2026 09:00:00 +0800
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi team,
+Prices per unit valid 2026-11-02 to 2026-11-15:
+Supplier Alpha WIDGET-A 4.20 USD
+Supplier Bravo WIDGET-A 4.55 USD
+Supplier Charlie WIDGET-B 5.10 USD
+Regards

@@ -1,0 +1,38 @@
+[
+  {
+    "item": {
+      "value": "WIDGET-A",
+      "location": "line 6"
+    },
+    "value": {
+      "value": 800,
+      "location": "line 6"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "line 6"
+    },
+    "valid_to": {
+      "value": "2026-12-31",
+      "location": "line 6"
+    }
+  },
+  {
+    "item": {
+      "value": "WIDGET-B",
+      "location": "line 7"
+    },
+    "value": {
+      "value": 950,
+      "location": "line 7"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "line 7"
+    },
+    "valid_to": {
+      "value": "2027-01-15",
+      "location": "line 7"
+    }
+  }
+]

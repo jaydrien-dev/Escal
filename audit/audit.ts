@@ -14,6 +14,6 @@ export interface AuditEvent {
 
 // Append only. There is deliberately no update or delete function.
 export const appendAudit = (dal: TenantDal, e: AuditEvent) =>
-  dal.insert('audit_log', { before: null, after: null, ...e });
+  dal.insert('audit_log', { before: null, after: null, ...Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined)) });
 
 export const listAudit = (dal: TenantDal) => dal.find('audit_log');

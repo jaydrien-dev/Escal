@@ -1,0 +1,3 @@
+Supplier Alpha quote for you:
+WIDGET-A 4.20 USD/unit
+valid till 2026-11-15

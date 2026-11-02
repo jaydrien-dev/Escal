@@ -1,0 +1,156 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Actor } from '../accounts/accounts.ts';
+import { appendAudit } from '../audit/audit.ts';
+import { sourceOf, type Extraction, type Storage } from '../extraction/extract.ts';
+import type { RouteResult, Router } from '../ingestion/pipeline.ts';
+
+// The only place a typed decision is made (spec 4 principle 8, D8, D9). Every call goes through
+// `decide`. There is no fallback: if Jev cannot answer, a person decides. Nothing in this file may
+// call a language model.
+
+export const JEV_CONFIG = {
+  // Founder, 2 Nov 2026: below 0.70 a decision goes to a person. One value for every decision kind for now;
+  // to be revisited with the calibration report (Session 10). Null means not set: nothing is decided.
+  confidenceThreshold: 0.7 as number | null,
+  timeoutMs: 10_000,
+  model: process.env.JEV_MODEL ?? 'jev-latest', // alias; the answering model is stored with each call
+  baseUrl: 'https://api.typesafe.ai',
+};
+export const SDK_VERSION = 'rest/v1/systemone (docs.typesafe.ai/api, read 2026-11-02; JS SDK @typesafe-ai/sdk 0.7.0 not used)';
+
+export type JevQuestion =
+  | { type: 'choice'; instructions: string; criteria: Record<string, string> }
+  | { type: 'noul'; instructions: string };
+export interface JevResponse { model: string; answers: Record<string, Record<string, unknown>> }
+export interface JevClient { call(state: unknown, questions: Record<string, JevQuestion>): Promise<JevResponse> }
+export interface Jev { client: JevClient; threshold: number | null }
+
+export function restClient(apiKey = process.env.TYPESAFE_API_KEY, c = JEV_CONFIG): JevClient {
+  return {
+    async call(state, questions) {
+      if (!apiKey) throw new Error('TYPESAFE_API_KEY is not set');
+      const res = await fetch(`${c.baseUrl}/v1/systemone`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model: c.model, state, questions }),
+        signal: AbortSignal.timeout(c.timeoutMs),
+      });
+      if (!res.ok) throw new Error(`Jev returned ${res.status}`);
+      return (await res.json()) as JevResponse;
+    },
+  };
+}
+export const defaultJev = (): Jev => ({ client: restClient(), threshold: JEV_CONFIG.confidenceThreshold });
+
+export type Kind = 'routing' | 'risk_tier' | 'confidence';
+export type Decision =
+  | { ok: true; label: string; confidence: number; predictionId: string }
+  | { ok: false; reason: string; unavailable?: boolean; predictionId?: string; confidence?: number };
+
+// One typed decision. For a choice, confidence is Jev's confidence in the chosen option; for a
+// yes/no it is the probability of yes. The state is whatever the caller passes, so callers keep it
+// minimal; it is logged as given. Every outcome is audited, including outages.
+export async function decide(a: Actor, jev: Jev, kind: Kind, q: JevQuestion, state: unknown): Promise<Decision> {
+  const audit = (action: string, after: Record<string, unknown>, model = JEV_CONFIG.model) =>
+    appendAudit(a.dal, { actor: 'system', action, entity: `jev:${kind}`, after: { question: q.instructions, state, ...after }, model_version: `${model} / ${SDK_VERSION}` });
+  const { threshold } = jev;
+  if (threshold === null) {
+    const reason = 'The confidence threshold is not set, so a person decides.';
+    await audit('jev.not_configured', { reason });
+    return { ok: false, reason };
+  }
+  let model: string, answer: Record<string, unknown>, label: string, confidence: number;
+  try {
+    const r = await jev.client.call(state, { q });
+    model = r.model; answer = r.answers?.q;
+    if (q.type === 'choice') {
+      label = answer.choice as string; confidence = answer.confidence as number;
+      if (!(label in q.criteria)) throw new Error('answer is not one of the options');
+    } else {
+      confidence = answer.noul as number; label = confidence >= 0.5 ? 'yes' : 'no';
+    }
+    if (typeof confidence !== 'number' || !(confidence >= 0 && confidence <= 1)) throw new Error('answer has no valid confidence');
+  } catch (e) {
+    const reason = `Jev is unavailable (${e instanceof Error ? e.message : String(e)}), so a person decides.`;
+    await audit('jev.unavailable', { reason });
+    return { ok: false, reason, unavailable: true };
+  }
+  const predictionId = randomUUID();
+  await a.dal.insert('jev_predictions', { id: predictionId, kind, question: q.instructions, state, label, confidence, answer, model, sdk_version: SDK_VERSION });
+  const low = confidence < threshold;
+  await audit(low ? 'jev.low_confidence' : 'jev.decision', { answer, label, confidence, threshold, predictionId }, model);
+  if (low) return { ok: false, reason: `Jev was not sure enough (${confidence.toFixed(2)} for "${label}", needs ${threshold}), so a person decides.`, predictionId, confidence };
+  return { ok: true, label, confidence, predictionId };
+}
+
+// --- Routing -------------------------------------------------------------------------------
+
+export const ROUTE_LABELS: Record<string, string> = {
+  order_confirmation: 'A supplier confirming an order that was placed',
+  enquiry: 'A question or request from a client or supplier',
+  document: 'A document sent for filing or its prices, with no request in it',
+  other: 'Anything else',
+};
+const EXCERPT = 1500;
+
+// State sent to Jev for routing: document type, file name, attachment count, and the first
+// 1500 characters of text (if the type has text). Nothing else.
+export function jevRouter(a: Actor, st: Storage, jev: Jev, extraLabels: Record<string, string> = {}): Router {
+  return async (item): Promise<RouteResult> => {
+    const [doc] = await a.dal.find<{ type: string; file_path: string }>('source_documents', { id: item.documentId });
+    const { text } = sourceOf(doc, await readFile(join(st.root, doc.file_path)));
+    const d = await decide(a, jev, 'routing', {
+      type: 'choice', instructions: 'What kind of incoming item is this?', criteria: { ...ROUTE_LABELS, ...extraLabels },
+    }, { document_type: item.type, filename: item.filename, attachments: item.attachmentIds.length, text: text?.slice(0, EXCERPT) });
+    return d.ok ? { routed: true, label: d.label, confidence: d.confidence } : { routed: false, reason: d.reason };
+  };
+}
+
+// --- Memory risk tier (used by Session 5) ----------------------------------------------------
+
+export const RISK_TIERS: Record<string, string> = {
+  money: 'A price, cost, fee, payment amount or any other sum of money',
+  commitments: 'A promise or obligation: a delivery date, a quantity, an agreed term, a deadline',
+  identity: 'Who someone or some company is: a name, legal details, bank details, contact details',
+  general: 'Anything else',
+};
+export interface RiskItem { type: string; entity_key?: string; field?: string; value?: unknown; unit?: string; currency?: string }
+
+export const classifyRisk = (a: Actor, jev: Jev, item: RiskItem) =>
+  decide(a, jev, 'risk_tier', { type: 'choice', instructions: 'Which kind of information is this memory item?', criteria: RISK_TIERS }, item);
+
+// --- Confidence scoring for extracted fields ---------------------------------------------------
+
+// Asks Jev, for each field, how likely it is that the document really says that value at the cited
+// place. State per field: field name, value, location, and the cited line or cell (if the document
+// has text). PDFs and images have no text to show Jev yet, so their fields stay 'pending' for a person.
+// Fields below the threshold, unscored, or hit by an outage are returned in `needsHuman` with a reason.
+export async function scoreExtraction(a: Actor, st: Storage, jev: Jev, documentId: string): Promise<{ scored: number; needsHuman: { field: string; reason: string }[] }> {
+  const [doc] = await a.dal.find<{ type: string; file_path: string; extracted_content: Extraction | null }>('source_documents', { id: documentId });
+  const ex = doc?.extracted_content;
+  const out = { scored: 0, needsHuman: [] as { field: string; reason: string }[] };
+  if (!ex || ex.status !== 'extracted') return out;
+  const { src } = sourceOf(doc, await readFile(join(st.root, doc.file_path)));
+  let down: string | undefined;
+  for (const rec of ex.records) {
+    for (const [name, f] of Object.entries(rec.fields)) {
+      const loc = f.source.location;
+      const n = loc.match(/line (\d+)/)?.[1];
+      const excerpt = src.cells ? src.cells.get(loc) : n ? src.lines?.[Number(n) - 1] : undefined;
+      if (down || excerpt === undefined) {
+        out.needsHuman.push({ field: name, reason: down ?? 'Jev cannot read this part of the document yet.' });
+        continue;
+      }
+      const d = await decide(a, jev, 'confidence', {
+        type: 'noul', instructions: 'Does the excerpt state that this field has exactly this value?',
+      }, { field: name, value: f.value, location: loc, excerpt });
+      if (d.ok || d.confidence !== undefined) { f.confidence = { score: d.confidence!, reason: d.ok ? 'Scored by Jev.' : d.reason }; out.scored++; }
+      if (!d.ok) { out.needsHuman.push({ field: name, reason: d.reason }); if (d.unavailable || d.reason.includes('not set')) down = d.reason; }
+    }
+  }
+  await a.dal.update('source_documents', { extracted_content: ex }, { id: documentId });
+  if (out.needsHuman.length) await appendAudit(a.dal, { actor: 'system', action: 'document.needs_human', entity: `source_document:${documentId}`, after: out, source: `source_document:${documentId}` });
+  return out;
+}

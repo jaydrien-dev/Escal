@@ -1,0 +1,46 @@
+[
+  {
+    "counterparty": {
+      "value": "Supplier Alpha",
+      "location": "Prices!A2"
+    },
+    "item": {
+      "value": "WIDGET-B",
+      "location": "Prices!B2"
+    },
+    "value": {
+      "value": 1250.5,
+      "location": "Prices!C2"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "Prices!D2"
+    },
+    "valid_from": {
+      "value": "2026-11-01",
+      "location": "Prices!E2"
+    }
+  },
+  {
+    "counterparty": {
+      "value": "Supplier Bravo",
+      "location": "Prices!A3"
+    },
+    "item": {
+      "value": "WIDGET-C",
+      "location": "Prices!B3"
+    },
+    "value": {
+      "value": 980,
+      "location": "Prices!C3"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "Prices!D3"
+    },
+    "valid_from": {
+      "value": "2026-11-01",
+      "location": "Prices!E3"
+    }
+  }
+]

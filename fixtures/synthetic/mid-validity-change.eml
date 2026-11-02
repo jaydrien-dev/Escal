@@ -1,0 +1,10 @@
+From: prices@supplier-agent.example.test
+To: ops@buyer.example.test
+Subject: Supplier Bravo price change during validity
+Date: Mon, 02 Nov 2026 09:00:00 +0800
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi team,
+Supplier Bravo WIDGET-A: 4.55 USD until 2026-11-09,
+then 4.90 USD from 2026-11-10 to 2026-11-30.

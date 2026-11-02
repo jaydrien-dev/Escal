@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["tenancy", "audit", "accounts","config", "tests"]
+  "include": ["tenancy", "audit", "accounts", "approvals", "config", "decisions","extraction", "ingestion", "fixtures", "tests"]
 }

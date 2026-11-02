@@ -17,3 +17,37 @@
 - Last-admin rule: service check plus a Postgres trigger on `memberships` and `profiles`, serialised by an advisory lock per organisation.
 - Invite expiry (72 h) and idle timeout (30 min) are placeholders in `CONFIG`; both TBD for the founder.
 - Promotion to admin is an accepted offer (founder, spec 9A.3.2); suspended profiles are reinstated by an admin (founder).
+- Composite `(tenant_id, id)` foreign keys on the main entities: a row cannot reference another tenant's row even by mistake.
+- Approval cards are built from stored columns plus a `proposal` jsonb; the builder rejects any proposal without exactly the spec 9.1 fields and a real source.
+- Mode changes are approval items (`kind = mode_change`); a Postgres trigger refuses a mode change without an approved, unspent request decided by an admin. Delegates cannot decide them.
+- Exception-only mode cannot be requested while `APPROVAL_CONFIG.exceptionOnlyMinAccuracy` is null (threshold TBD, founder). Tests set a value only to exercise the path.
+- Auto-approval rules: `enabled` has `CHECK (enabled = false)` and the app role has SELECT only. A later session must drop the CHECK on purpose.
+- `dataset_snapshots` and `model_registry` exist with no grants and are not in the DAL whitelist (schema only until Stage C).
+- Test timeout 30 s (`vitest.config.ts`): argon2id plus PGlite startup exceeded the 5 s default under load.
+- Edit decision (founder): approves with the approver's value in `approvals.edited_after`; the original proposal is kept. Delegations can be revoked by the delegator or an admin.
+- Founder confirmed: approving needs both workflow and step type assigned; a sole admin may approve their own mode change.
+- Founder: exception-only mode unlocks at 99% measured accuracy (`exceptionOnlyMinAccuracy`); delegations have no length cap; default approval deadline 24 h (placeholder, `defaultDeadlineHours`).
+- Founder: a workflow is accurate when its output was approved and executed without anyone fixing it. `workflowAccuracy` = approved-unedited / decided; not yet wired into the mode gate (needs a minimum sample size).
+- Founder: exception-only mode needs 99% accuracy over at least 100 decided approvals (all time for now). The accuracy is computed from approvals, not supplied by the requester, and is rechecked when an admin approves.
+- Extraction assist is an interface (`Assist`); the real one calls `claude-sonnet-5-5` on the Messages API with `fetch`, so no SDK dependency. Tests use a stub that replays fixture files.
+- No PDF or OCR library: PDFs and images go to the model as document/image blocks. `.xlsx` and `.eml` are read by ~60 lines each on `node:zlib`/`Buffer` instead of a dependency.
+- Source location formats: `line N` (text and email, counting the From/Subject/Date header lines), `Sheet!A1` (xlsx), `page N[, line M]` (pdf), `image[, line M]`. A location that does not exist is rejected. For text and xlsx, a number or id must appear at the cited place.
+- Extraction results are stored on `source_documents.extracted_content` (the only updatable column there). They are candidates: nothing is written to `prices` until a workflow proposes it and a person approves.
+- Originals are stored at `<tenant_id>/<sha256><ext>` under a storage root (local disk for now). Dedupe is per tenant by hash; an attachment identical to an existing document is that document.
+- Routing is a `Router` function type; the default `pendingRouter` sends everything to a person, and so does a router that throws (no LLM fallback).
+- Glossary: agent entries are `proposed`; a CHECK refuses `active` without a reviewer; the app role can only update `status` and `reviewed_by`.
+- Order confirmation check: a quote line is `{item, price_id, cost, sell}` (supplier price it was built on, and the marked-up price quoted to the customer; margin = sell - cost). Mismatch = confirmed price differs from the quote cost or the price on file, currency or unit differs, or the quote, its line, or the price is missing. The approval shows the margin before and after. One approval per order, step type `compare`. How markup is calculated is left to quoting (Sales session).
+
+- Prices have a `unit` (what the value is per, as written: per unit, per hour, ...). Optional on extraction; compared when both sides have one. "Rate" is not used for a price (horizontal product, D28); `rate` remains only for ratios such as accuracy.
+- Glossary editing: any employee by default; an admin can restrict adding and reviewing to admins with the organisation setting `settings.glossary_edit = admin_only` (audited).
+- Order confirmation check also compares quantity and validity dates against the quote line (mismatch when both are present and differ). Payment and delivery terms (from the supplier's `terms`) and fields the confirmation does not state are notes on the approval card, not mismatches. Comparison is exact, no tolerance (a tolerance is a threshold for the founder to set). Dates must be YYYY-MM-DD.
+- Labelled test set: see `docs/labelling-plan.md`. Nothing is labelled; real data is gated by spec 17.2.
+
+- Jev (TypeSafe, docs.typesafe.ai/api, read 2026-11-02): `POST https://api.typesafe.ai/v1/systemone`, `Authorization: Bearer $TYPESAFE_API_KEY`. Request `{model, state, questions}`; each question is `{type, instructions, criteria?}` with type `choice` (criteria = option -> description; answer has `choice`, `confidence`, `probabilities`), `noul` (yes/no; answer is the probability of yes), `score`, or `box` (images, needs a danger-zone header; not used). Errors: 400/422. No timeout or rate limit is documented. Pricing: input tokens billed, output tokens currently free (docs note, may change).
+- Jev SDK: `@typesafe-ai/sdk` 0.7.0 exists (Node 22+). Not used: the module calls the REST endpoint with `fetch` and a 10 s `AbortSignal` timeout, like the other model calls (no new dependency). `SDK_VERSION` in `decisions/jev.ts` is stored with every call. The `jev-latest` model alias is from the docs examples; the answering model name comes back in each response and is stored.
+- Every typed decision goes through `decide()` in `decisions/jev.ts`. Choice: label and Jev's confidence. Yes/no: label `yes`/`no` and the probability of yes as the score. A decision is accepted only if confidence >= `Jev.threshold`.
+- Confidence threshold (`JEV_CONFIG.confidenceThreshold`) = 0.70 (founder, 2 Nov 2026), one value for all decision kinds for now; revisit with the Session 10 calibration report. If it is ever null, `decide` calls nothing and sends everything to a person.
+- Outage, timeout, non-2xx, or a malformed or out-of-set answer = unavailable: audited, a person decides, no fallback model.
+- Predictions are stored in `jev_predictions` (kind, question, state, label, confidence, answer, model, sdk_version) with `human_label` empty for Session 10; it is the only updatable column.
+- Routing state: document type, file name, attachment count, first 1500 characters of text. Risk-tier state: the memory item's type, entity key, field, value, unit, currency. Confidence state: field, value, location and the cited line or cell. Spec 17.2 and the provider data terms still apply before any real data is sent to TypeSafe.
+- Field `confidence` is `'pending'` or `{score, reason}`. PDFs and images have no text to show Jev, so their fields stay `pending` (a person decides).
