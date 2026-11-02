@@ -168,7 +168,8 @@ test('predictions are tenant-scoped, and only the human label can change', async
 });
 
 // No typed decision may be made by a language model. The only code that talks to a language model is
-// the extraction assist; routing, classification, confidence and risk tier live in decisions/jev.ts.
+// the extraction assist and the builder's drafter (both only draft text or plans); routing, classification,
+// confidence and risk tier live in decisions/jev.ts.
 test('no typed decision is made by an LLM call (source scan)', () => {
   const root = join(import.meta.dirname, '..');
   const files: string[] = [];
@@ -182,7 +183,7 @@ test('no typed decision is made by an LLM call (source scan)', () => {
   };
   walk(root);
   const llm = files.filter((f) => /api\.anthropic\.com|claude-[a-z]+-\d|claudeAssist|@anthropic-ai/.test(readFileSync(f, 'utf8')));
-  expect(llm.map((f) => f.slice(root.length + 1).replaceAll('\\', '/'))).toEqual(['extraction/extract.ts']);
+  expect(llm.map((f) => f.slice(root.length + 1).replaceAll('\\', '/'))).toEqual(['extraction/extract.ts', 'workflows/builder.ts']);
   const jevSrc = readFileSync(join(root, 'decisions', 'jev.ts'), 'utf8').replace(/\/\/.*$/gm, '');
   expect(jevSrc).not.toMatch(/anthropic|claude|assist\b|Assist\b/i);
 });

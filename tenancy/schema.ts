@@ -265,6 +265,7 @@ CREATE TABLE workflows (
   name text NOT NULL,
   active_version_id uuid,
   approval_mode text NOT NULL DEFAULT 'approval' CHECK (approval_mode IN ('approval', 'exception_only')),
+  dry_run boolean NOT NULL DEFAULT true, -- spec 7.2: on for every new workflow
   UNIQUE (tenant_id, id)
 );
 
@@ -291,6 +292,10 @@ CREATE TABLE runs (
   status text NOT NULL DEFAULT 'triggered' CHECK (status IN
     ('triggered', 'extracted', 'checked', 'approved', 'rejected', 'escalated', 'acted', 'logged', 'closed')),
   outputs jsonb,
+  sandbox boolean NOT NULL DEFAULT false,
+  dry_run boolean NOT NULL DEFAULT true,
+  model_calls integer NOT NULL DEFAULT 0,
+  cost numeric NOT NULL DEFAULT 0, -- unit TBD with the cost cap (master.md open decisions)
   UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, workflow_version_id) REFERENCES workflow_versions(tenant_id, id)
 );
@@ -300,7 +305,7 @@ CREATE TABLE runs (
 CREATE TABLE approvals (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
-  kind text NOT NULL CHECK (kind IN ('change', 'mode_change')),
+  kind text NOT NULL CHECK (kind IN ('change', 'mode_change', 'activation')),
   run_id uuid,
   workflow_id uuid NOT NULL,
   workflow_version_id uuid,
@@ -346,6 +351,42 @@ BEGIN
 END $$;
 CREATE TRIGGER workflows_mode BEFORE INSERT OR UPDATE ON workflows
   FOR EACH ROW EXECUTE FUNCTION guard_workflow_mode();
+
+-- A version goes live only through an approved activation (draft -> active) or as a
+-- rollback to a version that was approved before (retired -> active). Versions start as drafts,
+-- and a workflow can only point at its own active version. At most one version is active.
+CREATE UNIQUE INDEX one_active_version ON workflow_versions (workflow_id) WHERE status = 'active';
+CREATE FUNCTION guard_version_status() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status <> 'draft' THEN RAISE EXCEPTION 'versions start as drafts'; END IF;
+  ELSIF NEW.status = 'active' AND OLD.status <> 'active' THEN
+    IF NEW.approved_by IS NULL THEN RAISE EXCEPTION 'a version needs an approver to go active'; END IF;
+    IF OLD.status = 'draft' AND NOT EXISTS (
+      SELECT 1 FROM approvals a JOIN memberships m ON m.tenant_id = a.tenant_id AND m.profile_id = a.decided_by
+      WHERE a.tenant_id = OLD.tenant_id AND a.workflow_id = OLD.workflow_id AND a.kind = 'activation'
+        AND a.status = 'approved' AND a.applied_at IS NULL
+        AND a.payload->>'version_id' = OLD.id::text AND m.role = 'admin'
+    ) THEN RAISE EXCEPTION 'activation needs an approved request by an admin'; END IF;
+    IF OLD.status NOT IN ('draft', 'retired') THEN RAISE EXCEPTION 'this version cannot go active'; END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER workflow_versions_status BEFORE INSERT OR UPDATE ON workflow_versions
+  FOR EACH ROW EXECUTE FUNCTION guard_version_status();
+
+CREATE FUNCTION guard_active_pointer() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.active_version_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.active_version_id IS DISTINCT FROM OLD.active_version_id) THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM workflow_versions v WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.active_version_id
+        AND v.workflow_id = NEW.id AND v.status = 'active'
+    ) THEN RAISE EXCEPTION 'a workflow can only point at its own active version'; END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER workflows_active_pointer BEFORE INSERT OR UPDATE ON workflows
+  FOR EACH ROW EXECUTE FUNCTION guard_active_pointer();
 
 -- Auto-approval rules (spec 9.4): the table exists and is OFF. The CHECK means no
 -- row can be ON in this build; the app role can only read it.
@@ -512,6 +553,7 @@ GRANT SELECT, INSERT, UPDATE ON counterparties, prices, price_changes, order_con
 GRANT SELECT, INSERT ON source_documents, glossary_entries, delegations, runs, workflow_versions, strategy_recommendations,
   observations, integration_connections, correction_events, approvals, memory_items TO escal_app;
 GRANT UPDATE (status, approved_by) ON workflow_versions TO escal_app;
+GRANT UPDATE (status, steps, outputs, model_calls, cost) ON runs TO escal_app;
 GRANT UPDATE (extracted_content) ON source_documents TO escal_app;
 GRANT UPDATE (status, reviewed_by) ON glossary_entries TO escal_app;
 GRANT UPDATE (status) ON strategy_recommendations, observations, integration_connections TO escal_app;

@@ -25,9 +25,9 @@ const TABLES: Record<string, string[]> = {
   quotes: ['id', 'client_id', 'items', 'margin', 'status'],
   glossary_entries: ['id', 'term', 'meaning', 'language', 'origin', 'status', 'proposed_by', 'reviewed_by', 'source_reference'],
   source_documents: ['id', 'type', 'filename', 'parent_id', 'file_path', 'extracted_content', 'content_hash', 'received_at'],
-  workflows: ['id', 'name', 'active_version_id', 'approval_mode'],
+  workflows: ['id', 'name', 'active_version_id', 'approval_mode', 'dry_run'],
   workflow_versions: ['id', 'workflow_id', 'version', 'definition', 'created_by', 'approved_by', 'status'],
-  runs: ['id', 'workflow_version_id', 'trigger', 'steps', 'status', 'outputs'],
+  runs: ['id', 'workflow_version_id', 'trigger', 'steps', 'status', 'outputs', 'sandbox', 'dry_run', 'model_calls', 'cost'],
   approvals: [
     'id', 'kind', 'run_id', 'workflow_id', 'workflow_version_id', 'step', 'step_type', 'proposal', 'payload',
     'deadline', 'escalate_to', 'status', 'escalated_at', 'decided_by', 'decision', 'reason', 'edited_after', 'decided_at',

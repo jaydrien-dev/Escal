@@ -9,6 +9,8 @@ import type { TenantDal } from '../tenancy/dal.ts';
 export const APPROVAL_CONFIG = { exceptionOnlyMinAccuracy: 0.99, exceptionOnlyMinDecided: 100, defaultDeadlineHours: 24, modeChangeDeadlineHours: 72 };
 
 export type Mode = 'approval' | 'exception_only';
+type Kind = 'change' | 'mode_change' | 'activation';
+type Payload = { mode: Mode } | { version_id: string } | null;
 type StepType = (typeof STEP_TYPES)[number];
 
 // The card fields of spec 9.1, as the proposer supplies them.
@@ -36,8 +38,8 @@ export interface NewApproval {
 }
 
 export interface ApprovalRow {
-  id: string; kind: 'change' | 'mode_change'; workflow_id: string; workflow_version_id: string | null;
-  step: string; step_type: string | null; proposal: Proposal; payload: { mode: Mode } | null;
+  id: string; kind: Kind; workflow_id: string; workflow_version_id: string | null;
+  step: string; step_type: string | null; proposal: Proposal; payload: Payload; edited_after: unknown;
   deadline: Date; escalate_to: string; status: 'pending' | 'escalated' | 'approved' | 'rejected';
   decided_by: string | null; model_version: string | null; prompt_version: string | null;
 }
@@ -64,8 +66,8 @@ function checkProposal(p: Proposal): void {
 }
 
 async function insertApproval(
-  dal: TenantDal, kind: 'change' | 'mode_change', n: Omit<NewApproval, 'stepType'> & { stepType?: StepType },
-  payload: { mode: Mode } | null, now: Date,
+  dal: TenantDal, kind: Kind, n: Omit<NewApproval, 'stepType'> & { stepType?: StepType },
+  payload: Payload, now: Date,
 ): Promise<string> {
   checkProposal(n.proposal);
   const deadline = n.deadline ?? new Date(now.getTime() + APPROVAL_CONFIG.defaultDeadlineHours * 3600000);
@@ -144,13 +146,14 @@ async function decide(
   const ap = await load(a.dal, id);
   if (ap.status === 'approved' || ap.status === 'rejected') fail('already decided');
   let via: string | undefined;
-  // Mode changes: a real admin, with MFA, never a delegate.
-  if (ap.kind === 'mode_change' || a.role === 'admin') await requireAdmin(a);
+  // Mode changes and activations: a real admin, with MFA, never a delegate.
+  if (ap.kind !== 'change' || a.role === 'admin') await requireAdmin(a);
   else if (!(await mayDecide(a.dal, a.profileId, a.role, ap))) {
     via = (await delegatedFrom(a, ap, now)) ?? fail('not allowed to decide this approval');
   }
-  if (edited && ap.kind === 'mode_change') fail('a mode change cannot be edited');
-  if (ap.kind === 'mode_change' && decision === 'approved') await checkModeEvidence(a.dal, ap.workflow_id, ap.payload!.mode);
+  if (edited && ap.kind !== 'change') fail('a mode change or an activation cannot be edited');
+  if (ap.kind === 'mode_change' && decision === 'approved') await checkModeEvidence(a.dal, ap.workflow_id, (ap.payload as { mode: Mode }).mode);
+  if (ap.kind === 'activation' && decision === 'approved') await checkActivation(a.dal, ap);
   // Compare-and-set on the status we read, so two deciders cannot both win.
   const won = await a.dal.update('approvals', {
     status: decision, decision, decided_by: a.profileId, reason: reason ?? null, decided_at: iso(now), via_delegation: via ?? null,
@@ -164,6 +167,7 @@ async function decide(
     source: ap.proposal.source.ref, ...versions(ap),
   });
   if (ap.kind === 'mode_change' && decision === 'approved') await applyMode(a, ap, now);
+  if (ap.kind === 'activation' && decision === 'approved') await applyActivation(a, ap, now);
 }
 
 export const approve = (a: Actor, id: string, reason?: string, now = new Date()) => decide(a, id, 'approved', reason, now);
@@ -269,12 +273,62 @@ export async function requestModeChange(a: Actor, workflowId: string, mode: Mode
 
 // Runs right after an admin approves a mode_change. The database trigger repeats the check.
 async function applyMode(a: Actor, ap: ApprovalRow, now: Date): Promise<void> {
-  const mode = ap.payload!.mode;
+  const mode = (ap.payload as { mode: Mode }).mode;
   const [wf] = await a.dal.find<{ approval_mode: Mode }>('workflows', { id: ap.workflow_id });
   await a.dal.update('workflows', { approval_mode: mode }, { id: ap.workflow_id });
   await a.dal.update('approvals', { applied_at: iso(now) }, { id: ap.id });
   await appendAudit(a.dal, {
     actor: a.profileId, action: 'workflow.mode_changed', entity: `workflow:${ap.workflow_id}`,
     before: { approval_mode: wf.approval_mode }, after: { approval_mode: mode }, source: `approval:${ap.id}`,
+  });
+}
+
+// --- Activation (spec 7.1 step 5): going live is itself an approval event -----------------------
+
+interface VersionRow { id: string; workflow_id: string; version: number; status: string }
+const versionOf = async (dal: TenantDal, ap: ApprovalRow): Promise<VersionRow> =>
+  (await dal.find<VersionRow>('workflow_versions', { id: (ap.payload as { version_id: string }).version_id }))[0] ?? fail('no such version');
+
+// Needs a draft that has passed a sandbox run. The card carries the plan and the change summary.
+export async function requestActivation(
+  a: Actor, versionId: string, card: { change: string; before: unknown; after: unknown; reason: string }, now = new Date(),
+): Promise<string> {
+  await requireAdmin(a);
+  const [v] = await a.dal.find<VersionRow>('workflow_versions', { id: versionId });
+  if (!v) return fail('no such version');
+  if (v.status !== 'draft') fail('only a draft version can be activated');
+  const tested = (await a.dal.find<{ status: string }>('runs', { workflow_version_id: versionId, sandbox: true })).some((r) => r.status === 'closed');
+  if (!tested) fail('this version needs a successful test run first');
+  const open = (await a.dal.find<ApprovalRow>('approvals', { workflow_id: v.workflow_id, kind: 'activation', status: 'pending' }))
+    .some((x) => (x.payload as { version_id: string }).version_id === versionId);
+  if (open) fail('this version is already waiting for approval');
+  return insertApproval(a.dal, 'activation', {
+    workflowId: v.workflow_id, workflowVersionId: versionId, step: 'activate', createdBy: a.profileId, escalateTo: 'admin',
+    deadline: new Date(now.getTime() + APPROVAL_CONFIG.modeChangeDeadlineHours * 3600000),
+    proposal: {
+      change: card.change, before: card.before, after: card.after,
+      source: { type: 'workflow', ref: `workflow_version:${versionId}`, link: `/workflows/${v.workflow_id}` },
+      confidence: { score: 'pending', reason: card.reason }, suggested_action: 'approve',
+    },
+  }, { version_id: versionId }, now);
+}
+
+async function checkActivation(dal: TenantDal, ap: ApprovalRow) {
+  if ((await versionOf(dal, ap)).status !== 'draft') fail('this version is no longer a draft');
+}
+
+// Runs right after an admin approves an activation. The previous active version is kept as retired
+// (it is the rollback target); the database trigger repeats the approval check.
+async function applyActivation(a: Actor, ap: ApprovalRow, now: Date): Promise<void> {
+  const v = await versionOf(a.dal, ap);
+  const [wf] = await a.dal.find<{ active_version_id: string | null }>('workflows', { id: v.workflow_id });
+  if (wf.active_version_id) await a.dal.update('workflow_versions', { status: 'retired' }, { id: wf.active_version_id });
+  await a.dal.update('workflow_versions', { status: 'active', approved_by: a.profileId }, { id: v.id });
+  await a.dal.update('workflows', { active_version_id: v.id }, { id: v.workflow_id });
+  await a.dal.update('approvals', { applied_at: iso(now) }, { id: ap.id });
+  await appendAudit(a.dal, {
+    actor: a.profileId, action: 'workflow.activated', entity: `workflow:${v.workflow_id}`,
+    before: { active_version_id: wf.active_version_id }, after: { active_version_id: v.id, version: v.version },
+    source: `approval:${ap.id}`, workflow_version: v.id,
   });
 }
