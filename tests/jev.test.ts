@@ -136,16 +136,24 @@ test('extracted fields get a Jev score; low, unreadable and outage fields go to 
   expect(JSON.stringify(await read())).toBe(before);
 });
 
-test('PDF and image fields have no text for Jev, so they stay pending for a person', async () => {
+test('PDF fields are scored from the PDF text; image fields stay pending for a person', async () => {
   const { a, st, assist } = await setup();
-  await receive(a, st, assist, async () => ({ routed: false, reason: 'test' }), { filename: 'price-sheet.pdf', bytes: fixture('price-sheet.pdf') });
-  const [doc] = await a.dal.find<{ id: string }>('source_documents');
-  const { jev, calls } = stub(() => ({ type: 'noul', noul: 1 }));
-  const r = await scoreExtraction(a, st, jev, doc.id);
+  const fieldsOf = async (id: string) => (await a.dal.find<{ extracted_content: Extraction }>('source_documents', { id }))[0].extracted_content.records[0].fields;
+  const { jev, calls } = stub(() => ({ type: 'noul', noul: 0.9 }));
+
+  const pdf = await receive(a, st, assist, async () => ({ routed: false, reason: 'test' }), { filename: 'price-sheet.pdf', bytes: fixture('price-sheet.pdf') });
+  const r = await scoreExtraction(a, st, jev, pdf.ingested.id);
+  expect(r.needsHuman).toEqual([]);
+  expect(r.scored).toBeGreaterThan(0);
+  expect(calls.find((c) => c.state.field === 'item')?.state.excerpt).toBe('WIDGET-D 3.80 USD per unit');
+  expect(Object.values(await fieldsOf(pdf.ingested.id)).every((x) => typeof x.confidence === 'object')).toBe(true);
+
+  calls.length = 0;
+  const img = await receive(a, st, assist, async () => ({ routed: false, reason: 'test' }), { filename: 'screenshot.png', bytes: fixture('screenshot.png') });
+  const ri = await scoreExtraction(a, st, jev, img.ingested.id);
   expect(calls).toHaveLength(0);
-  expect(r.scored).toBe(0);
-  const f = (await a.dal.find<{ extracted_content: Extraction }>('source_documents', { id: doc.id }))[0].extracted_content.records[0].fields;
-  expect(Object.values(f).every((x) => x.confidence === 'pending')).toBe(true);
+  expect(ri.scored).toBe(0);
+  expect(Object.values(await fieldsOf(img.ingested.id)).every((x) => x.confidence === 'pending')).toBe(true);
 });
 
 test('predictions are tenant-scoped, and only the human label can change', async () => {

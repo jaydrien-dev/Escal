@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { extractText, getDocumentProxy } from 'unpdf';
 import type { Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { sourceOf, type Extraction, type Storage } from '../extraction/extract.ts';
@@ -125,20 +126,23 @@ export const classifyRisk = (a: Actor, jev: Jev, item: RiskItem) =>
 
 // Asks Jev, for each field, how likely it is that the document really says that value at the cited
 // place. State per field: field name, value, location, and the cited line or cell (if the document
-// has text). PDFs and images have no text to show Jev yet, so their fields stay 'pending' for a person.
+// has text). PDF text is read with unpdf; images have no text to show Jev yet, so their fields stay
+// 'pending' for a person (scanned PDFs the same).
 // Fields below the threshold, unscored, or hit by an outage are returned in `needsHuman` with a reason.
 export async function scoreExtraction(a: Actor, st: Storage, jev: Jev, documentId: string): Promise<{ scored: number; needsHuman: { field: string; reason: string }[] }> {
   const [doc] = await a.dal.find<{ type: string; file_path: string; extracted_content: Extraction | null }>('source_documents', { id: documentId });
   const ex = doc?.extracted_content;
   const out = { scored: 0, needsHuman: [] as { field: string; reason: string }[] };
   if (!ex || ex.status !== 'extracted') return out;
-  const { src } = sourceOf(doc, await readFile(join(st.root, doc.file_path)));
+  const bytes = await readFile(join(st.root, doc.file_path));
+  const { src } = sourceOf(doc, bytes);
+  const pages = doc.type === 'pdf' ? await pdfPages(bytes) : undefined;
   let down: string | undefined;
   for (const rec of ex.records) {
     for (const [name, f] of Object.entries(rec.fields)) {
       const loc = f.source.location;
       const n = loc.match(/line (\d+)/)?.[1];
-      const excerpt = src.cells ? src.cells.get(loc) : n ? src.lines?.[Number(n) - 1] : undefined;
+      const excerpt = pages ? pdfExcerpt(pages, loc) : src.cells ? src.cells.get(loc) : n ? src.lines?.[Number(n) - 1] : undefined;
       if (down || excerpt === undefined) {
         out.needsHuman.push({ field: name, reason: down ?? 'Jev cannot read this part of the document yet.' });
         continue;
@@ -153,4 +157,14 @@ export async function scoreExtraction(a: Actor, st: Storage, jev: Jev, documentI
   await a.dal.update('source_documents', { extracted_content: ex }, { id: documentId });
   if (out.needsHuman.length) await appendAudit(a.dal, { actor: 'system', action: 'document.needs_human', entity: `source_document:${documentId}`, after: out, source: `source_document:${documentId}` });
   return out;
+}
+
+// Text of each PDF page. A PDF with no text layer (a scan) gives empty pages.
+const pdfPages = async (bytes: Buffer) => (await extractText(await getDocumentProxy(new Uint8Array(bytes)), { mergePages: false })).text;
+// 'page N, line M' -> that line; 'page N' -> the page's text (first 1500 characters). Empty text = nothing to show.
+function pdfExcerpt(pages: string[], loc: string): string | undefined {
+  const m = loc.match(/page (\d+)(?:, line (\d+))?/);
+  const page = m && pages[Number(m[1]) - 1]?.trim();
+  if (!page) return undefined;
+  return (m[2] ? page.split('\n')[Number(m[2]) - 1] : page.slice(0, EXCERPT))?.trim() || undefined;
 }

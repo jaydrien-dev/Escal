@@ -50,4 +50,4 @@
 - Outage, timeout, non-2xx, or a malformed or out-of-set answer = unavailable: audited, a person decides, no fallback model.
 - Predictions are stored in `jev_predictions` (kind, question, state, label, confidence, answer, model, sdk_version) with `human_label` empty for Session 10; it is the only updatable column.
 - Routing state: document type, file name, attachment count, first 1500 characters of text. Risk-tier state: the memory item's type, entity key, field, value, unit, currency. Confidence state: field, value, location and the cited line or cell. Spec 17.2 and the provider data terms still apply before any real data is sent to TypeSafe.
-- Field `confidence` is `'pending'` or `{score, reason}`. PDFs and images have no text to show Jev, so their fields stay `pending` (a person decides).
+- Field `confidence` is `'pending'` or `{score, reason}`. PDF text is read with `unpdf` 1.4.0 (pure JS, one dependency) so Jev can score PDF fields. Scanned PDFs and images have no text, so their fields stay `pending` (a person decides).
