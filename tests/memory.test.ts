@@ -7,7 +7,7 @@ import { createWorkflow } from '../approvals/approvals.ts';
 import { listAudit } from '../audit/audit.ts';
 import type { Jev } from '../decisions/jev.ts';
 import {
-  addItem, approveItem, correct, deleteDocument, getFact, listDocuments, listItems, markOutputSent, recordUsage,
+  addItem, approveItem, correct, setMemoryApprovalAccess, deleteDocument, getFact, listDocuments, listItems, markOutputSent, recordUsage,
   resolveAffected, resolveConflict, reverseAutoAcceptance, uploadDocument, type Item,
 } from '../memory/memory.ts';
 import { fixture, storage } from './fixtures.ts';
@@ -115,7 +115,6 @@ test('an employee correction waits for approval, and the old value stays in use 
   expect((await getFact(s.admin, 'supplier-a/item-1', 'price'))!.value).toBe(10);
   await approveItem(s.admin, fix.inboxId!);
   expect((await getFact(s.admin, 'supplier-a/item-1', 'price'))!.value).toBe(11);
-  await expect(approveItem(s.emp, fix.inboxId!)).rejects.toThrow(); // employees cannot approve
 });
 
 test('an agent observation is not used as a fact before a person approves it', async () => {
@@ -242,4 +241,26 @@ test('another organisation cannot see memory, usage or inbox rows', async () => 
   await accepted(s, 'price', 10);
   const other = await org(s.db, 'other@x.test');
   for (const t of ['memory_items', 'memory_usage', 'inbox_items']) expect(await other.actor.dal.find(t)).toHaveLength(0);
+});
+
+test('employees may decide memory items by default but not their own; an admin can make it admin-only', async () => {
+  const s = await setup();
+  const mine = await addItem(s.emp, jev, fact('price', 10));
+  await expect(approveItem(s.emp, mine.inboxId!)).rejects.toThrow(/not allowed/); // not their own
+  const theirs = await addItem(s.admin, jev, fact('payment_terms', '30 days', { entityKey: 'supplier-b' }));
+  await approveItem(s.emp, theirs.inboxId!);
+  expect((await getFact(s.admin, 'supplier-b', 'payment_terms'))!.trust_level).toBe('verified');
+
+  await setMemoryApprovalAccess(s.admin, 'admin_only');
+  const more = await addItem(s.admin, jev, fact('payment_terms', '60 days', { entityKey: 'supplier-c' }));
+  await expect(approveItem(s.emp, more.inboxId!)).rejects.toThrow(/admin only/);
+  await expect(setMemoryApprovalAccess(s.emp, 'any_employee')).rejects.toThrow();
+  await approveItem(s.admin, more.inboxId!);
+});
+
+test('an employee cannot decide an item they are not allowed to see', async () => {
+  const s = await setup();
+  const up = await uploadDocument(s.admin, s.st, jev, { filename: 'pasted.txt', bytes: fixture('pasted.txt'), restricted: true });
+  const r = await addItem(s.admin, jev, fact('price', 10, { documentId: up.documentId }));
+  await expect(approveItem(s.emp, r.inboxId!)).rejects.toThrow(/not allowed/);
 });

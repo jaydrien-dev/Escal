@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts';
+import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { classifyRisk, type Jev } from '../decisions/jev.ts';
 import type { Storage } from '../extraction/extract.ts';
@@ -141,9 +142,26 @@ export async function addItem(a: Actor, jev: Jev, n: NewItem, opts: { workflowId
 
 // --- Deciding ----------------------------------------------------------------------------------
 
+export type MemoryAccess = 'any_employee' | 'admin_only';
+
+// Admin only (updateOrganisation checks and audits it). Default: any employee may decide memory Inbox items.
+export async function setMemoryApprovalAccess(a: Actor, mode: MemoryAccess) {
+  if (mode !== 'any_employee' && mode !== 'admin_only') fail('unknown memory approval access');
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
+  await updateOrganisation(a, { settings: { ...settings, memory_approval: mode } });
+}
+
+// Admins (with MFA) always may. An employee may unless an admin restricted it, only for items they can see,
+// and never for an item they added themselves.
 async function openInbox(a: Actor, id: string, kind: string): Promise<InboxRow> {
-  await requireAdmin(a);
   const [row] = await a.dal.find<InboxRow>('inbox_items', { id });
+  if (a.role === 'admin') await requireAdmin(a);
+  else {
+    const settings = ((await getOrganisation(a))?.settings ?? {}) as { memory_approval?: MemoryAccess };
+    if (settings.memory_approval === 'admin_only') fail('admin only');
+    const item = row && (await a.dal.find<Item>('memory_items', { id: row.memory_item_id }))[0];
+    if (item && (!canSee(a, item) || (kind !== 'affected_by_correction' && item.author === a.profileId))) fail('not allowed to decide this item');
+  }
   if (!row || row.kind !== kind) fail('no such inbox item');
   if (row.status !== 'open') fail('already decided');
   return row;
