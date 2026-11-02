@@ -7,6 +7,14 @@ export interface Queryable {
 // whitelisted, so only values are ever parameters.
 const TABLES: Record<string, string[]> = {
   feature_flags: ['flag', 'enabled'],
+  profiles: [
+    'id', 'name', 'email', 'phone', 'language', 'status', 'password_hash',
+    'mfa_secret', 'mfa_enabled', 'notice_version', 'consented_at',
+  ],
+  memberships: ['profile_id', 'role'],
+  invitations: ['id', 'email', 'role', 'token_hash', 'invited_by', 'expires_at', 'accepted_at'],
+  sessions: ['id', 'profile_id', 'mfa_verified', 'last_seen', 'revoked'],
+  assignments: ['id', 'profile_id', 'kind', 'ref'],
   audit_log: [
     'actor', 'action', 'entity', 'before', 'after', 'source',
     'model_version', 'prompt_version', 'workflow_version',
@@ -17,7 +25,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Row = Record<string, unknown>;
 
 export class TenantDal {
-  constructor(private db: Queryable, readonly tenantId: string) {
+  constructor(readonly db: Queryable, readonly tenantId: string) {
     if (!UUID.test(tenantId)) throw new Error('tenant_id required');
   }
 
@@ -61,6 +69,13 @@ export class TenantDal {
     );
     return r.rows.length;
   }
+}
+
+// Sign-in starts from an email, before the tenant is known. This is the only
+// cross-tenant lookup; it returns ids only.
+export async function findLogin(db: Queryable, email: string): Promise<{ tenant_id: string; id: string } | undefined> {
+  const r = await db.query<{ tenant_id: string; id: string }>('SELECT tenant_id, id FROM profiles WHERE email = $1', [email]);
+  return r.rows[0];
 }
 
 // The tenants table is the tenant root, not tenant-scoped.

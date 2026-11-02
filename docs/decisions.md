@@ -10,3 +10,9 @@
 - Web framework: NOT chosen yet; web/ is a static placeholder until Session 11.
 - `design/tokens.json` already sits in the repo at its final location; left unchanged.
 - Neon (managed Postgres) proposed by founder as host: supports roles, grants and triggers; confirm region and DPA/data-residency before real data (spec 17.2).
+- Passwords: argon2id via built-in `node:crypto` (OWASP minimum cost); no dependency added. Min length 10 (placeholder).
+- TOTP (RFC 6238) written in ~25 lines on `node:crypto`; an MFA library is not worth a dependency.
+- Sessions: random secret, only its SHA-256 stored; token is `tenant_id.secret` so no cross-tenant lookup is needed. Idle timeout checked on every request.
+- Sign-in email lookup (`findLogin`, returns ids only) is the one cross-tenant query; `profiles.email` is globally unique (one organisation per profile).
+- Last-admin rule: service check plus a Postgres trigger on `memberships` and `profiles`, serialised by an advisory lock per organisation.
+- Invite expiry (72 h) and idle timeout (30 min) are placeholders in `CONFIG`; both TBD for the founder.
