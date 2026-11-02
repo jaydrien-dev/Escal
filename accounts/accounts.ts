@@ -198,15 +198,52 @@ export async function acceptInvite(
   return { tenantId, profileId };
 }
 
-export async function changeRole(a: Actor, profileId: string, role: Role): Promise<void> {
+// Demotion is immediate. Promotion to admin is an offer the employee must accept (spec 9A.3.2).
+export async function changeRole(a: Actor, profileId: string, role: Role, now = new Date()): Promise<'changed' | 'offered'> {
   await requireAdmin(a);
   const [m] = await a.dal.find<Membership>('memberships', { profile_id: profileId });
   if (!m) return fail('no such member');
-  if (role !== 'admin') await assertNotLastAdmin(a.dal, profileId);
+  if (role === m.role) return 'changed';
+  if (role === 'admin') {
+    const id = randomUUID();
+    await a.dal.insert('role_offers', {
+      id, profile_id: profileId, role, offered_by: a.profileId,
+      expires_at: iso(new Date(now.getTime() + CONFIG.inviteTtlHours * 3600000)),
+    });
+    await appendAudit(a.dal, { actor: a.profileId, action: 'role.offered', entity: `profile:${profileId}`, after: { role } });
+    return 'offered';
+  }
+  await assertNotLastAdmin(a.dal, profileId);
   await a.dal.update('memberships', { role }, { profile_id: profileId });
   await appendAudit(a.dal, {
     actor: a.profileId, action: 'role.changed', entity: `profile:${profileId}`,
     before: { role: m.role }, after: { role },
+  });
+  return 'changed';
+}
+
+// The offered person accepts their own offer; no admin rights until then.
+export async function acceptRoleOffer(a: Actor, now = new Date()): Promise<void> {
+  const offers = await a.dal.find<{ id: string; expires_at: Date; accepted_at: Date | null }>('role_offers', { profile_id: a.profileId });
+  const offer = offers.find((o) => !o.accepted_at && new Date(o.expires_at) > now);
+  if (!offer) return fail('no open role offer');
+  await a.dal.update('memberships', { role: 'admin' }, { profile_id: a.profileId });
+  await a.dal.update('role_offers', { accepted_at: iso(now) }, { id: offer.id });
+  await appendAudit(a.dal, {
+    actor: a.profileId, action: 'role.changed', entity: `profile:${a.profileId}`,
+    before: { role: 'employee' }, after: { role: 'admin' }, source: `role_offer:${offer.id}`,
+  });
+}
+
+export async function reinstate(a: Actor, profileId: string): Promise<void> {
+  await requireAdmin(a);
+  const [p] = await a.dal.find<Profile>('profiles', { id: profileId });
+  if (!p) return fail('no such member');
+  if (p.status === 'active') return;
+  await a.dal.update('profiles', { status: 'active' }, { id: profileId });
+  await appendAudit(a.dal, {
+    actor: a.profileId, action: 'profile.reinstated', entity: `profile:${profileId}`,
+    before: { status: p.status }, after: { status: 'active' },
   });
 }
 

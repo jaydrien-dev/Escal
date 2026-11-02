@@ -13,6 +13,7 @@ const TABLES: Record<string, string[]> = {
   ],
   memberships: ['profile_id', 'role'],
   invitations: ['id', 'email', 'role', 'token_hash', 'invited_by', 'expires_at', 'accepted_at'],
+  role_offers: ['id', 'profile_id', 'role', 'offered_by', 'expires_at', 'accepted_at'],
   sessions: ['id', 'profile_id', 'mfa_verified', 'last_seen', 'revoked'],
   assignments: ['id', 'profile_id', 'kind', 'ref'],
   audit_log: [

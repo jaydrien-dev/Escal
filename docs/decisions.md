@@ -16,3 +16,4 @@
 - Sign-in email lookup (`findLogin`, returns ids only) is the one cross-tenant query; `profiles.email` is globally unique (one organisation per profile).
 - Last-admin rule: service check plus a Postgres trigger on `memberships` and `profiles`, serialised by an advisory lock per organisation.
 - Invite expiry (72 h) and idle timeout (30 min) are placeholders in `CONFIG`; both TBD for the founder.
+- Promotion to admin is an accepted offer (founder, spec 9A.3.2); suspended profiles are reinstated by an admin (founder).

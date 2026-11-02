@@ -95,6 +95,16 @@ CREATE TABLE assignments (
   UNIQUE (tenant_id, profile_id, kind, ref)
 );
 
+CREATE TABLE role_offers (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  profile_id uuid NOT NULL,
+  role text NOT NULL CHECK (role = 'admin'),
+  offered_by uuid NOT NULL,
+  expires_at timestamptz NOT NULL,
+  accepted_at timestamptz
+);
+
 -- Last-admin rule, second layer (the service layer checks first). The advisory
 -- lock serialises concurrent changes within one organisation.
 CREATE FUNCTION guard_last_admin() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -129,7 +139,7 @@ CREATE ROLE escal_app NOLOGIN;
 GRANT SELECT, INSERT ON tenants TO escal_app;
 GRANT SELECT, INSERT, UPDATE ON feature_flags TO escal_app;
 GRANT SELECT, INSERT ON audit_log TO escal_app;
-GRANT SELECT, INSERT, UPDATE ON profiles, memberships, invitations, sessions TO escal_app;
+GRANT SELECT, INSERT, UPDATE ON profiles, memberships, invitations, sessions, role_offers TO escal_app;
 GRANT SELECT, INSERT ON assignments TO escal_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO escal_app;
 `;

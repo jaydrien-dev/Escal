@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import {
-  acceptInvite, adminWarning, assign, authenticate, changeRole, CONFIG, confirmMfa, invite, login,
-  logout, logoutEverywhere, signUp, startMfa, suspend, visibleAssignments, type Actor,
+  acceptInvite, acceptRoleOffer, adminWarning, assign, authenticate, changeRole, CONFIG, confirmMfa, invite, login,
+  logout, logoutEverywhere, reinstate, signUp, startMfa, suspend, visibleAssignments, type Actor,
 } from '../accounts/accounts.ts';
 import { totpNow } from '../accounts/crypto.ts';
 import { listAudit } from '../audit/audit.ts';
@@ -105,10 +105,12 @@ test('each account change appears in the audit log', async () => {
   const emp = await addMember(db, actor, 'e@x.test', 'employee');
   await assign(actor, emp.profileId, 'step_type', 'extract');
   await changeRole(actor, emp.profileId, 'admin');
+  await acceptRoleOffer(await authenticate(db, emp.token));
   await suspend(actor, emp.profileId);
+  await reinstate(actor, emp.profileId);
   const actions = (await listAudit(actor.dal)).map((r) => (r as { action: string }).action);
   for (const a of ['org.created', 'profile.joined', 'mfa.enabled', 'invitation.created', 'invitation.accepted',
-    'assignment.added', 'role.changed', 'profile.suspended']) expect(actions).toContain(a);
+    'assignment.added', 'role.offered', 'role.changed', 'profile.suspended', 'profile.reinstated']) expect(actions).toContain(a);
 });
 
 test('employees see only what is assigned; step types are validated', async () => {
@@ -153,4 +155,30 @@ test('single-admin warning does not block; password is hashed; consent is requir
   expect(p.notice_version).toBe('placeholder-0');
   await expect(signUp(db, { orgName: 'X', name: 'X', email: 'c@x.test', password: PW, consent: false })).rejects.toThrow(/consent/);
   await expect(signUp(db, { orgName: 'X', name: 'X', email: 'a@x.test', password: PW, consent })).rejects.toThrow(/in use/);
+});
+
+test('promotion to admin needs the employee to accept; an expired offer cannot be accepted', async () => {
+  const db = await appDb();
+  const { actor } = await org(db);
+  const e = await addMember(db, actor, 'e@x.test', 'employee');
+  const now = new Date();
+  expect(await changeRole(actor, e.profileId, 'admin', now)).toBe('offered');
+  const emp = await authenticate(db, e.token);
+  expect(emp.role).toBe('employee');
+  await expect(acceptRoleOffer(emp, new Date(now.getTime() + (CONFIG.inviteTtlHours + 1) * 3600000))).rejects.toThrow(/no open role offer/);
+  await acceptRoleOffer(emp);
+  expect((await authenticate(db, e.token)).role).toBe('admin');
+  await expect(acceptRoleOffer(emp)).rejects.toThrow(/no open role offer/);
+  await expect(acceptRoleOffer(actor)).rejects.toThrow(/no open role offer/);
+});
+
+test('an admin can reinstate a suspended profile; employees cannot', async () => {
+  const db = await appDb();
+  const { actor } = await org(db);
+  const e = await addMember(db, actor, 'e@x.test', 'employee');
+  await suspend(actor, e.profileId);
+  await expect(authenticate(db, e.token)).rejects.toThrow(/suspended/);
+  await reinstate(actor, e.profileId);
+  await expect(authenticate(db, e.token)).resolves.toBeTruthy();
+  await expect(reinstate(await authenticate(db, e.token), e.profileId)).rejects.toThrow(/admin only/);
 });
