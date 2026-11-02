@@ -235,7 +235,7 @@ CREATE TABLE source_documents (
   received_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, id),
   UNIQUE (tenant_id, content_hash),
-  FOREIGN KEY (tenant_id, parent_id) REFERENCES source_documents(tenant_id, id),
+  FOREIGN KEY (tenant_id, parent_id) REFERENCES source_documents(tenant_id, id) ON DELETE SET NULL (parent_id),
   CHECK (file_path LIKE tenant_id::text || '/%')
 );
 
@@ -387,7 +387,9 @@ CREATE TABLE integration_connections (
   status text NOT NULL DEFAULT 'connected' CHECK (status IN ('connected', 'revoked', 'error'))
 );
 
--- Shared memory (spec 11A.5). risk_tier stays null until Jev classifies it (Session 4).
+-- Shared memory (spec 11A.5). risk_tier stays null when Jev cannot classify it; a person sets it on approval.
+-- 'proposed' = waiting for a person; only 'current' items are used. restricted items (pricing, HR) are
+-- seen by admins and the author only; facts from a restricted document inherit it.
 CREATE TABLE memory_items (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
@@ -403,14 +405,18 @@ CREATE TABLE memory_items (
   risk_tier text CHECK (risk_tier IN ('money', 'commitments', 'identity', 'general')),
   source_reference text NOT NULL CHECK (source_reference <> ''),
   author text NOT NULL,
-  status text NOT NULL DEFAULT 'current' CHECK (status IN ('current', 'superseded', 'rejected', 'conflict')),
+  status text NOT NULL DEFAULT 'current' CHECK (status IN ('proposed', 'current', 'superseded', 'rejected', 'conflict')),
   supersedes_id uuid,
+  document_id uuid,
+  restricted boolean NOT NULL DEFAULT false,
+  auto_accepted boolean NOT NULL DEFAULT false,
   approved_by uuid,
   training_eligible text NOT NULL DEFAULT 'unknown' CHECK (training_eligible IN ('yes', 'no', 'unknown')),
   consent_ref text,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, id),
-  FOREIGN KEY (tenant_id, supersedes_id) REFERENCES memory_items(tenant_id, id)
+  FOREIGN KEY (tenant_id, supersedes_id) REFERENCES memory_items(tenant_id, id) ON DELETE SET NULL (supersedes_id),
+  FOREIGN KEY (tenant_id, document_id) REFERENCES source_documents(tenant_id, id)
 );
 
 CREATE TABLE correction_events (
@@ -425,6 +431,36 @@ CREATE TABLE correction_events (
   affected_outputs jsonb NOT NULL DEFAULT '[]',
   at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (tenant_id, memory_item_id) REFERENCES memory_items(tenant_id, id)
+);
+
+-- Which memory items an output used (spec 11A.4). No foreign key on item_id: deleting an item must not
+-- erase the record that an output used it. trust_level is the label at the time of use.
+CREATE TABLE memory_usage (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  item_id uuid NOT NULL,
+  output_type text NOT NULL CHECK (output_type <> ''),
+  output_id text NOT NULL CHECK (output_id <> ''),
+  trust_level text NOT NULL,
+  output_sent boolean NOT NULL DEFAULT false,
+  at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Memory items that need a person (spec 11A.3, 11A.4): approval, conflict, affected by correction.
+-- Session 11 shows these in the Inbox. No foreign keys to items, so deleting a document cannot be blocked.
+CREATE TABLE inbox_items (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  kind text NOT NULL CHECK (kind IN ('memory_approval', 'conflict', 'affected_by_correction')),
+  memory_item_id uuid NOT NULL,
+  other_item_id uuid,
+  detail jsonb NOT NULL,
+  suggested_action text CHECK (suggested_action IN ('requote', 'resend', 'no_action')),
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+  resolution text,
+  decided_by uuid,
+  decided_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 
 -- Every Jev call that got an answer (spec 5.1, D8). human_label is a placeholder a person fills in
@@ -478,7 +514,14 @@ GRANT SELECT, INSERT ON source_documents, glossary_entries, delegations, runs, w
 GRANT UPDATE (status, approved_by) ON workflow_versions TO escal_app;
 GRANT UPDATE (extracted_content) ON source_documents TO escal_app;
 GRANT UPDATE (status, reviewed_by) ON glossary_entries TO escal_app;
-GRANT UPDATE (status) ON strategy_recommendations, observations, integration_connections, memory_items TO escal_app;
+GRANT UPDATE (status) ON strategy_recommendations, observations, integration_connections TO escal_app;
+GRANT UPDATE (status, approved_by, trust_level, risk_tier) ON memory_items TO escal_app;
+GRANT UPDATE (affected_outputs) ON correction_events TO escal_app;
+GRANT SELECT, INSERT ON memory_usage, inbox_items TO escal_app;
+GRANT UPDATE (output_sent) ON memory_usage TO escal_app;
+GRANT UPDATE (status, resolution, decided_by, decided_at) ON inbox_items TO escal_app;
+-- Deleting a document removes its facts (spec 11A.4); nothing else in memory can be deleted.
+GRANT DELETE ON memory_items, correction_events, source_documents TO escal_app;
 GRANT UPDATE (revoked_at) ON delegations TO escal_app;
 GRANT SELECT, INSERT ON jev_predictions TO escal_app;
 GRANT UPDATE (human_label) ON jev_predictions TO escal_app;

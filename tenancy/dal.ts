@@ -39,9 +39,14 @@ const TABLES: Record<string, string[]> = {
   integration_connections: ['id', 'provider', 'scopes', 'status'],
   memory_items: [
     'id', 'type', 'entity_key', 'field', 'value', 'unit', 'currency', 'valid_from', 'valid_to', 'trust_level',
-    'risk_tier', 'source_reference', 'author', 'status', 'supersedes_id', 'approved_by', 'training_eligible', 'consent_ref',
+    'risk_tier', 'source_reference', 'author', 'status', 'supersedes_id', 'document_id', 'restricted', 'auto_accepted',
+    'approved_by', 'training_eligible', 'consent_ref',
   ],
   correction_events: ['id', 'memory_item_id', 'old_value', 'new_value', 'reason_code', 'note', 'actor', 'affected_outputs'],
+  memory_usage: ['id', 'item_id', 'output_type', 'output_id', 'trust_level', 'output_sent'],
+  inbox_items: [
+    'id', 'kind', 'memory_item_id', 'other_item_id', 'detail', 'suggested_action', 'status', 'resolution', 'decided_by', 'decided_at',
+  ],
   jev_predictions: ['id', 'kind', 'question', 'state', 'label', 'confidence', 'answer', 'model', 'sdk_version', 'human_label'],
   // dataset_snapshots and model_registry are schema only until Stage C: not reachable from the DAL.
   audit_log: [
@@ -98,6 +103,17 @@ export class TenantDal {
         .map((k, i) => `${k} = $${i + 2 + sk.length}`)
         .join(' AND ')} RETURNING 1`,
       [this.tenantId, ...sk.map((k) => param(set[k])), ...wk.map((k) => where[k])],
+    );
+    return r.rows.length;
+  }
+
+  async delete(table: string, where: Row): Promise<number> {
+    const wk = Object.keys(where);
+    this.cols(table, wk);
+    if (!wk.length) throw new Error('delete needs where');
+    const r = await this.db.query(
+      `DELETE FROM ${table} WHERE tenant_id = $1 AND ${wk.map((k, i) => `${k} = $${i + 2}`).join(' AND ')} RETURNING 1`,
+      [this.tenantId, ...wk.map((k) => where[k])],
     );
     return r.rows.length;
   }
