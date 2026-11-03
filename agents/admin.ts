@@ -67,8 +67,8 @@ export async function addReminder(a: Actor, r: { text: string; due: string; sour
   return { outputId: out.id, created: true };
 }
 
-// Looks for current memory facts whose end date falls within the window and makes one reminder for each
-// (once). Restricted facts are skipped: reminders are seen by every member.
+// Looks for prices and current memory facts whose end date falls within the window and makes one reminder
+// for each (once). Restricted facts are skipped: reminders are seen by every member.
 export async function trackDeadlines(a: Actor, withinDays: number, now = new Date()) {
   await gate(a, 'admin');
   const limit = new Date(now.getTime() + withinDays * 86400000).toISOString().slice(0, 10);
@@ -80,6 +80,12 @@ export async function trackDeadlines(a: Actor, withinDays: number, now = new Dat
     const r = await addReminder(a, {
       text: `${i.field} of ${i.entity_key} ${due < today ? 'ended' : 'ends'} on ${due}.`, due, sourceRef: `memory_item:${i.id}`,
     }, `deadline:${i.id}`);
+    if (r.created) made.push(r.outputId);
+  }
+  for (const p of await a.dal.find<{ id: string; item: string; valid_to: Date | string | null }>('prices')) {
+    const due = p.valid_to ? new Date(p.valid_to).toISOString().slice(0, 10) : null;
+    if (!due || due > limit) continue;
+    const r = await addReminder(a, { text: `The price for ${p.item} ${due < today ? 'ended' : 'ends'} on ${due}.`, due, sourceRef: `price:${p.id}` }, `deadline:${p.id}`);
     if (r.created) made.push(r.outputId);
   }
   return made;

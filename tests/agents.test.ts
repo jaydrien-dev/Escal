@@ -60,10 +60,18 @@ const client = async (s: S) => {
   await s.admin.dal.insert('counterparties', { id, type: 'client', name: 'Client One' });
   return id;
 };
+// A price row, as the research agent would keep it. Cost 10 unless said otherwise.
+const price = async (s: S, item = 'WIDGET', value = 10, over: object = {}) => {
+  const cp = randomUUID(), id = randomUUID();
+  await s.admin.dal.insert('counterparties', { id: cp, type: 'supplier', name: `Supplier ${id.slice(0, 4)}` });
+  await s.admin.dal.insert('prices', { id, counterparty_id: cp, item, value, currency: 'USD', unit: 'unit', source_reference: 'seed#1', ...over });
+  return id;
+};
 const quoteFor = async (s: S, markup: number) => {
-  const price = await fact(s, 'supplier-a/WIDGET', 'price', 10, { currency: 'USD', unit: 'unit' });
-  const r = await draftQuote(s.admin, { clientId: await client(s), lines: [{ item: 'WIDGET', priceKey: 'supplier-a/WIDGET', quantity: 10, markup }] });
-  return { price, r };
+  const p = await price(s);
+  const c = await client(s);
+  const r = await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceId: p, quantity: 10, markup }] });
+  return { p, c, r };
 };
 
 // --- Each agent runs on synthetic data ------------------------------------------------------------
@@ -86,22 +94,25 @@ test('ops: checks an order confirmation and reports where the order stands', asy
 test('sales: intake notes items without a price; a quote is a draft with a card until approved', async () => {
   const s = await setup();
   const c = await client(s);
-  await fact(s, 'supplier-a/WIDGET', 'price', 10, { currency: 'USD' });
-  const e = await intakeEnquiry(s.admin, { clientId: c, items: [{ item: 'WIDGET', quantity: 5 }, { item: 'GADGET' }], sourceRef: 'source_document:enq#line 1' });
+  const p = await price(s);
+  const e = await intakeEnquiry(s.emp, { clientId: c, items: [{ item: 'WIDGET', quantity: 5 }, { item: 'GADGET' }], sourceRef: 'source_document:enq#line 1' });
   expect(e.missingPrice).toEqual(['GADGET']);
   await setMarginThreshold(s.admin, 0.1);
-  const q = await draftQuote(s.admin, { clientId: c, enquiryId: e.enquiryId, lines: [{ item: 'WIDGET', priceKey: 'supplier-a/WIDGET', quantity: 5, markup: 0.5 }] });
+  const q = await draftQuote(s.emp, { clientId: c, enquiryId: e.enquiryId, lines: [{ item: 'WIDGET', priceId: p, quantity: 5, markup: 0.5 }] }); // an employee quotes
   if (q.status !== 'drafted') throw new Error('expected a draft');
-  const [row] = await s.admin.dal.find<{ status: string; margin: string }>('quotes', { id: q.quoteId });
+  const [row] = await s.admin.dal.find<{ status: string; margin: string; items: { price_id: string; cost: number; sell: number }[] }>('quotes', { id: q.quoteId });
   expect(row.status).toBe('draft');
-  expect(Number(row.margin)).toBeCloseTo(1 / 3);
+  expect(Number(row.margin)).toBeCloseTo(0.5); // 50% over cost
+  expect(row.items[0]).toMatchObject({ price_id: p, cost: 10, sell: 15 }); // the order check can find the price
+  const [card] = await s.admin.dal.find<{ created_by: string }>('approvals', { id: q.approvalId });
+  expect(card.created_by).toBe('agent:sales');
   await expect(releaseQuote(s.admin, q.quoteId)).rejects.toThrow('not been approved');
   await approve(s.admin, q.approvalId);
   await releaseQuote(s.admin, q.quoteId);
   expect((await s.admin.dal.find<{ status: string }>('quotes', { id: q.quoteId }))[0].status).toBe('approved'); // never 'sent'
   // no current price, no quote
-  const none = await draftQuote(s.admin, { clientId: c, lines: [{ item: 'GADGET', priceKey: 'supplier-a/GADGET', markup: 0.2 }] });
-  expect(none).toEqual({ status: 'incomplete', problems: ['No current price on file for GADGET.'] });
+  const none = await draftQuote(s.admin, { clientId: c, lines: [{ item: 'GADGET', priceId: randomUUID(), markup: 0.2 }] });
+  expect(none).toEqual({ status: 'incomplete', problems: ['No price on file for GADGET.'] });
   expect(await s.admin.dal.find('quotes')).toHaveLength(1);
 });
 
@@ -119,10 +130,12 @@ test('admin: document check, filing proposal, internal reminders, deadlines', as
   const unsure = await proposeFiling(s.admin, down, doc.id, { Other: 'Anything else' });
   expect(unsure.folder).toBeNull();
 
-  await fact(s, 'supplier-a/WIDGET', 'price', 10, { currency: 'USD', validTo: '2026-11-10' });
-  await fact(s, 'supplier-a/GADGET', 'price', 7, { currency: 'USD', validTo: '2027-06-01' });
+  await fact(s, 'supplier-a/contract', 'renewal', 'annual', { validTo: '2026-11-10' });
+  await fact(s, 'supplier-a/contract-2', 'renewal', 'annual', { validTo: '2027-06-01' });
+  await price(s, 'WIDGET', 10, { valid_to: '2026-11-08' });
+  await price(s, 'GADGET', 7, { valid_to: '2027-06-01' });
   const made = await trackDeadlines(s.admin, 14, new Date('2026-11-03T00:00:00Z'));
-  expect(made).toHaveLength(1);
+  expect(made).toHaveLength(2); // one fact, one price
   expect(await trackDeadlines(s.admin, 14, new Date('2026-11-03T00:00:00Z'))).toHaveLength(0); // once only
   const r = (await listOutputs(s.admin, 'admin') as { id: string; kind: string; approval_id: string | null }[]).find((o) => o.id === made[0])!;
   expect(r.approval_id).toBeNull(); // internal reminder: no approval, no send
@@ -188,38 +201,53 @@ test('marketing: brief and content drafts use brand notes and stay drafts', asyn
 test('the margin check flags a quote below the tenant threshold', async () => {
   const s = await setup();
   await setMarginThreshold(s.admin, 0.25);
-  const { r } = await quoteFor(s, 0.2); // cost 10, sell 12: margin 16.7%
+  const { p, c, r } = await quoteFor(s, 0.2); // cost 10, sell 12: 20% over cost
   if (r.status !== 'drafted') throw new Error('expected a draft');
   expect(r.check).toMatchObject({ status: 'below', threshold: 0.25 });
-  expect(r.margin).toBeCloseTo(1 / 6);
+  expect(r.margin).toBeCloseTo(0.2);
   const [ap] = await s.admin.dal.find<{ proposal: { change: string; suggested_action: string } }>('approvals', { id: r.approvalId });
   expect(ap.proposal.change).toMatch(/BELOW the margin threshold/);
   expect(ap.proposal.suggested_action).toBe('reject');
 
-  const ok = await draftQuote(s.admin, { clientId: (await s.admin.dal.find<{ id: string }>('counterparties'))[0].id, lines: [{ item: 'WIDGET', priceKey: 'supplier-a/WIDGET', markup: 0.5 }] });
+  const ok = await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceId: p, markup: 0.5 }] });
   expect(ok).toMatchObject({ check: { status: 'ok' } });
-  await setMarginThreshold(s.admin, 1 / 6); // exactly at the threshold is not below
-  expect(await draftQuote(s.admin, { clientId: (await s.admin.dal.find<{ id: string }>('counterparties'))[0].id, lines: [{ item: 'WIDGET', priceKey: 'supplier-a/WIDGET', markup: 0.2 }] }))
-    .toMatchObject({ check: { status: 'ok' } });
+  await setMarginThreshold(s.admin, 0.2); // exactly at the threshold is not below
+  expect(await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceId: p, markup: 0.2 }] })).toMatchObject({ check: { status: 'ok' } });
 });
 
 test('without a threshold, a person judges the quote; the threshold must be a share', async () => {
   const s = await setup();
   const { r } = await quoteFor(s, 0.2);
   expect(r).toMatchObject({ status: 'drafted', check: { status: 'threshold_not_set' } });
-  await expect(setMarginThreshold(s.admin, 15)).rejects.toThrow('between 0 and 1');
+  await expect(setMarginThreshold(s.admin, -0.1)).rejects.toThrow('cost price');
   await expect(setMarginThreshold(s.emp, 0.1)).rejects.toThrow('admin only');
 });
 
-test('a quote records the price it used, with usage, and flags a stale price', async () => {
+test('a quote keeps the price and its source, warns about an ended price and refuses one not yet valid', async () => {
   const s = await setup();
   const c = await client(s);
-  const price = await fact(s, 'supplier-a/WIDGET', 'price', 10, { currency: 'USD', validTo: '2026-10-01' });
-  const q = await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceKey: 'supplier-a/WIDGET', sell: 15 }] }, new Date('2026-11-03'));
+  const old = await price(s, 'WIDGET', 10, { valid_to: '2026-10-01' });
+  const q = await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceId: old, sell: 15 }] }, new Date('2026-11-03'));
   if (q.status !== 'drafted') throw new Error('expected a draft');
   expect(q.warnings.join(' ')).toMatch(/ended on 2026-10-01/);
-  const use = await s.admin.dal.find<{ item_id: string; output_type: string; output_id: string }>('memory_usage', { item_id: price });
-  expect(use).toEqual([expect.objectContaining({ output_type: 'quote', output_id: q.quoteId })]); // so a correction suggests "requote"
+  const [row] = await s.admin.dal.find<{ items: { price_id: string; price_source: string }[] }>('quotes', { id: q.quoteId });
+  expect(row.items[0]).toMatchObject({ price_id: old, price_source: 'seed#1' });
+  const future = await price(s, 'WIDGET', 10, { valid_from: '2026-12-01' });
+  expect(await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceId: future, sell: 15 }] }, new Date('2026-11-03')))
+    .toEqual({ status: 'incomplete', problems: ['The price for WIDGET is not valid until 2026-12-01.'] });
+  const other = await org(s.db, 'b@x.test'); // another organisation's price does not exist here
+  expect((await draftQuote(other.actor, { clientId: c, lines: [{ item: 'WIDGET', priceId: old, sell: 15 }] }).catch((e: Error) => e.message))).toBe('no such client');
+});
+
+test('an agent-made quote line carries the price id and cost the order check reads', async () => {
+  const s = await setup();
+  await seedQuote(s.admin, 4.2, 4.2);
+  const [p] = await s.admin.dal.find<{ id: string; counterparty_id: string }>('prices');
+  const c = (await s.admin.dal.find<{ id: string; type: string }>('counterparties')).find((x) => x.type === 'client')!.id;
+  const q = await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET-A', priceId: p.id, quantity: 100, markup: 0.2 }] });
+  if (q.status !== 'drafted') throw new Error('expected a draft');
+  const [row] = await s.admin.dal.find<{ items: { price_id: string; cost: number }[] }>('quotes', { id: q.quoteId });
+  expect(row.items[0]).toMatchObject({ price_id: p.id, cost: 4.2 }); // the line the order check reads
 });
 
 // --- Versions, pausing, sending, isolation -----------------------------------------------------------
@@ -242,24 +270,24 @@ test('every output records its model, prompt and workflow, and is audited', asyn
 test('a paused agent creates no new items; others carry on; only an admin can pause', async () => {
   const s = await setup();
   const c = await client(s);
-  await fact(s, 'supplier-a/WIDGET', 'price', 10, { currency: 'USD' });
+  const p = await price(s);
   const count = async () => (await s.admin.dal.find('agent_outputs')).length + (await s.admin.dal.find('approvals')).length + (await s.admin.dal.find('quotes')).length;
   await expect(setAgentPaused(s.emp, 'sales', true)).rejects.toThrow('admin only');
 
   await setAgentPaused(s.admin, 'sales', true);
   expect(await pausedAgents(s.admin)).toEqual(['sales']);
   const before = await count();
-  await expect(draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceKey: 'supplier-a/WIDGET', sell: 12 }] })).rejects.toBeInstanceOf(AgentPausedError);
+  await expect(draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceId: p, sell: 12 }] })).rejects.toBeInstanceOf(AgentPausedError);
   await expect(intakeEnquiry(s.admin, { clientId: c, items: [{ item: 'WIDGET' }], sourceRef: 's' })).rejects.toThrow('paused');
   expect(await count()).toBe(before);
   // the employee hits the same wall
-  await expect(draftQuote(s.emp, { clientId: c, lines: [{ item: 'WIDGET', priceKey: 'supplier-a/WIDGET', sell: 12 }] })).rejects.toThrow('paused');
+  await expect(draftQuote(s.emp, { clientId: c, lines: [{ item: 'WIDGET', priceId: p, sell: 12 }] })).rejects.toThrow('paused');
   // other agents are unaffected
   await draftBrief(s.admin, writerStub('Brief.'), { goal: 'g', audience: 'a' });
 
   await setAgentPaused(s.admin, 'sales', false);
   expect(await pausedAgents(s.admin)).toEqual([]);
-  expect((await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceKey: 'supplier-a/WIDGET', sell: 12 }] })).status).toBe('drafted');
+  expect((await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceId: p, sell: 12 }] })).status).toBe('drafted');
   expect((await listAudit(s.admin.dal)).map((x) => (x as { action: string }).action)).toContain('org.updated');
 });
 
