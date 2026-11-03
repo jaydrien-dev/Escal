@@ -453,11 +453,17 @@ CREATE TABLE research_jobs (
   created_by uuid NOT NULL
 );
 
+-- What the builder observer noticed (spec 7.6). proposed_fix names a draft version; the live version is never touched.
+-- key says which problem this is; evidence lists the record ids behind it, so a scan reports only what is new.
 CREATE TABLE observations (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
+  workflow_id uuid,
   workflow_version_id uuid,
-  issue_type text NOT NULL,
+  issue_type text NOT NULL CHECK (issue_type IN
+    ('repeated_failure', 'low_confidence', 'margin_below_threshold', 'approval_overdue', 'connector_problem', 'heavy_editing', 'correction_rate')),
+  key text NOT NULL CHECK (key <> ''),
+  evidence jsonb NOT NULL DEFAULT '[]',
   explanation text NOT NULL,
   proposed_fix jsonb,
   status text NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'accepted', 'dismissed'))

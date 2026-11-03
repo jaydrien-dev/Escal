@@ -38,7 +38,7 @@ const TABLES: Record<string, string[]> = {
   strategy_nodes: ['id', 'kind', 'origin', 'label', 'status', 'workflow_id', 'evidence', 'grounding', 'links', 'draft'],
   chat_messages: ['id', 'role', 'author', 'content', 'label', 'node_id'],
   research_jobs: ['id', 'topic', 'node_id', 'status', 'summary', 'created_by'],
-  observations: ['id', 'workflow_version_id', 'issue_type', 'explanation', 'proposed_fix', 'status'],
+  observations: ['id', 'workflow_id', 'workflow_version_id', 'issue_type', 'key', 'evidence', 'explanation', 'proposed_fix', 'status'],
   integration_connections: ['id', 'provider', 'scopes', 'status'],
   memory_items: [
     'id', 'type', 'entity_key', 'field', 'value', 'unit', 'currency', 'valid_from', 'valid_to', 'trust_level',
