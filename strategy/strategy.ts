@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts';
-import { getOrganisation } from '../accounts/organisation.ts';
+import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { AGENT_NAME, AGENTS, emit, gate, NONE, pausedAgents } from '../agents/core.ts';
 import type { Writer } from '../agents/writer.ts';
 import { workflowAccuracy } from '../approvals/approvals.ts';
@@ -184,12 +184,23 @@ export async function applyNodeEdit(a: Actor, nodeId: string) {
 interface Change { id: string; price_id: string; previous_value: string | number; new_value: string | number }
 interface QuoteRow { id: string; margin: string | number | null; status: string; items: { price_id?: string }[] }
 
+// The share a price must move before the strategy agent raises it (0.08 = 8%) is the organisation's own setting,
+// set by an admin (founder, 3 Nov 2026). No default: unset means nothing is raised, and `analyse` says so.
+export async function setPriceMoveThreshold(a: Actor, share: number | null) {
+  if (share !== null && !(Number.isFinite(share) && share > 0)) throw new AccountError('the price move is a share above 0');
+  await requireAdmin(a);
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
+  await updateOrganisation(a, { settings: { ...settings, price_move_threshold: share } });
+}
+
 // Reads this tenant's price changes, quotes and workflow approvals. A price move becomes a recommendation only at
-// or above `priceMove` (a share, 0.08 = 8%): there is no built-in cut-off, the caller chooses (open decision).
-// Quotes below the organisation's margin threshold are grouped into one recommendation. A key stops repeats.
-export async function analyse(a: Actor, o: { priceMove: number }) {
+// or above the organisation's price move setting. Quotes below the margin threshold are grouped into one
+// recommendation. A key stops repeats.
+export async function analyse(a: Actor) {
   await gate(a, 'strategy');
-  if (!(Number.isFinite(o.priceMove) && o.priceMove > 0)) throw new AccountError('say how large a price move is worth raising, as a share above 0');
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as { price_move_threshold?: number | null };
+  const priceMove = settings.price_move_threshold ?? null;
+  if (priceMove === null) throw new AccountError('an admin must say how large a price move is worth raising (Settings) before prices can be analysed');
   const seen = new Set((await a.dal.find<{ evidence: { key: string } }>('strategy_recommendations')).map((r) => r.evidence.key));
   const quotes = await a.dal.find<QuoteRow>('quotes');
   const made: { id: string; approvalId: string; text: string }[] = [];
@@ -203,7 +214,7 @@ export async function analyse(a: Actor, o: { priceMove: number }) {
     const used = quotes.filter((q) => q.items.some((i) => i.price_id === c.price_id)).length;
     const move = { changeId: c.id, item: p?.item ?? 'an item', share: (to - from) / from, from, to, currency: p?.currency ?? '', quotesUsing: used };
     moves.push(move);
-    if (Math.abs(move.share) < o.priceMove || seen.has(`price_change:${c.id}`)) continue;
+    if (Math.abs(move.share) < priceMove || seen.has(`price_change:${c.id}`)) continue;
     const text = `The price of ${move.item} moved ${move.share > 0 ? 'up' : 'down'} ${pct(move.share)} (from ${from} to ${to} ${move.currency}). ${used} quote(s) use this price; check them.`;
     made.push({ ...(await recommend(a, { key: `price_change:${c.id}`, text, refs: [`price_change:${c.id}`], source: { type: 'price_change', ref: `price_change:${c.id}`, link: `/prices/${c.price_id}` }, reason: 'Worked out from two recorded prices' })), text });
   }

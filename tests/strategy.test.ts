@@ -9,7 +9,7 @@ import { approve, createWorkflow, reject } from '../approvals/approvals.ts';
 import { setFlag } from '../config/flags.ts';
 import {
   activateNode, analyse, applyNodeEdit, attachEvidence, brainstorm, chat, editNode, firstRun, proposeNode, runNode, runResearch,
-  setNodePaused, settleRecommendation, startIdeaIntake, startResearch, workspace, type NodeStatus,
+  setNodePaused, setPriceMoveThreshold, settleRecommendation, startIdeaIntake, startResearch, workspace, type NodeStatus,
 } from '../strategy/strategy.ts';
 import { createDraft, requestWorkflowActivation, sandboxRun } from '../workflows/engine.ts';
 import { addMember, appDb, org } from './helpers.ts';
@@ -61,9 +61,13 @@ test('strategy output is an approval item only: nothing live changes', async () 
   const s = await setup();
   const m = await priceMove(s, 10, 11);
   await setMarginThreshold(s.admin, 0.1);
+  await expect(analyse(s.admin)).rejects.toThrow('an admin must say');
+  await expect(setPriceMoveThreshold(s.emp, 0.08)).rejects.toThrow('admin only');
+  await expect(setPriceMoveThreshold(s.admin, 0)).rejects.toThrow('above 0');
+  await setPriceMoveThreshold(s.admin, 0.08);
   const before = { versions: await count(s, 'workflow_versions'), quotes: await s.admin.dal.find('quotes'), prices: await s.admin.dal.find('prices'), nodes: await count(s, 'strategy_nodes') };
 
-  const r = await analyse(s.admin, { priceMove: 0.08 });
+  const r = await analyse(s.admin);
   expect(r.recommendations).toHaveLength(2); // the 10% price move and the quote below the 10% threshold
   expect(r.recommendations[0].text).toMatch(/moved up 10\.0%.*1 quote\(s\) use this price/);
   for (const rec of r.recommendations) {
@@ -82,13 +86,13 @@ test('strategy output is an approval item only: nothing live changes', async () 
   expect(m.quote).toBeTruthy();
 
   // Asking again raises nothing new; a smaller move than asked for is only reported.
-  expect((await analyse(s.admin, { priceMove: 0.08 })).recommendations).toHaveLength(0);
+  expect((await analyse(s.admin)).recommendations).toHaveLength(0);
   const s2 = await setup();
+  await setPriceMoveThreshold(s2.admin, 0.08);
   await priceMove(s2, 10, 10.2);
-  const small = await analyse(s2.admin, { priceMove: 0.08 });
+  const small = await analyse(s2.admin);
   expect(small.recommendations).toHaveLength(0);
   expect(small.report.priceMoves).toHaveLength(1);
-  await expect(analyse(s2.admin, { priceMove: 0 })).rejects.toThrow('price move');
 
   // The folder has no way to send or touch a connector.
   for (const f of readdirSync('strategy').filter((x) => x.endsWith('.ts'))) {
@@ -246,7 +250,7 @@ test('a paused strategy agent does nothing; tenants cannot see each other', asyn
   await addNode(s, 'idea');
   await setAgentPaused(s.admin, 'strategy', true);
   await expect(chat(s.emp, 'hello', writerStub('hi'))).rejects.toThrow(AgentPausedError);
-  await expect(analyse(s.admin, { priceMove: 0.1 })).rejects.toThrow(AgentPausedError);
+  await expect(analyse(s.admin)).rejects.toThrow(AgentPausedError);
   expect(await count(s, 'chat_messages')).toBe(0);
   const { actor: other } = await org(s.db, 'b@y.test');
   expect((await workspace(other)).nodes).toHaveLength(0);
