@@ -47,3 +47,10 @@ One list for the founder, collected from every session. Go through it after the 
 ## C. Decided in Session 11 (for the record)
 - Deadlines show in UTC.
 - Money at risk starts as: margin change, else price change, else none. Groups sort by largest amount, then nearest deadline.
+
+## D. Decided / proposed in Session 14 (3 Nov 2026)
+- Staging: a second, private copy of the app with fake data only. Set up when the cloud host is chosen; the rollback drill is repeated there before the Stage B gate is ticked.
+- Backup and restore (PROPOSED, founder said go with it): host owner (the founder for now) turns on daily backups; restore target about 4 hours; at most one day of data lost. Not built or drilled.
+- Real-data guard: keep the email-address screen only. No upload declaration for now.
+- Ops console (staff sign-in and screen): skipped for now. Support access stays the logged function `openSupportSession`.
+- Error wording and support contact: left as is.
