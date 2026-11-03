@@ -41,7 +41,7 @@ export interface ApprovalRow {
   id: string; kind: Kind; workflow_id: string; workflow_version_id: string | null;
   step: string; step_type: string | null; proposal: Proposal; payload: Payload; edited_after: unknown;
   deadline: Date; escalate_to: string; status: 'pending' | 'escalated' | 'approved' | 'rejected';
-  decided_by: string | null; model_version: string | null; prompt_version: string | null;
+  decided_by: string | null; created_by: string; model_version: string | null; prompt_version: string | null;
 }
 
 const fail = (m: string): never => { throw new AccountError(m); };
@@ -140,17 +140,21 @@ async function delegatedFrom(a: Actor, ap: ApprovalRow, now: Date): Promise<stri
   return undefined;
 }
 
+// Throws unless the actor may decide this approval; returns the delegation used, if any.
+// Mode changes and activations: a real admin, with MFA, never a delegate.
+async function authorize(a: Actor, ap: ApprovalRow, now: Date): Promise<string | undefined> {
+  if (ap.kind !== 'change' || a.role === 'admin') return requireAdmin(a) as Promise<undefined>;
+  if (await mayDecide(a.dal, a.profileId, a.role, ap)) return undefined;
+  return (await delegatedFrom(a, ap, now)) ?? fail('not allowed to decide this approval');
+}
+export const canDecide = (a: Actor, ap: ApprovalRow, now = new Date()) => authorize(a, ap, now).then(() => true, () => false);
+
 async function decide(
   a: Actor, id: string, decision: 'approved' | 'rejected', reason: string | undefined, now: Date, edited?: { after: unknown },
 ) {
   const ap = await load(a.dal, id);
   if (ap.status === 'approved' || ap.status === 'rejected') fail('already decided');
-  let via: string | undefined;
-  // Mode changes and activations: a real admin, with MFA, never a delegate.
-  if (ap.kind !== 'change' || a.role === 'admin') await requireAdmin(a);
-  else if (!(await mayDecide(a.dal, a.profileId, a.role, ap))) {
-    via = (await delegatedFrom(a, ap, now)) ?? fail('not allowed to decide this approval');
-  }
+  const via = await authorize(a, ap, now);
   if (edited && ap.kind !== 'change') fail('a mode change or an activation cannot be edited');
   if (ap.kind === 'mode_change' && decision === 'approved') await checkModeEvidence(a.dal, ap.workflow_id, (ap.payload as { mode: Mode }).mode);
   if (ap.kind === 'activation' && decision === 'approved') await checkActivation(a.dal, ap);

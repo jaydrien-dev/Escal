@@ -115,3 +115,12 @@
 - Generated outputs are graded by a person against `evals/rubric.json`; a label sheet naming a model as labeller is rejected. No LLM-only grader.
 - `npm run evals` runs with `--experimental-transform-types` (the DAL uses parameter properties, which Node's strip-only mode rejects). It is not part of `npm run check`: it needs an API key and the labelled set is empty.
 - `tests/jev.test.ts` source scan now lists `evals/run.ts` among the files that may name the model: it runs the extraction assist, nothing else.
+- Web app (Session 11): server-rendered HTML from `node:http`, plain forms, native `<details>`, no client script and no framework or new dependency. Reason: nothing to build or ship but HTML and CSS, keyboard and screen-reader behaviour comes from the platform, and every request is checked against the database.
+- Colours live in `design/tokens.json` only; `web/tokens.ts` turns them into CSS variables and sizes into rem (text scales to 200%). An ESLint rule on `web/**` refuses hex and rgb/hsl-style colour values, and `tests/web.test.ts` runs it.
+- `token-warning-TODO` and `token-status-neutral-TODO` are aliases of `ink` and `muted` until the founder approves status tokens. They are always shown with words, never as colour alone.
+- Strings are `web/strings/{en,ms,zh}.json`. ms and zh values carry the `TODO-TRANSLATE: ` prefix (English text underneath), which the page never shows, until a native speaker reviews them.
+- Money at risk (proposed, founder agreed 3 Nov 2026 as a starting rule): the absolute change in margin on the card, else the absolute change in price, else none. Inbox groups sort by the largest money first, then the nearest deadline. Similar = same producer, workflow and step.
+- Confidence bands on the card use the existing Jev threshold (0.70); 'pending' shows "Not scored yet".
+- The employee Inbox lists only approvals the employee may decide (`canDecide`, which shares its check with `approve`/`edit`/`reject`).
+- Layout tests drive headless Edge or Chrome (found on the machine, no npm dependency) with each page in an iframe of exact width, because the browser will not open a window narrower than about 500px. They skip when no browser is installed.
+- `npm run demo` boots an in-memory database with one synthetic mismatch, for trying the Inbox by hand.

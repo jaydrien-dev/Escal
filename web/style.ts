@@ -1,0 +1,59 @@
+import { cssVariables } from './tokens.ts';
+
+// Colours come from the Ledger variables only. Sizes are in rem so text can scale to 200%.
+const base = `
+*{box-sizing:border-box}
+html{font-size:100%}
+body{margin:0;background:var(--surface-100);color:var(--body);font-family:var(--font-sans);font-size:var(--body-size);line-height:var(--body-line);font-weight:var(--body-weight)}
+h1{margin:0 0 var(--space-2);color:var(--ink);font-size:var(--heading-1-size);line-height:var(--heading-1-line);font-weight:var(--heading-1-weight);letter-spacing:-0.02em;overflow-wrap:anywhere}
+h2{margin:0;color:var(--ink);font-size:var(--heading-2-size);line-height:var(--heading-2-line);font-weight:var(--heading-2-weight)}
+p{margin:0 0 var(--space-2)}
+a{color:var(--brand)}
+:focus-visible{outline:0.1875rem solid var(--brand);outline-offset:0.125rem}
+.skip{position:absolute;left:var(--space-2);top:-6rem;background:var(--surface-0);padding:var(--space-2);z-index:10}
+.skip:focus{top:var(--space-2)}
+.app{min-height:100vh}
+main{padding:var(--space-4);padding-bottom:calc(var(--space-8) + 4.5rem);max-width:60rem;overflow-wrap:anywhere}
+.tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--surface-0);border-top:0.0625rem solid var(--border-subtle);z-index:5}
+.tabs a{flex:1;min-height:3.5rem;display:flex;align-items:center;justify-content:center;text-align:center;padding:var(--space-1) var(--space-2);color:var(--body);text-decoration:none;font-size:var(--label-size);line-height:var(--label-line);font-weight:var(--label-weight);border-top:0.25rem solid transparent}
+.tabs a[aria-current=page]{color:var(--brand);border-top-color:var(--brand);font-weight:700}
+.badge{display:inline-block;margin:0 0 var(--space-4);padding:0 var(--space-2);border:0.0625rem solid var(--border-control);border-radius:var(--radius-sm);background:var(--surface-0);color:var(--ink);font-size:var(--label-size);line-height:var(--label-line);font-weight:var(--label-weight)}
+.muted{color:var(--muted)}
+.card{background:var(--surface-0);border:0.0625rem solid var(--border-subtle);border-radius:var(--radius-lg);box-shadow:var(--shadow-card);padding:var(--space-4);margin:0 0 var(--space-4)}
+.card header{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-2);color:var(--muted);font-size:var(--label-size);line-height:var(--label-line);margin-bottom:var(--space-2)}
+.card .summary{color:var(--ink);font-weight:500;margin:0 0 var(--space-2)}
+.chip{color:var(--token-status-neutral-TODO)}
+.warn{color:var(--token-warning-TODO);font-weight:700}
+.pair{display:flex;flex-wrap:wrap;gap:var(--space-4);margin:var(--space-2) 0}
+.pair section{flex:1 1 12rem;min-width:0}
+.pair h3{margin:0;color:var(--muted);font-size:var(--label-size);line-height:var(--label-line);font-weight:var(--label-weight)}
+dl{margin:0}
+dt{color:var(--muted);font-size:var(--label-size)}
+dd{margin:0 0 var(--space-1);color:var(--ink)}
+.actions{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:flex-end;margin-top:var(--space-4)}
+.actions label{flex:1 1 12rem}
+label{display:block;font-size:var(--label-size);line-height:var(--label-line);font-weight:var(--label-weight);color:var(--ink)}
+input,textarea{display:block;width:100%;min-height:2.75rem;margin-top:var(--space-1);padding:var(--space-1) var(--space-2);background:var(--surface-0);color:var(--ink);border:0.0625rem solid var(--border-control);border-radius:var(--radius-md);font:inherit}
+button,.button{min-height:2.75rem;padding:0 var(--space-4);border-radius:var(--radius-md);border:0.0625rem solid var(--border-control);background:var(--surface-0);color:var(--ink);font:inherit;font-size:var(--label-size);font-weight:var(--label-weight);cursor:pointer}
+button.primary{background:var(--brand);border-color:var(--brand);color:var(--surface-0)}
+button.danger{color:var(--danger);border-color:var(--danger)}
+details{margin-top:var(--space-2)}
+summary{min-height:2.75rem;display:flex;align-items:center;color:var(--brand);cursor:pointer;font-size:var(--label-size);font-weight:var(--label-weight)}
+.banner{background:var(--surface-0);border:0.0625rem solid var(--border-control);border-left:0.375rem solid var(--success);border-radius:var(--radius-md);padding:var(--space-2) var(--space-4);margin:0 0 var(--space-4);color:var(--ink)}
+.banner.error{border-left-color:var(--danger)}
+footer{margin-top:var(--space-8);color:var(--muted);font-size:var(--label-size)}
+footer form{display:inline}
+footer a,footer button{display:inline-flex;align-items:center;min-height:2.75rem;margin-right:var(--space-2)}
+footer button{border:0;background:none;color:var(--brand);text-decoration:underline;padding:0}
+pre{white-space:pre-wrap;background:var(--surface-0);border:0.0625rem solid var(--border-subtle);border-radius:var(--radius-md);padding:var(--space-4);color:var(--ink)}
+ol.trail{list-style:none;margin:0;padding:0}
+ol.trail li{background:var(--surface-0);border-left:0.25rem solid var(--border-control);padding:var(--space-2) var(--space-4);margin:0 0 var(--space-2)}
+@media (min-width:48rem){
+  .tabs{top:0;right:auto;width:12rem;flex-direction:column;border-top:0;border-right:0.0625rem solid var(--border-subtle);padding-top:var(--space-4)}
+  .tabs a{flex:none;justify-content:flex-start;border-top:0;border-left:0.25rem solid transparent;padding-left:var(--space-4)}
+  .tabs a[aria-current=page]{border-left-color:var(--brand)}
+  .app.has-nav main{margin-left:12rem;padding-bottom:var(--space-8)}
+}
+`;
+
+export const css = cssVariables() + base;

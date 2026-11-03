@@ -1,0 +1,137 @@
+import { readFile } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { join } from 'node:path';
+import { AccountError, authenticate, login, logout, type Actor } from '../accounts/accounts.ts';
+import { approve, canDecide, edit, getApproval, reject, type ApprovalRow } from '../approvals/approvals.ts';
+import { sourceOf, type Storage } from '../extraction/extract.ts';
+import type { Queryable } from '../tenancy/dal.ts';
+import { isLang, type Lang } from './i18n.ts';
+import { auditPage, errorPage, inboxPage, loginPage, placeholderPage, sourcePage, TABS, type CardData, type Ctx, type Flash, type TrailEntry } from './pages.ts';
+
+// Server-rendered pages and plain forms: no client script, so nothing to ship but HTML and CSS.
+// Every request is authenticated against the database; the cookie is only the session token.
+const COOKIE = 'escal_session';
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store',
+};
+
+const cookies = (req: IncomingMessage) =>
+  Object.fromEntries((req.headers.cookie ?? '').split(/;\s*/).filter(Boolean).map((c) => [c.slice(0, c.indexOf('=')), decodeURIComponent(c.slice(c.indexOf('=') + 1))]));
+
+async function form(req: IncomingMessage): Promise<URLSearchParams> {
+  let body = '';
+  for await (const chunk of req) { body += chunk; if (body.length > 100_000) throw new AccountError('request too large'); }
+  return new URLSearchParams(body);
+}
+
+export function createApp(db: Queryable, storage: Storage) {
+  const send = (res: ServerResponse, status: number, html: string, extra: Record<string, string | string[]> = {}) => { res.writeHead(status, { ...HEADERS, ...extra }); res.end(html); };
+  const redirect = (res: ServerResponse, to: string, extra: Record<string, string | string[]> = {}) => { res.writeHead(303, { location: to, ...extra }); res.end(); };
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+
+  async function inbox(a: Actor): Promise<CardData[]> {
+    const names = new Map((await a.dal.find<{ id: string; name: string }>('profiles')).map((p) => [p.id, p.name]));
+    const workflows = new Map((await a.dal.find<{ id: string; name: string }>('workflows')).map((w) => [w.id, w.name]));
+    const open = (await a.dal.find<ApprovalRow>('approvals')).filter((x) => x.status === 'pending' || x.status === 'escalated');
+    const mine = await Promise.all(open.map(async (ap) => (await canDecide(a, ap)) ? ap : null));
+    return mine.filter((ap): ap is ApprovalRow => ap !== null).map((ap) => ({ ap, workflow: workflows.get(ap.workflow_id) ?? null, names }));
+  }
+
+  async function trail(a: Actor, id: string) {
+    await getApproval(a.dal, id);
+    const names = new Map((await a.dal.find<{ id: string; name: string }>('profiles')).map((p) => [p.id, p.name]));
+    const events = await a.dal.find<TrailEntry>('audit_log', { entity: `approval:${id}` });
+    return { events, names };
+  }
+
+  async function decide(a: Actor, id: string, verb: string, f: URLSearchParams) {
+    const note = f.get('note')?.trim() || undefined;
+    if (verb === 'approve') await approve(a, id, note);
+    else if (verb === 'reject') await reject(a, id, note);
+    else {
+      const ap = await getApproval(a.dal, id);
+      const next = { ...(ap.proposal.after as Record<string, unknown>) };
+      for (const [k, v] of Object.entries(next)) {
+        const raw = f.get(`f_${k}`);
+        if (raw === null) continue;
+        if (typeof v === 'number') { const n = Number(raw); if (raw.trim() === '' || !Number.isFinite(n)) throw new AccountError(`Enter a number for ${k.replace(/_/g, ' ')}.`); next[k] = n; }
+        else if (typeof v === 'string') next[k] = raw;
+      }
+      await edit(a, id, next, note);
+    }
+  }
+
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const jar = cookies(req);
+    const asked = url.searchParams.get('lang');
+    const setLang: Record<string, string> = isLang(asked) ? { 'set-cookie': `lang=${asked}; Path=/; SameSite=Strict${secure}` } : {};
+    const lang: Lang = isLang(asked) ? asked : isLang(jar.lang) ? jar.lang : 'en';
+    const c: Ctx = { lang, path: url.pathname };
+    const post = req.method === 'POST';
+    if (req.method !== 'GET' && !post) return send(res, 405, errorPage(c, 'Method not allowed'));
+
+    if (url.pathname === '/login') {
+      if (!post) return send(res, 200, loginPage(c), setLang);
+      const f = await form(req);
+      try {
+        const token = await login(db, f.get('email') ?? '', f.get('password') ?? '', f.get('code') || undefined);
+        return redirect(res, '/inbox', { 'set-cookie': `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict${secure}` });
+      } catch { return send(res, 401, loginPage(c, true)); }
+    }
+
+    let a: Actor;
+    try { a = await authenticate(db, jar[COOKIE] ?? ''); } catch { return redirect(res, '/login'); }
+    if (url.pathname === '/logout' && post) {
+      await logout(a);
+      return redirect(res, '/login', { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Max-Age=0` });
+    }
+    if (url.pathname === '/') return redirect(res, '/inbox');
+
+    const tab = url.pathname.slice(1);
+    try {
+      if (!post && url.pathname === '/inbox') {
+        const kind = url.searchParams.get('done'), id = url.searchParams.get('id') ?? '';
+        const flash: Flash | undefined = kind && ['approved', 'rejected', 'edited'].includes(kind) && new RegExp(`^${UUID}$`).test(id) ? { kind, id } : undefined;
+        return send(res, 200, inboxPage(c, await inbox(a), flash), setLang);
+      }
+      if (!post && (TABS as readonly string[]).includes(tab)) return send(res, 200, placeholderPage(c, tab as (typeof TABS)[number]), setLang);
+
+      const m = url.pathname.match(new RegExp(`^/approvals/(${UUID})/(approve|reject|edit|audit)$`));
+      if (m && post && m[2] !== 'audit') {
+        try { await decide(a, m[1], m[2], await form(req)); }
+        catch (e) {
+          if (!(e instanceof AccountError)) throw e;
+          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }));
+        }
+        return redirect(res, `/inbox?done=${m[2] === 'approve' ? 'approved' : m[2] === 'reject' ? 'rejected' : 'edited'}&id=${m[1]}`);
+      }
+      if (m && !post && m[2] === 'audit') {
+        const { events, names } = await trail(a, m[1]);
+        return send(res, 200, auditPage(c, events, names), setLang);
+      }
+
+      const s = url.pathname.match(new RegExp(`^/sources/(${UUID})$`));
+      if (s && !post) {
+        const [doc] = await a.dal.find<{ type: string; filename: string; file_path: string }>('source_documents', { id: s[1] });
+        if (!doc) return send(res, 404, errorPage(c, 'We could not find that source.'));
+        const text = ['text', 'eml', 'xlsx'].includes(doc.type) ? sourceOf(doc, await readFile(join(storage.root, doc.file_path))).text : undefined;
+        return send(res, 200, sourcePage(c, doc.filename, text), setLang);
+      }
+      return send(res, 404, errorPage(c, 'We could not find that page.'));
+    } catch (e) {
+      if (e instanceof AccountError) return send(res, 400, errorPage(c, e.message));
+      throw e;
+    }
+  }
+
+  return (req: IncomingMessage, res: ServerResponse) => {
+    handle(req, res).catch(() => { if (!res.headersSent) send(res, 500, errorPage({ lang: 'en', path: '/' }, 'Something went wrong. Check the Inbox before trying again.')); else res.end(); });
+  };
+}
+
+export const listen = (db: Queryable, storage: Storage, port = 0): Promise<Server> =>
+  new Promise((ok) => { const s = createServer(createApp(db, storage)); s.listen(port, '127.0.0.1', () => ok(s)); });

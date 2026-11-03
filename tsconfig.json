@@ -9,5 +9,5 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true
   },
-  "include": ["tenancy", "audit", "accounts", "approvals", "config", "decisions", "evals", "extraction", "ingestion", "fixtures", "tests"]
+  "include": ["tenancy", "audit", "accounts", "approvals", "config", "decisions", "evals", "extraction", "ingestion", "web", "fixtures", "tests"]
 }
