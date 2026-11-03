@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts';
-import { newSecret, sha256 } from '../accounts/crypto.ts';
+import { sha256 } from '../accounts/crypto.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { createApproval, createWorkflow } from '../approvals/approvals.ts';
 import { isEnabled, type Flag } from '../config/flags.ts';
@@ -72,16 +72,18 @@ export const accountingStub = (a: Actor, net: Net, op: string) => callOut(a, net
 export const eInvoicingStub = (a: Actor, net: Net, op: string) => callOut(a, net, 'e_invoicing', 'submit', op, null);
 
 // --- Email forwarding -----------------------------------------------------------------------
-// The address is `in+<tenant>.<secret>@<domain>`. Only a hash of the secret is stored. Asking again
+// The address is the organisation's inbox with a plus tag: `inbox+<tenant>.<secret>@gmail.com` (Gmail and most mail
+// systems deliver it to `inbox@...`). The secret is lowercase hex because mail systems may change case. Only a hash of the secret is stored. Asking again
 // rotates it: the old address stops working.
 
-export async function enableEmailForwarding(a: Actor, domain: string): Promise<string> {
+export async function enableEmailForwarding(a: Actor, inbox: string): Promise<string> {
   await requireAdmin(a);
-  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) fail('Set a valid inbound email domain first.');
+  const [name, host] = inbox.toLowerCase().split('@');
+  if (!/^[a-z0-9._-]+$/.test(name ?? '') || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host ?? '')) fail('Set a valid inbound email address first.');
   for (const c of await a.dal.find<Conn>('integration_connections', { provider: 'email', status: 'connected' })) await revoke(a, c.id);
-  const secret = newSecret();
+  const secret = randomBytes(24).toString('hex');
   await open(a.dal, a.profileId, 'email', ['receive'], sha256(secret));
-  return `in+${a.dal.tenantId}.${secret}@${domain}`;
+  return `${name}+${a.dal.tenantId}.${secret}@${host}`;
 }
 
 export interface Inbound { to: string; filename?: string; bytes: Buffer }
@@ -89,7 +91,7 @@ export interface Inbound { to: string; filename?: string; bytes: Buffer }
 // Mail sent to the forwarding address goes through the same pipeline as an upload (Session 3).
 // Unknown, wrong or revoked addresses are refused and nothing is stored.
 export async function receiveForwarded(db: Queryable, st: Storage, assist: Assist, router: Router, m: Inbound) {
-  const local = m.to.match(/^in\+([^@]+)@/i)?.[1] ?? '';
+  const local = m.to.toLowerCase().match(/\+([^@+]+)@/)?.[1] ?? '';
   const [tenantId, secret] = local.split('.');
   let dal: TenantDal;
   try { dal = new TenantDal(db, tenantId); } catch { return fail('Unknown forwarding address.'); }

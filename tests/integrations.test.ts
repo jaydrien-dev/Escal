@@ -15,7 +15,7 @@ const recorder = () => { const calls: unknown[][] = []; const net: Net = { async
 test('an email sent to the forwarding address ingests end to end; wrong or revoked addresses are refused', async () => {
   const db = await appDb();
   const { actor: a } = await org(db);
-  const to = await enableEmailForwarding(a, 'in.example.test');
+  const to = await enableEmailForwarding(a, 'Inbox@Gmail.com');
   const st = storage(), assist = fixtureAssist(a);
   const r = await receiveForwarded(db, st, assist, pendingRouter, { to, filename: 'multi-supplier.eml', bytes: fixture('multi-supplier.eml') });
   expect(r.extractions[r.ingested.id].records).toHaveLength(3);
@@ -26,7 +26,8 @@ test('an email sent to the forwarding address ingests end to end; wrong or revok
   const [c] = await listConnections(a.dal);
   await revoke(a, c.id);
   await expect(receiveForwarded(db, st, assist, pendingRouter, { to, filename: 'x.eml', bytes: fixture('amendment.eml') })).rejects.toThrow('Unknown forwarding address');
-  const again = await enableEmailForwarding(a, 'in.example.test'); // a new address works, the old one stays dead
+  expect(to).toMatch(/^inbox\+[0-9a-f-]{36}\.[0-9a-f]{48}@gmail\.com$/);
+  const again = await enableEmailForwarding(a, 'Inbox@Gmail.com'); // a new address works, the old one stays dead
   expect(again).not.toBe(to);
 });
 
