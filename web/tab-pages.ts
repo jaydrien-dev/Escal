@@ -93,7 +93,7 @@ export function businessPage(c: Ctx, v: BusinessView, n?: Notice): string {
 // --- Settings ---------------------------------------------------------------------------------
 
 export interface SettingsView {
-  admin: boolean; mfaEnabled: boolean; mfaSecret?: string; offer: boolean; warning: string | null;
+  admin: boolean; mfaEnabled: boolean; mfaSecret?: string; warning: string | null;
   members: { id: string; name: string; email: string; role: string; status: string; me: boolean }[];
   memoryAccess: string; margin: number | null; priceMove: number | null; languages: string[];
   connections: { provider: string; status: string }[]; flags: { flag: string; enabled: boolean }[]; at: Date | string;
@@ -113,7 +113,6 @@ export function settingsPage(c: Ctx, v: SettingsView, n?: Notice): string {
       : `<p>${esc(t(c.lang, 'mfa.off'))}</p>${btn(c, 'mfa.start', '/settings/mfa/start', 'primary')}`;
   const unset = t(c.lang, 'margin.unset');
   return page(c, t(c.lang, 'tab.settings'), `<h1>${esc(t(c.lang, 'tab.settings'))}</h1>${banner(n)}${v.admin ? '' : `<p class="muted">${esc(t(c.lang, 'settings.adminOnly'))}</p>`}`
-    + (v.offer ? `<div class="banner"><p>${esc(t(c.lang, 'members.offer'))}</p>${btn(c, 'members.accept', '/settings/offer/accept', 'primary')}</div>` : '')
     + (v.admin ? `<h2>${esc(t(c.lang, 'mfa.title'))}</h2>${mfa}` : '')
     + `<h2>${esc(t(c.lang, 'members.title'))}</h2>${v.warning ? `<p class="banner" role="status">${esc(t(c.lang, 'members.warning'))}</p>` : ''}<ul class="list">${members}</ul>`
     + form('/settings/invite', `<h3>${esc(t(c.lang, 'members.invite'))}</h3>${field(c, 'login.email', '<input name="email" type="email" required>')}${field(c, 'members.role', sel('role', 'employee', ['employee', 'admin'], (o) => `role.${o}`))}`, 'members.sendInvite')

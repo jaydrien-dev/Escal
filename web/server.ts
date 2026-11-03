@@ -9,8 +9,8 @@ import { claudeWriter } from '../agents/writer.ts';
 import { defaultJev } from '../decisions/jev.ts';
 import type { ChatDeps } from '../chat/chat.ts';
 import { claudeDrafter } from '../workflows/builder.ts';
-import { isLang, type Lang } from './i18n.ts';
-import { tabRoute } from './tabs.ts';
+import { isLang, t, type Lang } from './i18n.ts';
+import { memoryAct, memoryInbox, openOffer, tabRoute } from './tabs.ts';
 import { auditPage, errorPage, inboxPage, loginPage, sourcePage, type CardData, type Ctx, type Flash, type TrailEntry } from './pages.ts';
 
 // Server-rendered pages and plain forms: no client script, so nothing to ship but HTML and CSS.
@@ -45,6 +45,8 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
     const mine = await Promise.all(open.map(async (ap) => (await canDecide(a, ap)) ? ap : null));
     return mine.filter((ap): ap is ApprovalRow => ap !== null).map((ap) => ({ ap, workflow: workflows.get(ap.workflow_id) ?? null, names }));
   }
+
+  const extras = async (a: Actor) => ({ memory: await memoryInbox(a), offer: await openOffer(a) });
 
   async function trail(a: Actor, id: string) {
     await getApproval(a.dal, id);
@@ -102,11 +104,23 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
       if (!post && url.pathname === '/inbox') {
         const kind = url.searchParams.get('done'), id = url.searchParams.get('id') ?? '';
         const flash: Flash | undefined = kind && ['approved', 'rejected', 'edited'].includes(kind) && new RegExp(`^${UUID}$`).test(id) ? { kind, id } : undefined;
-        return send(res, 200, inboxPage(c, await inbox(a), flash), setLang);
+        const ok = url.searchParams.get('ok');
+        const note: Flash | undefined = flash ?? (ok === 'members.offerAccepted' || ok === 'inbox.mem.done' ? { ok: t(lang, ok) } : undefined);
+        return send(res, 200, inboxPage(c, await inbox(a), note, await extras(a)), setLang);
       }
       if (['chat', 'business', 'settings'].includes(tab) || /^(chat|business|settings)\//.test(url.pathname.slice(1))) {
         const r = await tabRoute({ a, c, url, post, req, form: () => form(req), deps, storage });
         if (r) return 'to' in r ? redirect(res, r.to) : send(res, r.status, r.html, setLang);
+      }
+
+      const mem = url.pathname.match(new RegExp(`^/inbox/memory/(${UUID})/(approve|reject|keep|affected)$`));
+      if (mem && post) {
+        try { await memoryAct(a, mem[1], mem[2], await form(req)); }
+        catch (e) {
+          if (!(e instanceof AccountError)) throw e;
+          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
+        }
+        return redirect(res, '/inbox?ok=inbox.mem.done');
       }
 
       const m = url.pathname.match(new RegExp(`^/approvals/(${UUID})/(approve|reject|edit|audit)$`));
@@ -114,7 +128,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
         try { await decide(a, m[1], m[2], await form(req)); }
         catch (e) {
           if (!(e instanceof AccountError)) throw e;
-          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }));
+          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
         }
         return redirect(res, `/inbox?done=${m[2] === 'approve' ? 'approved' : m[2] === 'reject' ? 'rejected' : 'edited'}&id=${m[1]}`);
       }

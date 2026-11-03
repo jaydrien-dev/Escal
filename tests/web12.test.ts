@@ -215,6 +215,16 @@ test('the library lists an open conflict with trust labels', async () => {
     const page = (await s.go('/business')).text;
     expect(page).toContain('Open conflicts');
     expect(page).toContain('Two values disagree.');
+    // ...and the decision is in the Inbox: keep the current value.
+    const inbox = (await s.go('/inbox')).text;
+    expect(inbox).toContain('Conflict on supplier-a/item-1');
+    const [, rowId, keep] = inbox.match(/inbox\/memory\/([0-9a-f-]{36})\/keep" name="keep" value="([0-9a-f-]{36})">Use the new/)!;
+    expect(rowId).toBeDefined();
+    const keepCurrent = inbox.match(/name="keep" value="([0-9a-f-]{36})">Keep the current/)![1];
+    expect(keepCurrent).not.toBe(keep);
+    expect((await s.go(`/inbox/memory/${rowId}/keep`, { body: { keep: keepCurrent } })).res.headers.get('location')).toBe('/inbox?ok=inbox.mem.done');
+    expect((await s.go('/inbox')).text).not.toContain('Conflict on');
+    expect((await s.go('/business')).text).toContain('No open conflicts.');
     expect(page).toContain('supplier-a/item-1 · price');
     expect(page).toContain('10 USD');
     expect(page).toContain('12 USD');
@@ -299,4 +309,39 @@ test('every fixed key the new pages use exists, and the page code never shows a 
   const keys = new Set([...src.matchAll(/\bt\((?:c\.lang|r\.c\.lang|'en'), '([\w.]+)'/g)].map((m) => m[1]));
   expect(keys.size).toBeGreaterThan(100);
   for (const k of keys) expect(strings.en[k], k).toBeDefined();
+});
+
+test('memory approvals and the admin-role offer are in the Inbox, with the same rules as before', async () => {
+  const s = await boot();
+  try {
+    const e = await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
+    const emp = await (await import('../accounts/accounts.ts')).authenticate(s.db, e.token);
+    const jev: Jev = { threshold: 0.7, client: { call: async () => ({ model: 'jev-test-1', answers: { q: choice('general', 0.95) } }) } };
+    const added = await addItem(emp, jev, { type: 'fact', entityKey: 'supplier-a/item-2', field: 'note', value: 'ships monthly', sourceReference: 'source_document:test#line 2' });
+    let inbox = (await s.go('/inbox')).text;
+    expect(inbox).toContain('Add note of supplier-a/item-2 to memory?');
+    expect(inbox).not.toContain('name="tier"'); // Jev already gave a tier
+    expect((await s.go(`/inbox/memory/${added.inboxId}/approve`, { body: {} })).res.headers.get('location')).toBe('/inbox?ok=inbox.mem.done');
+    expect((await listItems(s.o.actor, { id: added.id }))[0]).toMatchObject({ status: 'current', trust_level: 'verified' });
+    expect((await s.go(`/inbox/memory/${added.inboxId}/approve`, { body: {} })).res.status).toBe(400); // already decided
+
+    // The author cannot decide their own item.
+    const mine = await addItem(emp, jev, { type: 'fact', entityKey: 'supplier-a/item-3', field: 'note', value: 'x', sourceReference: 'source_document:test#line 3' });
+    for (const k of Object.keys(s.jar)) delete s.jar[k];
+    await s.signIn('e@x.test');
+    expect((await s.go('/inbox')).text).not.toContain('item-3');
+    expect((await s.go(`/inbox/memory/${mine.inboxId}/approve`, { body: {} })).res.status).toBe(400);
+
+    // A role offer is accepted from the Inbox.
+    for (const k of Object.keys(s.jar)) delete s.jar[k];
+    await s.signIn('a@x.test', totpNow(s.o.secret));
+    await s.go(`/settings/members/${e.profileId}/role`, { body: { role: 'admin' } });
+    for (const k of Object.keys(s.jar)) delete s.jar[k];
+    await s.signIn('e@x.test');
+    inbox = (await s.go('/inbox')).text;
+    expect(inbox).toContain('You have been offered the admin role.');
+    expect((await s.go('/settings/offer/accept', { method: 'POST' })).res.headers.get('location')).toBe('/inbox?ok=members.offerAccepted');
+    expect((await s.go('/inbox?ok=members.offerAccepted')).text).toContain('You are now an admin.');
+    expect((await s.go('/inbox')).text).not.toContain('offered the admin role');
+  } finally { s.server.close(); }
 });

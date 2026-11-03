@@ -152,7 +152,7 @@
   "lib.intro": "What the business knows. Each item shows how far it can be trusted.",
   "lib.conflicts": "Open conflicts",
   "lib.noConflicts": "No open conflicts.",
-  "lib.conflictHint": "Two values disagree. A person has to pick the one that stands.",
+  "lib.conflictHint": "Two values disagree. Decide which one stands in the Inbox.",
   "lib.documents": "Documents",
   "lib.noDocuments": "No documents yet.",
   "lib.facts": "Facts",
@@ -234,5 +234,18 @@
   "lang.zh": "Mandarin",
   "lang.none": "Keep at least one language.",
   "early.title": "Early version",
-  "early.body": "This is an early version. Some parts are rough and some are missing. Nothing is sent to anyone outside your organisation without a person approving it."
+  "early.body": "This is an early version. Some parts are rough and some are missing. Nothing is sent to anyone outside your organisation without a person approving it.",
+  "inbox.mem.keepNew": "Use the new value",
+  "inbox.mem.keepCurrent": "Keep the current value",
+  "inbox.mem.tier": "Risk tier",
+  "inbox.mem.chooseTier": "Choose a tier",
+  "inbox.mem.requote": "Quote again",
+  "inbox.mem.resend": "Send again",
+  "inbox.mem.noAction": "No action needed",
+  "inbox.mem.affected": "A value that was corrected had been used in earlier work. What should happen?",
+  "inbox.mem.kind": "Memory",
+  "inbox.mem.current": "Current",
+  "inbox.mem.new": "New",
+  "inbox.mem.done": "Done. The memory library is updated.",
+  "inbox.mem.offer": "You have been offered the admin role."
 }

@@ -2,6 +2,7 @@ import type { ApprovalRow } from '../approvals/approvals.ts';
 import { LANGS, LANG_NAMES, t, type Lang } from './i18n.ts';
 import { agentKey, confidenceBand, groupInbox, moneyAtRisk, summaryLine } from './inbox.ts';
 import { css } from './style.ts';
+import type { MemoryCard } from './tabs.ts';
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => ENTITIES[c]);
@@ -86,11 +87,29 @@ function card(c: Ctx, d: CardData): string {
     + `<p><a href="/approvals/${ap.id}/audit">${esc(t(c.lang, 'card.audit'))}</a></p></details></article>`;
 }
 
-export type Flash = { kind: string; id: string } | { error: string };
+export type Flash = { kind: string; id: string } | { error: string } | { ok: string };
+export interface InboxExtras { memory: MemoryCard[]; offer: boolean }
 
-export function inboxPage(c: Ctx, items: CardData[], flash?: Flash): string {
+const TIERS = ['money', 'commitments', 'identity', 'general'];
+function memoryCard(c: Ctx, m: MemoryCard): string {
+  const tier = m.needsTier ? `<p><label>${esc(t(c.lang, 'inbox.mem.tier'))}<select name="tier" required><option value="">${esc(t(c.lang, 'inbox.mem.chooseTier'))}</option>${TIERS.map((x) => `<option value="${x}">${esc(t(c.lang, `tier.${x}`))}</option>`).join('')}</select></label></p>` : '';
+  const act = `/inbox/memory/${m.id}`;
+  const body = m.kind === 'conflict' && m.keepIds
+    ? `<form method="post" class="actions">${tier}<button class="primary" formaction="${act}/keep" name="keep" value="${m.keepIds[0]}">${esc(t(c.lang, 'inbox.mem.keepNew'))}</button>`
+      + `<button class="primary" formaction="${act}/keep" name="keep" value="${m.keepIds[1]}">${esc(t(c.lang, 'inbox.mem.keepCurrent'))}</button></form>`
+    : m.kind === 'affected_by_correction'
+      ? `<p>${esc(t(c.lang, 'inbox.mem.affected'))}</p><form method="post" class="actions">${(['requote', 'resend', 'no_action'] as const).map((x) =>
+        `<button formaction="${act}/affected" name="action" value="${x}">${esc(t(c.lang, `inbox.mem.${x === 'no_action' ? 'noAction' : x}`))}</button>`).join('')}</form>`
+      : `<form method="post" class="actions">${tier}<label>${esc(t(c.lang, 'card.note'))}<input name="note"></label>`
+        + `<button class="primary" formaction="${act}/approve">${esc(t(c.lang, 'card.approve'))}</button><button class="danger" formaction="${act}/reject">${esc(t(c.lang, 'card.reject'))}</button></form>`;
+  return `<article class="card"><header><span>${esc(t(c.lang, 'inbox.mem.kind'))}</span></header><p class="summary">${esc(summaryLine(m.change))}</p>`
+    + `<div class="pair">${pairList(t(c.lang, m.kind === 'conflict' ? 'inbox.mem.current' : 'card.before'), m.before)}${pairList(t(c.lang, m.kind === 'conflict' ? 'inbox.mem.new' : 'card.after'), m.after)}</div>`
+    + (m.source ? `<p><a href="${esc(m.source)}">${esc(t(c.lang, 'card.source'))}</a></p>` : '') + body + '</article>';
+}
+
+export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: InboxExtras = { memory: [], offer: false }): string {
   const by = new Map(items.map((i) => [i.ap.id, i]));
-  const banner = !flash ? '' : 'error' in flash ? `<p class="banner error" role="alert">${esc(flash.error)}</p>`
+  const banner = !flash ? '' : 'ok' in flash ? `<p class="banner" role="status">${esc(flash.ok)}</p>` : 'error' in flash ? `<p class="banner error" role="alert">${esc(flash.error)}</p>`
     : `<p class="banner" role="status">${esc(t(c.lang, `done.${flash.kind}`))} <a href="/approvals/${esc(flash.id)}/audit">${esc(t(c.lang, 'card.audit'))}</a></p>`;
   const rows = groupInbox(items.map((i) => i.ap)).map((g) => {
     const cards = g.items.map((ap) => card(c, by.get(ap.id)!));
@@ -102,7 +121,9 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash): string {
       + `<details><summary>${esc(t(c.lang, 'inbox.showAll', { n: cards.length }))}</summary>${cards.join('')}</details></article>`;
   });
   return page(c, t(c.lang, 'inbox.title'), `<h1>${esc(t(c.lang, 'inbox.title'))}</h1>${banner}<p class="muted">${esc(t(c.lang, 'inbox.intro'))}</p>`
-    + (rows.length ? rows.join('') : `<p>${esc(t(c.lang, 'inbox.empty'))}</p>`), 'inbox');
+    + (extra.offer ? `<article class="card"><p class="summary">${esc(t(c.lang, 'inbox.mem.offer'))}</p><form method="post" action="/settings/offer/accept"><button class="primary">${esc(t(c.lang, 'members.accept'))}</button></form></article>` : '')
+    + extra.memory.map((m) => memoryCard(c, m)).join('')
+    + (rows.length || extra.memory.length || extra.offer ? rows.join('') : `<p>${esc(t(c.lang, 'inbox.empty'))}</p>`), 'inbox');
 }
 
 export interface TrailEntry { action: string; actor: string; at: Date | string; after: Record<string, unknown> | null }

@@ -8,7 +8,7 @@ import { setMarginThreshold } from '../agents/sales.ts';
 import { choose, messages, pending, send, type ChatDeps } from '../chat/chat.ts';
 import { FLAGS, isEnabled } from '../config/flags.ts';
 import type { Storage } from '../extraction/extract.ts';
-import { listItems, setMemoryApprovalAccess, uploadDocument, type Item, type MemoryAccess } from '../memory/memory.ts';
+import { approveItem, listItems, rejectItem, resolveAffected, resolveConflict, setMemoryApprovalAccess, uploadDocument, type Item, type MemoryAccess, type Tier } from '../memory/memory.ts';
 import { firstRun, setPriceMoveThreshold, workspace } from '../strategy/strategy.ts';
 import { requestWorkflowActivation, rollback, viewVersion } from '../workflows/engine.ts';
 import { t } from './i18n.ts';
@@ -97,10 +97,8 @@ async function settingsView(a: Actor, mfaSecret?: string): Promise<SettingsView>
   const org = await getOrganisation(a);
   const s = (org?.settings ?? {}) as { memory_approval?: MemoryAccess; margin_threshold?: number | null; price_move_threshold?: number | null };
   const roles = new Map((await a.dal.find<{ profile_id: string; role: string }>('memberships')).map((m) => [m.profile_id, m.role]));
-  const offers = await a.dal.find<{ accepted_at: unknown; expires_at: Date }>('role_offers', { profile_id: a.profileId });
   return {
     admin: a.role === 'admin', mfaEnabled: a.mfaEnabled, mfaSecret, warning: await adminWarning(a.dal),
-    offer: offers.some((o) => !o.accepted_at && new Date(o.expires_at) > new Date()),
     members: (await a.dal.find<{ id: string; name: string; email: string; status: string }>('profiles')).map((p) => ({ ...p, role: roles.get(p.id) ?? 'employee', me: p.id === a.profileId })),
     memoryAccess: s.memory_approval ?? 'any_employee', margin: s.margin_threshold ?? null, priceMove: s.price_move_threshold ?? null,
     languages: (org?.languages as string[] | undefined) ?? ['en'],
@@ -155,7 +153,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     }
     if (p === '/settings/mfa/start') return { status: 200, html: settingsPage(c, await settingsView(a, await startMfa(a))) };
     if (p === '/settings/mfa/confirm') { await confirmMfa(a, ((await r.form()).get('code') ?? '').trim()); return done('/settings', 'mfa.enabled'); }
-    if (p === '/settings/offer/accept') { await acceptRoleOffer(a); return done('/settings', 'members.offerAccepted'); }
+    if (p === '/settings/offer/accept') { await acceptRoleOffer(a); return { to: '/inbox?ok=members.offerAccepted' }; }
     if (p === '/settings/invite') {
       const f = await r.form(), email = (f.get('email') ?? '').trim(), role = f.get('role');
       if (role !== 'admin' && role !== 'employee') throw new AccountError('Choose a role.');
@@ -188,4 +186,41 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     if (!(e instanceof AccountError)) throw e;
     return page(home, { error: e.message }, 400);
   }
+}
+
+// --- memory items that need a person (shown in the Inbox) ------------------------------------------------
+export const openOffer = async (a: Actor) =>
+  (await a.dal.find<{ accepted_at: unknown; expires_at: Date }>('role_offers', { profile_id: a.profileId })).some((o) => !o.accepted_at && new Date(o.expires_at) > new Date());
+
+export interface MemoryCard { id: string; kind: string; change: string; before: string; after: string; source: string | null; needsTier: boolean; keepIds: [string, string] | null }
+type Row = { id: string; kind: string; memory_item_id: string; other_item_id: string | null; detail: { change?: string; before?: unknown; after?: unknown; source?: string; risk_tier?: string | null } };
+
+// The same rules as the service functions: an employee sees these only if an admin allows it, only for items they may see,
+// and never for an item they added themselves. Acting is still checked again by the service function.
+export async function memoryInbox(a: Actor): Promise<MemoryCard[]> {
+  const rows = await a.dal.find<Row>('inbox_items', { status: 'open' });
+  const access = (((await getOrganisation(a))?.settings ?? {}) as { memory_approval?: MemoryAccess }).memory_approval;
+  const out: MemoryCard[] = [];
+  for (const r of rows) {
+    const [item] = await listItems(a, { id: r.memory_item_id });
+    if (!item || (a.role !== 'admin' && (access === 'admin_only' || (r.kind !== 'affected_by_correction' && item.author === a.profileId)))) continue;
+    const d = r.detail;
+    out.push({
+      id: r.id, kind: r.kind, change: d.change ?? '', before: fmt(d.before), after: fmt(d.after), source: d.source ? sourceLink(d.source) : null,
+      needsTier: r.kind === 'memory_approval' && !item.risk_tier, keepIds: r.kind === 'conflict' && r.other_item_id ? [r.memory_item_id, r.other_item_id] : null,
+    });
+  }
+  return out;
+}
+
+export async function memoryAct(a: Actor, id: string, verb: string, f: URLSearchParams): Promise<void> {
+  const tier = (f.get('tier') || undefined) as Tier | undefined;
+  if (verb === 'approve') await approveItem(a, id, tier);
+  else if (verb === 'reject') await rejectItem(a, id, f.get('note')?.trim() || undefined);
+  else if (verb === 'keep') await resolveConflict(a, id, f.get('keep') ?? '', tier);
+  else if (verb === 'affected') {
+    const action = f.get('action');
+    if (action !== 'requote' && action !== 'resend' && action !== 'no_action') throw new AccountError('Choose what should happen.');
+    await resolveAffected(a, id, action);
+  } else throw new AccountError('unknown action');
 }

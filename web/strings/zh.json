@@ -152,7 +152,7 @@
   "lib.intro": "TODO-TRANSLATE: What the business knows. Each item shows how far it can be trusted.",
   "lib.conflicts": "TODO-TRANSLATE: Open conflicts",
   "lib.noConflicts": "TODO-TRANSLATE: No open conflicts.",
-  "lib.conflictHint": "TODO-TRANSLATE: Two values disagree. A person has to pick the one that stands.",
+  "lib.conflictHint": "TODO-TRANSLATE: Two values disagree. Decide which one stands in the Inbox.",
   "lib.documents": "TODO-TRANSLATE: Documents",
   "lib.noDocuments": "TODO-TRANSLATE: No documents yet.",
   "lib.facts": "TODO-TRANSLATE: Facts",
@@ -234,5 +234,18 @@
   "lang.zh": "TODO-TRANSLATE: Mandarin",
   "lang.none": "TODO-TRANSLATE: Keep at least one language.",
   "early.title": "TODO-TRANSLATE: Early version",
-  "early.body": "TODO-TRANSLATE: This is an early version. Some parts are rough and some are missing. Nothing is sent to anyone outside your organisation without a person approving it."
+  "early.body": "TODO-TRANSLATE: This is an early version. Some parts are rough and some are missing. Nothing is sent to anyone outside your organisation without a person approving it.",
+  "inbox.mem.keepNew": "TODO-TRANSLATE: Use the new value",
+  "inbox.mem.keepCurrent": "TODO-TRANSLATE: Keep the current value",
+  "inbox.mem.tier": "TODO-TRANSLATE: Risk tier",
+  "inbox.mem.chooseTier": "TODO-TRANSLATE: Choose a tier",
+  "inbox.mem.requote": "TODO-TRANSLATE: Quote again",
+  "inbox.mem.resend": "TODO-TRANSLATE: Send again",
+  "inbox.mem.noAction": "TODO-TRANSLATE: No action needed",
+  "inbox.mem.affected": "TODO-TRANSLATE: A value that was corrected had been used in earlier work. What should happen?",
+  "inbox.mem.kind": "TODO-TRANSLATE: Memory",
+  "inbox.mem.current": "TODO-TRANSLATE: Current",
+  "inbox.mem.new": "TODO-TRANSLATE: New",
+  "inbox.mem.done": "TODO-TRANSLATE: Done. The memory library is updated.",
+  "inbox.mem.offer": "TODO-TRANSLATE: You have been offered the admin role."
 }
