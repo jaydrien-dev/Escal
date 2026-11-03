@@ -1,10 +1,18 @@
 {
   "extraction_precision": {
-    "value": "TBD",
-    "currency": "TBD",
-    "unit": "TBD",
-    "item": "TBD",
-    "valid_from": "TBD",
-    "valid_to": "TBD"
+    "value": 0.99,
+    "currency": 0.99,
+    "unit": 0.99,
+    "item": 0.7,
+    "valid_from": 0.99,
+    "valid_to": 0.99
+  },
+  "extraction_recall": {
+    "value": 0.99,
+    "currency": 0.99,
+    "unit": 0.99,
+    "item": 0.7,
+    "valid_from": 0.99,
+    "valid_to": 0.99
   }
 }

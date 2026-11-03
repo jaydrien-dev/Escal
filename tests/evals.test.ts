@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
@@ -90,7 +90,7 @@ test('how often the system flags its own uncertainty, and the samples for calibr
 
 test('an impossibly high threshold fails the build', async () => {
   const r = await runExtraction(DIR, replay());
-  expect(checkThresholds(r, loadThresholds(TEST_THRESHOLDS)).breaches).toHaveLength(CRITICAL.length);
+  expect(checkThresholds(r, loadThresholds(TEST_THRESHOLDS)).breaches).toHaveLength(CRITICAL.length * 2); // precision and recall
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   expect(await main(['--dir', DIR, '--thresholds', TEST_THRESHOLDS], replay())).toBe(1);
   expect(log.mock.calls.join('\n')).toMatch(/FAILED/);
@@ -99,27 +99,48 @@ test('an impossibly high threshold fails the build', async () => {
 
 test('a field nothing was extracted for fails a set threshold; TBD is not enforced', () => {
   const none = { documents: 0, fields: Object.fromEntries(CRITICAL.map((f) => [f, { tp: 0, fp: 0, fn: 0, precision: null, recall: null }])) } as unknown as Report;
-  const t = (v: number | 'TBD') => ({ extraction_precision: Object.fromEntries(CRITICAL.map((f) => [f, v])) }) as never;
-  expect(checkThresholds(none, t(0.1)).breaches).toHaveLength(CRITICAL.length);
-  expect(checkThresholds(none, t('TBD'))).toEqual({ breaches: [], notSet: [...CRITICAL] });
+  const t = (v: number | 'TBD') => {
+    const all = Object.fromEntries(CRITICAL.map((f) => [f, v]));
+    return { extraction_precision: all, extraction_recall: all } as never;
+  };
+  expect(checkThresholds(none, t(0.1)).breaches).toHaveLength(CRITICAL.length * 2);
+  const tbd = checkThresholds(none, t('TBD'));
+  expect(tbd.breaches).toEqual([]);
+  expect(tbd.notSet).toHaveLength(CRITICAL.length * 2);
 });
 
-test('config/thresholds.json holds only TBD, and is not enforced', async () => {
-  const raw = JSON.parse(readFileSync(join(ROOT, 'config', 'thresholds.json'), 'utf8')) as Record<string, Record<string, unknown>>;
-  expect(Object.keys(raw)).toEqual(['extraction_precision']);
-  expect(Object.keys(raw.extraction_precision).sort()).toEqual([...CRITICAL].sort());
-  expect(Object.values(raw.extraction_precision).every((v) => v === 'TBD')).toBe(true);
+// Founder, 3 Nov 2026: money and commitment fields (price, currency, unit, both validity dates) need 0.99;
+// item needs 0.70; the same bars for precision and recall. Being tuned during testing.
+test('config/thresholds.json holds the founder values, and the real gate uses them', async () => {
+  const raw = loadThresholds(join(ROOT, 'config', 'thresholds.json'));
+  for (const m of ['extraction_precision', 'extraction_recall'] as const) {
+    expect(raw[m]).toEqual({ value: 0.99, currency: 0.99, unit: 0.99, item: 0.7, valid_from: 0.99, valid_to: 0.99 });
+  }
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-  expect(await main(['--dir', DIR], flawed)).toBe(0);
-  expect(log.mock.calls.join('\n')).toMatch(/NOT SET/);
+  expect(await main(['--dir', DIR], replay())).toBe(0); // a perfect run passes
+  expect(await main(['--dir', DIR], flawed)).toBe(1); // a few mistakes in money fields fail it
+  expect(String(log.mock.calls)).toMatch(/value: precision 0\.9\d+ is below 0\.99/);
   log.mockRestore();
 });
 
-test('an empty labelled set passes while thresholds are TBD and fails once one is set', async () => {
+test('item has the lower bar: a run that only gets items slightly wrong still passes on item', async () => {
+  const r = await runExtraction(DIR, replay((f, recs) => (f === 'multi-supplier.eml' ? recs.slice(0, 2) : recs)));
+  const gate = checkThresholds(r, loadThresholds(join(ROOT, 'config', 'thresholds.json')));
+  expect(r.fields.item.recall).toBeGreaterThanOrEqual(0.7);
+  expect(gate.breaches.some((b) => b.startsWith('item'))).toBe(false);
+  expect(gate.breaches.some((b) => b.startsWith('value: recall'))).toBe(true);
+});
+
+test('a TBD threshold is not enforced; an empty labelled set fails once one is set', async () => {
   const empty = mkdtempSync(join(tmpdir(), 'escal-'));
+  const tbd = join(empty, 'tbd.json');
+  const all = Object.fromEntries(CRITICAL.map((f) => [f, 'TBD']));
+  writeFileSync(tbd, JSON.stringify({ extraction_precision: all, extraction_recall: all }));
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-  expect(await main(['--dir', empty], replay())).toBe(0);
-  expect(await main(['--dir', empty, '--thresholds', TEST_THRESHOLDS], replay())).toBe(1);
+  expect(await main(['--dir', DIR, '--thresholds', tbd], flawed)).toBe(0);
+  expect(String(log.mock.calls)).toMatch(/NOT SET/);
+  expect(await main(['--dir', empty, '--thresholds', tbd], replay())).toBe(0);
+  expect(await main(['--dir', empty], replay())).toBe(1); // real thresholds, nothing measured
   expect(log.mock.calls.at(-1)![0]).toMatch(/FAILED/);
   log.mockRestore();
 });

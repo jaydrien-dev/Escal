@@ -141,34 +141,36 @@ function excerptOf(src: Source, loc: string): string | undefined {
 
 // --- Thresholds ----------------------------------------------------------------------------
 
-export type Thresholds = { extraction_precision: Record<Critical, number | 'TBD'> };
+const METRICS = ['precision', 'recall'] as const;
+export type Thresholds = Record<`extraction_${(typeof METRICS)[number]}`, Record<Critical, number | 'TBD'>>;
 
 export function loadThresholds(path: string): Thresholds {
   const t = JSON.parse(readFileSync(path, 'utf8')) as Thresholds;
-  for (const f of CRITICAL) {
-    const v = t.extraction_precision?.[f];
-    if (v !== 'TBD' && !(typeof v === 'number' && Number.isFinite(v))) throw new Error(`${path}: extraction_precision.${f} must be a number or "TBD"`);
+  for (const m of METRICS) for (const f of CRITICAL) {
+    const v = t[`extraction_${m}`]?.[f];
+    if (v !== 'TBD' && !(typeof v === 'number' && Number.isFinite(v))) throw new Error(`${path}: extraction_${m}.${f} must be a number or "TBD"`);
   }
   return t;
 }
 
-// What fails the build: a critical-field precision under its threshold, or never measured (nothing
-// predicted for that field) when a threshold is set. A TBD threshold is not enforced; it is listed in `notSet`.
-export function checkThresholds(r: Report, t: Thresholds): { breaches: string[]; notSet: Critical[] } {
-  const breaches: string[] = [], notSet: Critical[] = [];
-  for (const f of CRITICAL) {
-    const min = t.extraction_precision[f];
-    if (min === 'TBD') { notSet.push(f); continue; }
-    const p = r.fields[f].precision;
-    if (p === null) breaches.push(`${f}: precision not measured (nothing extracted), needs ${min}`);
-    else if (p < min) breaches.push(`${f}: precision ${p.toFixed(3)} is below ${min}`);
+// What fails the build: a critical-field precision or recall under its threshold, or never measured
+// (nothing predicted, or nothing labelled, for that field) when a threshold is set. A TBD threshold is
+// not enforced; it is listed in `notSet`.
+export function checkThresholds(r: Report, t: Thresholds): { breaches: string[]; notSet: string[] } {
+  const breaches: string[] = [], notSet: string[] = [];
+  for (const m of METRICS) for (const f of CRITICAL) {
+    const min = t[`extraction_${m}`][f];
+    if (min === 'TBD') { notSet.push(`${f} ${m}`); continue; }
+    const got = r.fields[f][m];
+    if (got === null) breaches.push(`${f}: ${m} not measured, needs ${min}`);
+    else if (got < min) breaches.push(`${f}: ${m} ${got.toFixed(3)} is below ${min}`);
   }
   return { breaches, notSet };
 }
 
 const pct = (x: number | null) => (x === null ? 'n/a' : x.toFixed(3));
 
-export function formatReport(r: Report, c?: { breaches: string[]; notSet: Critical[] }): string {
+export function formatReport(r: Report, c?: { breaches: string[]; notSet: string[] }): string {
   const L = [`Extraction report: ${r.documents} documents`, '', 'field        precision  recall  tp  fp  fn'];
   for (const f of CRITICAL) {
     const s = r.fields[f];
