@@ -20,11 +20,11 @@ export interface NodeRow {
   workflow_id: string | null; evidence: Evidence[]; grounding: string[]; links: string[];
   draft: { label?: string; links?: string[]; approval_id: string } | null;
 }
-interface Msg { id: string; seq: number | string; role: 'user' | 'agent'; content: string; label: string | null; node_id: string | null }
+interface Msg { id: string; seq: number | string; role: 'user' | 'agent'; content: string; label: string | null; node_id: string | null; agent: 'builder' | 'strategy' | null }
 export class FlagOffError extends AccountError {}
 
 const say = (a: Actor, role: Msg['role'], content: string, o: { unverified?: boolean; nodeId?: string } = {}) =>
-  a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label: o.unverified ? 'unverified' : null, node_id: o.nodeId ?? null });
+  a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label: o.unverified ? 'unverified' : null, node_id: o.nodeId ?? null, agent: 'strategy' });
 
 async function node(a: Actor, id: string): Promise<NodeRow> {
   const [n] = await a.dal.find<NodeRow>('strategy_nodes', { id });
@@ -43,7 +43,7 @@ const unverified = (n: NodeRow) => n.origin !== 'mapped' && n.status === 'idea' 
 
 export async function workspace(a: Actor) {
   const messages = (await a.dal.find<Msg>('chat_messages')).sort((x, y) => Number(x.seq) - Number(y.seq))
-    .map((m) => ({ id: m.id, role: m.role, content: m.content, label: m.label, node_id: m.node_id }));
+    .map((m) => ({ id: m.id, role: m.role, content: m.content, label: m.label, node_id: m.node_id, agent: m.agent }));
   const nodes = (await a.dal.find<NodeRow>('strategy_nodes')).sort((x, y) => x.label.localeCompare(y.label) || x.id.localeCompare(y.id))
     .map((n) => ({ ...n, label_tag: unverified(n) ? 'Unverified' : null, runs: n.status === 'active' }));
   const research = await a.dal.find('research_jobs');
@@ -268,10 +268,11 @@ export async function brainstorm(a: Actor, topic: string, w: Writer) {
   return made;
 }
 
-export async function chat(a: Actor, text: string, w: Writer) {
+// `recorded`: the person's message is already saved (they were asked which agent, then chose this one).
+export async function chat(a: Actor, text: string, w: Writer, recorded = false) {
   await gate(a, 'strategy');
   if (!text.trim()) throw new AccountError('write a message first');
-  await say(a, 'user', text);
+  if (!recorded) await say(a, 'user', text);
   const { nodes } = await workspace(a);
   const reply = await w.write(RULES, `Diagram: ${nodes.map((n) => `${n.label} (${n.status})`).join('; ') || '(empty)'}\nMessage: ${text}`);
   await say(a, 'agent', reply || 'I have nothing to add yet.');

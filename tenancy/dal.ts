@@ -36,7 +36,7 @@ const TABLES: Record<string, string[]> = {
   auto_approval_rules: ['id', 'workflow_id', 'step_type', 'counterparty_id', 'min_value', 'max_value', 'enabled'],
   strategy_recommendations: ['id', 'evidence', 'recommendation', 'approval_id', 'node_id', 'status'],
   strategy_nodes: ['id', 'kind', 'origin', 'label', 'status', 'workflow_id', 'evidence', 'grounding', 'links', 'draft'],
-  chat_messages: ['id', 'role', 'author', 'content', 'label', 'node_id'],
+  chat_messages: ['id', 'role', 'author', 'content', 'label', 'node_id', 'agent'],
   research_jobs: ['id', 'topic', 'node_id', 'status', 'summary', 'created_by'],
   observations: ['id', 'workflow_id', 'workflow_version_id', 'issue_type', 'key', 'evidence', 'explanation', 'proposed_fix', 'status'],
   integration_connections: ['id', 'provider', 'scopes', 'status'],

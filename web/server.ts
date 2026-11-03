@@ -5,8 +5,13 @@ import { AccountError, authenticate, login, logout, type Actor } from '../accoun
 import { approve, canDecide, edit, getApproval, reject, type ApprovalRow } from '../approvals/approvals.ts';
 import { sourceOf, type Storage } from '../extraction/extract.ts';
 import type { Queryable } from '../tenancy/dal.ts';
+import { claudeWriter } from '../agents/writer.ts';
+import { defaultJev } from '../decisions/jev.ts';
+import type { ChatDeps } from '../chat/chat.ts';
+import { claudeDrafter } from '../workflows/builder.ts';
 import { isLang, type Lang } from './i18n.ts';
-import { auditPage, errorPage, inboxPage, loginPage, placeholderPage, sourcePage, TABS, type CardData, type Ctx, type Flash, type TrailEntry } from './pages.ts';
+import { tabRoute } from './tabs.ts';
+import { auditPage, errorPage, inboxPage, loginPage, sourcePage, type CardData, type Ctx, type Flash, type TrailEntry } from './pages.ts';
 
 // Server-rendered pages and plain forms: no client script, so nothing to ship but HTML and CSS.
 // Every request is authenticated against the database; the cookie is only the session token.
@@ -27,7 +32,8 @@ async function form(req: IncomingMessage): Promise<URLSearchParams> {
   return new URLSearchParams(body);
 }
 
-export function createApp(db: Queryable, storage: Storage) {
+// Without `deps` the real services are used; they fail politely when their keys are missing (a person then decides).
+export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { jev: defaultJev(), drafter: claudeDrafter(), writer: claudeWriter('chat-v1') }) {
   const send = (res: ServerResponse, status: number, html: string, extra: Record<string, string | string[]> = {}) => { res.writeHead(status, { ...HEADERS, ...extra }); res.end(html); };
   const redirect = (res: ServerResponse, to: string, extra: Record<string, string | string[]> = {}) => { res.writeHead(303, { location: to, ...extra }); res.end(); };
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
@@ -98,7 +104,10 @@ export function createApp(db: Queryable, storage: Storage) {
         const flash: Flash | undefined = kind && ['approved', 'rejected', 'edited'].includes(kind) && new RegExp(`^${UUID}$`).test(id) ? { kind, id } : undefined;
         return send(res, 200, inboxPage(c, await inbox(a), flash), setLang);
       }
-      if (!post && (TABS as readonly string[]).includes(tab)) return send(res, 200, placeholderPage(c, tab as (typeof TABS)[number]), setLang);
+      if (['chat', 'business', 'settings'].includes(tab) || /^(chat|business|settings)\//.test(url.pathname.slice(1))) {
+        const r = await tabRoute({ a, c, url, post, req, form: () => form(req), deps, storage });
+        if (r) return 'to' in r ? redirect(res, r.to) : send(res, r.status, r.html, setLang);
+      }
 
       const m = url.pathname.match(new RegExp(`^/approvals/(${UUID})/(approve|reject|edit|audit)$`));
       if (m && post && m[2] !== 'audit') {
@@ -133,5 +142,5 @@ export function createApp(db: Queryable, storage: Storage) {
   };
 }
 
-export const listen = (db: Queryable, storage: Storage, port = 0): Promise<Server> =>
-  new Promise((ok) => { const s = createServer(createApp(db, storage)); s.listen(port, '127.0.0.1', () => ok(s)); });
+export const listen = (db: Queryable, storage: Storage, port = 0, deps?: ChatDeps): Promise<Server> =>
+  new Promise((ok) => { const s = createServer(createApp(db, storage, deps)); s.listen(port, '127.0.0.1', () => ok(s)); });

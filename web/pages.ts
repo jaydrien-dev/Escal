@@ -13,13 +13,13 @@ export interface Ctx { lang: Lang; path: string }
 export interface CardData { ap: ApprovalRow; workflow: string | null; names: Map<string, string> }
 
 const LOCALE: Record<Lang, string> = { en: 'en-GB', ms: 'ms-MY', zh: 'zh-CN' };
-const when = (c: Ctx, d: Date | string) =>
+export const when = (c: Ctx, d: Date | string) =>
   `${new Date(d).toLocaleString(LOCALE[c.lang], { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' })} UTC`;
-const human = (k: string) => { const s = k.replace(/_/g, ' '); return s[0].toUpperCase() + s.slice(1); };
+export const human = (k: string) => { const s = k.replace(/_/g, ' '); return s[0].toUpperCase() + s.slice(1); };
 const show = (v: unknown): string => v === null || v === undefined ? '—'
   : typeof v === 'object' ? Object.entries(v).map(([k, x]) => `${human(k)}: ${show(x)}`).join(', ') : String(v);
 
-function page(c: Ctx, title: string, body: string, active?: Tab): string {
+export function page(c: Ctx, title: string, body: string, active?: Tab): string {
   const nav = active === undefined ? '' : `<nav class="tabs" aria-label="${esc(t(c.lang, 'nav.label'))}">${TABS.map((x) =>
     `<a href="/${x}"${x === active ? ' aria-current="page"' : ''}>${esc(t(c.lang, `tab.${x}`))}</a>`).join('')}</nav>`;
   const langs = LANGS.map((l) => `<a href="${esc(c.path)}?lang=${l}" lang="${l}"${l === c.lang ? ' aria-current="true"' : ''}>${LANG_NAMES[l]}</a>`).join('');
@@ -37,9 +37,6 @@ export const loginPage = (c: Ctx, failed = false) => page(c, t(c.lang, 'login.ti
   + `<p><label>${esc(t(c.lang, 'login.password'))}<input name="password" type="password" autocomplete="current-password" required></label></p>`
   + `<p><label>${esc(t(c.lang, 'login.code'))}<input name="code" inputmode="numeric" autocomplete="one-time-code"></label></p>`
   + `<button class="primary">${esc(t(c.lang, 'login.submit'))}</button></form>`);
-
-export const placeholderPage = (c: Ctx, tab: Tab) => page(c, t(c.lang, `tab.${tab}`),
-  `<h1>${esc(t(c.lang, `tab.${tab}`))}</h1><p>${esc(t(c.lang, 'later'))}</p>`, tab);
 
 function agentName(c: Ctx, createdBy: string, names: Map<string, string>): string {
   const k = agentKey(createdBy);

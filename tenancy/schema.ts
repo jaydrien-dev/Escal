@@ -438,8 +438,9 @@ CREATE TABLE chat_messages (
   role text NOT NULL CHECK (role IN ('user', 'agent')),
   author uuid,
   content text NOT NULL CHECK (content <> ''),
-  label text CHECK (label IN ('unverified')),
+  label text CHECK (label IN ('unverified', 'question')),
   node_id uuid,
+  agent text CHECK (agent IN ('builder', 'strategy')), -- who handled the message; null while a request is waiting for a person to choose
   created_at timestamptz NOT NULL DEFAULT now()
 );
 

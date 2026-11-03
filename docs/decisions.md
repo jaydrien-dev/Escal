@@ -124,3 +124,4 @@
 - The employee Inbox lists only approvals the employee may decide (`canDecide`, which shares its check with `approve`/`edit`/`reject`).
 - Layout tests drive headless Edge or Chrome (found on the machine, no npm dependency) with each page in an iframe of exact width, because the browser will not open a window narrower than about 500px. They skip when no browser is installed.
 - `npm run demo` boots an in-memory database with one synthetic mismatch, for trying the Inbox by hand.
+- Chat routing and clarifying question live in chat/chat.ts and use Jev only; multipart uploads use the built-in Request.formData(), so no new dependency (S12).
