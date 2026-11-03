@@ -521,6 +521,25 @@ CREATE TABLE jev_predictions (
   at timestamptz NOT NULL DEFAULT now()
 );
 
+-- What a departmental agent produced (spec 6). Always a draft: nothing here is sent. Never updated or deleted.
+-- Versions are what the output was made with ('none' when no model or prompt was involved).
+CREATE TABLE agent_outputs (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  agent text NOT NULL CHECK (agent IN ('ops', 'sales', 'admin', 'customer_service', 'marketing')),
+  kind text NOT NULL CHECK (kind <> ''),
+  content jsonb NOT NULL,
+  model_version text NOT NULL,
+  prompt_version text NOT NULL,
+  workflow_id uuid NOT NULL,
+  workflow_version_id uuid,
+  approval_id uuid,
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, id),
+  FOREIGN KEY (tenant_id, workflow_id) REFERENCES workflows(tenant_id, id)
+);
+
 -- Schema only until Stage C (spec 11A.6, D27). The app role gets no grants on these.
 CREATE TABLE dataset_snapshots (
   id uuid PRIMARY KEY,
@@ -559,7 +578,7 @@ GRANT UPDATE (status, reviewed_by) ON glossary_entries TO escal_app;
 GRANT UPDATE (status) ON strategy_recommendations, observations, integration_connections TO escal_app;
 GRANT UPDATE (status, approved_by, trust_level, risk_tier) ON memory_items TO escal_app;
 GRANT UPDATE (affected_outputs) ON correction_events TO escal_app;
-GRANT SELECT, INSERT ON memory_usage, inbox_items TO escal_app;
+GRANT SELECT, INSERT ON memory_usage, inbox_items, agent_outputs TO escal_app;
 GRANT UPDATE (output_sent) ON memory_usage TO escal_app;
 GRANT UPDATE (status, resolution, decided_by, decided_at) ON inbox_items TO escal_app;
 -- Deleting a document removes its facts (spec 11A.4); nothing else in memory can be deleted.

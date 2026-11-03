@@ -48,6 +48,9 @@ const TABLES: Record<string, string[]> = {
     'id', 'kind', 'memory_item_id', 'other_item_id', 'detail', 'suggested_action', 'status', 'resolution', 'decided_by', 'decided_at',
   ],
   jev_predictions: ['id', 'kind', 'question', 'state', 'label', 'confidence', 'answer', 'model', 'sdk_version', 'human_label'],
+  agent_outputs: [
+    'id', 'agent', 'kind', 'content', 'model_version', 'prompt_version', 'workflow_id', 'workflow_version_id', 'approval_id', 'created_by',
+  ],
   // dataset_snapshots and model_registry are schema only until Stage C: not reachable from the DAL.
   audit_log: [
     'actor', 'action', 'entity', 'before', 'after', 'source',
