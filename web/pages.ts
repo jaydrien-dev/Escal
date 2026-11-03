@@ -148,5 +148,5 @@ export const sourcePage = (c: Ctx, filename: string, text?: string) => page(c, t
   + (text === undefined ? `<p>${esc(t(c.lang, 'source.notShown'))}</p>` : `<pre>${esc(text)}</pre>`)
   + `<p><a href="/inbox">${esc(t(c.lang, 'audit.back'))}</a></p>`, 'inbox');
 
-export const errorPage = (c: Ctx, message: string) =>
-  page(c, 'Error', `<p class="banner error" role="alert">${esc(message)}</p><p><a href="/inbox">${esc(t(c.lang, 'audit.back'))}</a></p>`, 'inbox');
+export const errorPage = (c: Ctx, message: string, ref?: string) =>
+  page(c, 'Error', `<p class="banner error" role="alert">${esc(message)}${ref ? ` <span class="muted">${esc(t(c.lang, 'error.ref', { ref }))}</span>` : ''}</p><p><a href="/inbox">${esc(t(c.lang, 'audit.back'))}</a></p>`, 'inbox');

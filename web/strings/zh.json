@@ -249,5 +249,14 @@
   "inbox.mem.current": "TODO-TRANSLATE: Current",
   "inbox.mem.new": "TODO-TRANSLATE: New",
   "inbox.mem.done": "TODO-TRANSLATE: Done. The memory library is updated.",
-  "inbox.mem.offer": "TODO-TRANSLATE: You have been offered the admin role."
+  "inbox.mem.offer": "TODO-TRANSLATE: You have been offered the admin role.",
+  "error.ref": "TODO-TRANSLATE: Reference: {ref}",
+  "onb.title": "TODO-TRANSLATE: Getting started",
+  "onb.org": "TODO-TRANSLATE: Create your organisation",
+  "onb.settings": "TODO-TRANSLATE: Set country, languages, approval rules and margin threshold",
+  "onb.invites": "TODO-TRANSLATE: Invite your team",
+  "onb.accepted": "TODO-TRANSLATE: A team member accepts and sets their language",
+  "onb.workflow": "TODO-TRANSLATE: Turn on your first workflow (it starts in approval mode)",
+  "onb.done": "TODO-TRANSLATE: Done",
+  "onb.todo": "TODO-TRANSLATE: To do"
 }

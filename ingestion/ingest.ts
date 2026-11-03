@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
+import { refuseRealData } from '../config/stage.ts';
 import type { Storage } from '../extraction/extract.ts';
 import { parseEml } from './eml.ts';
 
@@ -26,6 +27,7 @@ export function detectType(filename: string, bytes: Buffer): DocType | null {
 export async function ingest(a: Actor, st: Storage, input: { filename: string; bytes: Buffer }, parentId?: string): Promise<Ingested> {
   const type = detectType(input.filename, input.bytes);
   if (!type) throw new AccountError(`unsupported file: ${input.filename}`);
+  if (type === 'eml' || type === 'text') refuseRealData(input.bytes.toString('utf8'));
   const hash = createHash('sha256').update(input.bytes).digest('hex');
   const found = async () => (await a.dal.find<{ id: string }>('source_documents', { content_hash: hash }))[0];
   let row = await found();

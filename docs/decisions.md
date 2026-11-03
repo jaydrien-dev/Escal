@@ -130,3 +130,11 @@
 - Email forwarding address is `<inbox>+<tenant>.<secret>@<host>` (plus-addressing on one Gmail inbox, `INBOUND_EMAIL_ADDRESS`, founder 3 Nov 2026; the secret is lowercase hex); only a sha256 of the secret is stored (`integration_connections.secret_hash`). Asking again rotates it and revokes the old one. Mail goes through the Session 3 pipeline as `system:email`. Something must still read that Gmail inbox and call `receiveForwarded` (not built; Google OAuth is the founder's to set up).
 - Drive: default scope `drive.readonly` (reference). An export is an approval (step type `send`) and is sent only after approval, once, and only if `third_party_send` is ON; it uses `drive.file`. The approver's edit is what is sent.
 - WhatsApp connects only when its flag is on. Accounting and e-invoicing are stubs: connect and call both raise "not in this build", even with the flag on.
+
+## Release readiness (S14)
+- Stage A guard: `config/stage.ts` refuses `.eml` and `.txt` intake that contains an email address outside the reserved test domains (`.test`, `.example`, `.invalid`, `.localhost`, example.com/org/net). It is a screen, not proof: PDFs, spreadsheets and images are not read. There is no switch to turn it off; Stage B is a code change a person makes.
+- Error reference `ERR-XXXXXXXX` on every error page. System errors log to the server console; errors with a signed-in user also add an `error.reported` audit entry holding only the reference and kind (no message text, which might hold customer data). Unexpected errors show one generic plain-English message.
+- Support access: `openSupportSession` writes `support.access` with a required reason to the customer's audit log before returning data access. Staff identity is a plain id until an ops console exists.
+- Onboarding (9A.5) is a read-only checklist for admins at the top of Settings, computed from records. It disappears when all five steps are done. Step 2 counts as done when country, languages, approval rules and a margin threshold are all set.
+- Rollback drill runs in-process on synthetic data (`ops/rollback-drill.ts`, `npm run drill`). No staging environment exists; the record says so.
+- Exception-only gate: no change; the existing check (99% over at least 100 decided approvals, admin approval, database trigger) is the S14 gate. No new threshold was set.

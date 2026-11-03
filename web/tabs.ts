@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import { basename } from 'node:path';
 import { Readable } from 'node:stream';
+import { onboardingSteps } from '../accounts/onboarding.ts';
 import { acceptRoleOffer, adminWarning, AccountError, changeRole, confirmMfa, invite, reinstate, startMfa, suspend, visibleAssignments, type Actor, type Role } from '../accounts/accounts.ts';
 import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { AGENT_NAME, AGENTS, pausedAgents, setAgentPaused, type Pausable } from '../agents/core.ts';
@@ -105,6 +106,7 @@ async function settingsView(a: Actor, mfaSecret?: string): Promise<SettingsView>
     languages: (org?.languages as string[] | undefined) ?? ['en'],
     connections: await listConnections(a.dal),
     flags: await Promise.all(FLAGS.map(async (flag) => ({ flag, enabled: await isEnabled(a.dal, flag) }))), at: new Date(),
+    onboarding: await onboardingSteps(a),
   };
 }
 

@@ -249,5 +249,14 @@
   "inbox.mem.current": "Current",
   "inbox.mem.new": "New",
   "inbox.mem.done": "Done. The memory library is updated.",
-  "inbox.mem.offer": "You have been offered the admin role."
+  "inbox.mem.offer": "You have been offered the admin role.",
+  "error.ref": "Reference: {ref}",
+  "onb.title": "Getting started",
+  "onb.org": "Create your organisation",
+  "onb.settings": "Set country, languages, approval rules and margin threshold",
+  "onb.invites": "Invite your team",
+  "onb.accepted": "A team member accepts and sets their language",
+  "onb.workflow": "Turn on your first workflow (it starts in approval mode)",
+  "onb.done": "Done",
+  "onb.todo": "To do"
 }

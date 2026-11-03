@@ -97,6 +97,7 @@ export interface SettingsView {
   members: { id: string; name: string; email: string; role: string; status: string; me: boolean }[];
   memoryAccess: string; margin: number | null; priceMove: number | null; languages: string[];
   connections: { id: string; provider: string; scopes: string[]; status: string }[]; flags: { flag: string; enabled: boolean }[]; at: Date | string;
+  onboarding: { step: string; done: boolean }[];
 }
 const percent = (x: number | null) => x === null ? '' : String(Number((x * 100).toFixed(4)));
 
@@ -112,7 +113,9 @@ export function settingsPage(c: Ctx, v: SettingsView, n?: Notice): string {
       ? `<p>${esc(t(c.lang, 'mfa.key'))}</p><p><strong>${esc(v.mfaSecret)}</strong></p><form method="post" action="/settings/mfa/confirm">${field(c, 'mfa.code', '<input name="code" inputmode="numeric" autocomplete="one-time-code" required>')}<button class="primary">${esc(t(c.lang, 'mfa.confirm'))}</button></form>`
       : `<p>${esc(t(c.lang, 'mfa.off'))}</p>${btn(c, 'mfa.start', '/settings/mfa/start', 'primary')}`;
   const unset = t(c.lang, 'margin.unset');
-  return page(c, t(c.lang, 'tab.settings'), `<h1>${esc(t(c.lang, 'tab.settings'))}</h1>${banner(n)}${v.admin ? '' : `<p class="muted">${esc(t(c.lang, 'settings.adminOnly'))}</p>`}`
+  const onboarding = v.admin && v.onboarding.some((o) => !o.done)
+    ? `<h2>${esc(t(c.lang, 'onb.title'))}</h2><ol class="list">${v.onboarding.map((o) => `<li>${esc(t(c.lang, `onb.${o.step}`))} · ${esc(t(c.lang, o.done ? 'onb.done' : 'onb.todo'))}</li>`).join('')}</ol>` : '';
+  return page(c, t(c.lang, 'tab.settings'), `<h1>${esc(t(c.lang, 'tab.settings'))}</h1>${banner(n)}${v.admin ? '' : `<p class="muted">${esc(t(c.lang, 'settings.adminOnly'))}</p>`}${onboarding}`
     + (v.admin ? `<h2>${esc(t(c.lang, 'mfa.title'))}</h2>${mfa}` : '')
     + `<h2>${esc(t(c.lang, 'members.title'))}</h2>${v.warning ? `<p class="banner" role="status">${esc(t(c.lang, 'members.warning'))}</p>` : ''}<ul class="list">${members}</ul>`
     + form('/settings/invite', `<h3>${esc(t(c.lang, 'members.invite'))}</h3>${field(c, 'login.email', '<input name="email" type="email" required>')}${field(c, 'members.role', sel('role', 'employee', ['employee', 'admin'], (o) => `role.${o}`))}`, 'members.sendInvite')

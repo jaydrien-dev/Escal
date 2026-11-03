@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { AccountError, authenticate, login, logout, type Actor } from '../accounts/accounts.ts';
+import { appendAudit } from '../audit/audit.ts';
 import { approve, canDecide, edit, getApproval, reject, type ApprovalRow } from '../approvals/approvals.ts';
 import { sourceOf, type Storage } from '../extraction/extract.ts';
 import type { Queryable } from '../tenancy/dal.ts';
@@ -30,6 +32,17 @@ async function form(req: IncomingMessage): Promise<URLSearchParams> {
   let body = '';
   for await (const chunk of req) { body += chunk; if (body.length > 100_000) throw new AccountError('request too large'); }
   return new URLSearchParams(body);
+}
+
+const SORRY = 'Something went wrong on our side. Nothing was sent. Check the Inbox before trying again, and quote the reference below if you contact support.';
+
+// Every error shown to a person carries a reference. Support finds it in the organisation's audit log (error.reported) or the server log.
+// The audit entry holds the reference and error type only, never the message, which could contain customer text.
+async function report(a: Actor | undefined, e: unknown): Promise<string> {
+  const ref = `ERR-${randomUUID().slice(0, 8).toUpperCase()}`;
+  if (!(e instanceof AccountError)) console.error(ref, e);
+  if (a) { try { await appendAudit(a.dal, { actor: a.profileId, action: 'error.reported', entity: `error:${ref}`, after: { ref, kind: e instanceof AccountError ? 'user' : 'system' } }); } catch { /* the page still carries the reference */ } }
+  return ref;
 }
 
 // Without `deps` the real services are used; they fail politely when their keys are missing (a person then decides).
@@ -80,7 +93,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
     const lang: Lang = isLang(asked) ? asked : isLang(jar.lang) ? jar.lang : 'en';
     const c: Ctx = { lang, path: url.pathname };
     const post = req.method === 'POST';
-    if (req.method !== 'GET' && !post) return send(res, 405, errorPage(c, 'Method not allowed'));
+    if (req.method !== 'GET' && !post) return send(res, 405, errorPage(c, 'Method not allowed', await report(undefined, new AccountError('405'))));
 
     if (url.pathname === '/login') {
       if (!post) return send(res, 200, loginPage(c), setLang);
@@ -140,19 +153,19 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
       const s = url.pathname.match(new RegExp(`^/sources/(${UUID})$`));
       if (s && !post) {
         const [doc] = await a.dal.find<{ type: string; filename: string; file_path: string }>('source_documents', { id: s[1] });
-        if (!doc) return send(res, 404, errorPage(c, 'We could not find that source.'));
+        if (!doc) return send(res, 404, errorPage(c, 'We could not find that source.', await report(a, new AccountError('404'))));
         const text = ['text', 'eml', 'xlsx'].includes(doc.type) ? sourceOf(doc, await readFile(join(storage.root, doc.file_path))).text : undefined;
         return send(res, 200, sourcePage(c, doc.filename, text), setLang);
       }
-      return send(res, 404, errorPage(c, 'We could not find that page.'));
+      return send(res, 404, errorPage(c, 'We could not find that page.', await report(a, new AccountError('404'))));
     } catch (e) {
-      if (e instanceof AccountError) return send(res, 400, errorPage(c, e.message));
-      throw e;
+      const ref = await report(a, e);
+      return e instanceof AccountError ? send(res, 400, errorPage(c, e.message, ref)) : send(res, 500, errorPage(c, SORRY, ref));
     }
   }
 
   return (req: IncomingMessage, res: ServerResponse) => {
-    handle(req, res).catch(() => { if (!res.headersSent) send(res, 500, errorPage({ lang: 'en', path: '/' }, 'Something went wrong. Check the Inbox before trying again.')); else res.end(); });
+    handle(req, res).catch(async (e) => { const ref = await report(undefined, e); if (!res.headersSent) send(res, 500, errorPage({ lang: 'en', path: '/' }, SORRY, ref)); else res.end(); });
   };
 }
 
