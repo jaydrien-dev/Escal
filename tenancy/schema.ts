@@ -407,7 +407,50 @@ CREATE TABLE strategy_recommendations (
   evidence jsonb NOT NULL,
   recommendation text NOT NULL,
   approval_id uuid,
+  node_id uuid, -- the diagram node a go or no-go is about (null for a plain recommendation)
   status text NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'approved', 'rejected'))
+);
+
+-- The business diagram (spec 6.4). One status per node; only 'active' nodes run. Evidence and grounding are
+-- source references. A change to a node is a draft (draft) until its approval card is approved.
+CREATE TABLE strategy_nodes (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  kind text NOT NULL CHECK (kind IN ('department', 'workflow')),
+  origin text NOT NULL CHECK (origin IN ('mapped', 'brainstorm', 'intake')),
+  label text NOT NULL CHECK (label <> ''),
+  status text NOT NULL DEFAULT 'idea' CHECK (status IN ('idea', 'researched', 'proposed', 'approved', 'active', 'paused')),
+  workflow_id uuid,
+  evidence jsonb NOT NULL DEFAULT '[]',
+  grounding jsonb NOT NULL DEFAULT '[]',
+  links jsonb NOT NULL DEFAULT '[]',
+  draft jsonb,
+  UNIQUE (tenant_id, id),
+  FOREIGN KEY (tenant_id, workflow_id) REFERENCES workflows(tenant_id, id)
+);
+
+-- The one strategy chat of an organisation. Never updated or deleted, so a return shows the same conversation.
+CREATE TABLE chat_messages (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  seq bigint GENERATED ALWAYS AS IDENTITY,
+  role text NOT NULL CHECK (role IN ('user', 'agent')),
+  author uuid,
+  content text NOT NULL CHECK (content <> ''),
+  label text CHECK (label IN ('unverified')),
+  node_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Research that runs without the user present. Its summary is posted to the chat when it finishes.
+CREATE TABLE research_jobs (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  topic text NOT NULL CHECK (topic <> ''),
+  node_id uuid,
+  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
+  summary text,
+  created_by uuid NOT NULL
 );
 
 CREATE TABLE observations (
@@ -526,7 +569,7 @@ CREATE TABLE jev_predictions (
 CREATE TABLE agent_outputs (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
-  agent text NOT NULL CHECK (agent IN ('ops', 'sales', 'admin', 'customer_service', 'marketing')),
+  agent text NOT NULL CHECK (agent IN ('ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy')),
   kind text NOT NULL CHECK (kind <> ''),
   content jsonb NOT NULL,
   model_version text NOT NULL,
@@ -576,6 +619,8 @@ GRANT UPDATE (status, steps, outputs, model_calls, cost) ON runs TO escal_app;
 GRANT UPDATE (extracted_content) ON source_documents TO escal_app;
 GRANT UPDATE (status, reviewed_by) ON glossary_entries TO escal_app;
 GRANT UPDATE (status) ON strategy_recommendations, observations, integration_connections TO escal_app;
+GRANT SELECT, INSERT ON chat_messages TO escal_app;
+GRANT SELECT, INSERT, UPDATE ON strategy_nodes, research_jobs TO escal_app;
 GRANT UPDATE (status, approved_by, trust_level, risk_tier) ON memory_items TO escal_app;
 GRANT UPDATE (affected_outputs) ON correction_events TO escal_app;
 GRANT SELECT, INSERT ON memory_usage, inbox_items, agent_outputs TO escal_app;

@@ -9,12 +9,12 @@ import { recordUsage } from '../memory/memory.ts';
 // It has no way to send: this folder imports no connector, no sender and no `markOutputSent`.
 // Anything that would change a record or reach a person becomes an approval card, never an action.
 
-export const AGENTS = ['ops', 'sales', 'admin', 'customer_service', 'marketing'] as const;
+export const AGENTS = ['ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy'] as const;
 export type Agent = (typeof AGENTS)[number];
 export class AgentPausedError extends AccountError {}
 
-const NAME: Record<Agent, string> = {
-  ops: 'Ops agent', sales: 'Sales agent', admin: 'Admin agent', customer_service: 'Customer service agent', marketing: 'Marketing agent',
+export const AGENT_NAME: Record<Agent, string> = {
+  ops: 'Ops agent', sales: 'Sales agent', admin: 'Admin agent', customer_service: 'Customer service agent', marketing: 'Marketing agent', strategy: 'Strategy agent',
 };
 
 // Model and prompt an output was made with; 'none' when no model was involved.
@@ -38,9 +38,9 @@ export async function setAgentPaused(a: Actor, agent: Agent, paused: boolean): P
 // Every agent function starts here. A paused agent does nothing and creates nothing.
 // Returns the agent's own workflow, which holds its approval cards (created on first use).
 export async function gate(a: Actor, agent: Agent): Promise<string> {
-  if ((await pausedAgents(a)).includes(agent)) throw new AgentPausedError(`The ${NAME[agent]} is paused. An admin can turn it back on.`);
-  const wf = (await a.dal.find<{ id: string }>('workflows', { name: NAME[agent] }))[0];
-  return wf?.id ?? createWorkflow(a, NAME[agent]);
+  if ((await pausedAgents(a)).includes(agent)) throw new AgentPausedError(`The ${AGENT_NAME[agent]} is paused. An admin can turn it back on.`);
+  const wf = (await a.dal.find<{ id: string }>('workflows', { name: AGENT_NAME[agent] }))[0];
+  return wf?.id ?? createWorkflow(a, AGENT_NAME[agent]);
 }
 
 // --- Output ----------------------------------------------------------------------------------
