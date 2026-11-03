@@ -341,3 +341,19 @@ test('agent outputs are tenant-isolated and cannot be changed or deleted', async
   await expect(s.db.query('UPDATE agent_outputs SET kind = $1', ['x'])).rejects.toThrow();
   await expect(s.db.query('DELETE FROM agent_outputs')).rejects.toThrow();
 });
+
+test('there is no default threshold; the quoter can set one for their quote', async () => {
+  const s = await setup();
+  const p = await price(s);
+  const c = await client(s);
+  const line = [{ item: 'WIDGET', priceId: p, markup: 0.2 }];
+  expect(await draftQuote(s.emp, { clientId: c, lines: line })).toMatchObject({ check: { status: 'threshold_not_set', threshold: null } });
+  const low = await draftQuote(s.emp, { clientId: c, lines: line, threshold: 0.3 });
+  expect(low).toMatchObject({ check: { status: 'below', threshold: 0.3 } });
+  const [card] = await s.admin.dal.find<{ proposal: { change: string } }>('approvals', { id: (low as { approvalId: string }).approvalId });
+  expect(card.proposal.change).toMatch(/set by the quoter/);
+  await setMarginThreshold(s.admin, 0.5); // the organisation setting; the quoter's value wins
+  expect(await draftQuote(s.emp, { clientId: c, lines: line, threshold: 0.1 })).toMatchObject({ check: { status: 'ok', threshold: 0.1 } });
+  expect(await draftQuote(s.emp, { clientId: c, lines: line })).toMatchObject({ check: { status: 'below', threshold: 0.5 } });
+  await expect(draftQuote(s.emp, { clientId: c, lines: line, threshold: -1 })).rejects.toThrow('cost price');
+});

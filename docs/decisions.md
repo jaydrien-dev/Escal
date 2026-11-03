@@ -88,3 +88,4 @@
 - Admin deadline tracking now covers price end dates as well as memory facts with an end date.
 - Customer service knowledge base = current, unrestricted facts with key `kb/...` (field = topic, value = answer). Word overlap shortlists up to 3; Jev (yes/no) decides each; the writer answers from those entries only. No entry, or the writer says it cannot: the draft states the answer is not in the knowledge base. Jev down: no draft, a card for a person. Triage uses Jev routing.
 - Marketing brand notes = current, unrestricted facts with key `brand/...`, recorded as used. Admin filing uses Jev routing over folders the caller names. Deadlines come from the end date of current, unrestricted memory facts; one reminder each.
+- No default margin threshold (founder, 3 Nov 2026). The quoter can give a threshold on each quote (`draftQuote` `threshold`); it wins over the admin's organisation setting and is shown on the card and audited.

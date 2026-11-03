@@ -42,8 +42,8 @@ export type MarginCheck = { status: 'ok' | 'below' | 'threshold_not_set' | 'not_
 // Builds a quote from the price row of each line (`priceId`). Cost is that price; the quoted price is `sell`, or
 // cost x (1 + `markup`). Each line keeps the price id and its source, so the order check can find it later. A line
 // with no price, or one not valid yet, stops the quote: nothing is made from a guess. A price that has ended is
-// warned about. Margin = (sell - cost) / cost over the whole quote, the same measure as the markup.
-export async function draftQuote(a: Actor, q: { clientId: string; enquiryId?: string; lines: QuoteLine[] }, now = new Date()): Promise<QuoteResult> {
+// warned about. The quoter may give a threshold for this quote; it wins over the organisation setting. Margin = (sell - cost) / cost over the whole quote, the same measure as the markup.
+export async function draftQuote(a: Actor, q: { clientId: string; enquiryId?: string; lines: QuoteLine[]; threshold?: number }, now = new Date()): Promise<QuoteResult> {
   await gate(a, 'sales');
   const [client] = await a.dal.find<{ name: string; type: string }>('counterparties', { id: q.clientId });
   if (client?.type !== 'client') throw new AccountError('no such client');
@@ -73,13 +73,15 @@ export async function draftQuote(a: Actor, q: { clientId: string; enquiryId?: st
   const cost = lines.reduce((s, l) => s + (l.cost as number) * (l.quantity as number), 0);
   const gain = lines.reduce((s, l) => s + ((l.sell as number) - (l.cost as number)) * (l.quantity as number), 0);
   const margin = one && cost > 0 ? gain / cost : null;
-  const t = await threshold(a);
+  if (q.threshold !== undefined && !(Number.isFinite(q.threshold) && q.threshold >= 0)) throw new AccountError('the margin threshold is a share of the cost price, 0 or more');
+  const t = q.threshold ?? (await threshold(a)); // the quoter may set it for this quote; there is no default
   const check: MarginCheck = margin === null ? { status: 'not_computed', margin, threshold: t }
     : t === null ? { status: 'threshold_not_set', margin, threshold: t }
     : { status: margin < t ? 'below' : 'ok', margin, threshold: t };
   const pct = (x: number | null) => (x === null ? 'unknown' : `${(x * 100).toFixed(1)}%`);
-  const verdict = check.status === 'below' ? `BELOW the margin threshold (${pct(t)} over cost).`
-    : check.status === 'ok' ? `Above the margin threshold (${pct(t)} over cost).`
+  const by = q.threshold === undefined ? '' : ' (set by the quoter for this quote)';
+  const verdict = check.status === 'below' ? `BELOW the margin threshold (${pct(t)} over cost${by}).`
+    : check.status === 'ok' ? `Above the margin threshold (${pct(t)} over cost${by}).`
     : check.status === 'threshold_not_set' ? 'No margin threshold is set, so a person must judge it.' : 'Margin could not be worked out.';
 
   const quoteId = randomUUID();
@@ -96,7 +98,7 @@ export async function draftQuote(a: Actor, q: { clientId: string; enquiryId?: st
       suggested_action: check.status === 'ok' ? 'approve' : check.status === 'below' ? 'reject' : 'edit',
     },
   });
-  await appendAudit(a.dal, { actor: 'agent:sales', action: 'quote.drafted', entity: `quote:${quoteId}`, after: { margin: check, warnings }, source: `quote:${quoteId}` });
+  await appendAudit(a.dal, { actor: 'agent:sales', action: 'quote.drafted', entity: `quote:${quoteId}`, after: { margin: check, warnings, threshold_set_by_quoter: q.threshold !== undefined }, source: `quote:${quoteId}` });
   return { status: 'drafted', quoteId, approvalId: out.approvalId!, margin, check, warnings };
 }
 
