@@ -23,6 +23,7 @@ export interface Report {
   fields: Record<Critical, FieldScore>;
   errors: Record<string, number>; // by type: wrong_value, missing_value, spurious_value, missed_record, spurious_record, rejected, extraction_failed
   perDocument: DocResult[];
+  failures: Record<string, number>; // why extractions failed (for example a missing key), by reason
   samples: Sample[]; // confidence against correctness, for the Jev calibration report
   uncertainty?: { threshold: number; fields: number; flagged: number; wrong: number; wrongFlagged: number };
 }
@@ -90,7 +91,7 @@ export interface RunOptions { confidence?: Confidence; uncertainBelow?: number }
 // production (`validateRecord`), so a value with no source reference counts as a rejected record.
 export async function runExtraction(dir: string, assist: Assist, opts: RunOptions = {}): Promise<Report> {
   const files = readdirSync(dir).filter((f) => f.endsWith('.expected.json')).map((f) => f.slice(0, -'.expected.json'.length)).sort();
-  const total = zero(), errors: Record<string, number> = {}, perDocument: DocResult[] = [], samples: Sample[] = [];
+  const total = zero(), errors: Record<string, number> = {}, perDocument: DocResult[] = [], failures: Record<string, number> = {}, samples: Sample[] = [];
   const u = { fields: 0, flagged: 0, wrong: 0, wrongFlagged: 0 };
   for (const file of files) {
     const bytes = readFileSync(join(dir, file));
@@ -106,7 +107,7 @@ export async function runExtraction(dir: string, assist: Assist, opts: RunOption
         const r = validateRecord(file, 'prices', raw, src);
         if (typeof r === 'string') rejected++; else got.push(r);
       }
-    } catch { failed = true; }
+    } catch (e) { failed = true; bump(failures, e instanceof Error ? e.message : String(e)); }
     const { result, checks } = scoreDocument(file, expected, got, rejected, failed);
     perDocument.push(result);
     for (const f of CRITICAL) for (const k of ['tp', 'fp', 'fn'] as const) total[f][k] += result.fields[f][k];
@@ -126,7 +127,7 @@ export async function runExtraction(dir: string, assist: Assist, opts: RunOption
     return [f, { tp, fp, fn, precision: tp + fp ? tp / (tp + fp) : null, recall: tp + fn ? tp / (tp + fn) : null }];
   })) as Record<Critical, FieldScore>;
   return {
-    documents: files.length, fields, errors, perDocument, samples,
+    documents: files.length, fields, errors, perDocument, failures, samples,
     uncertainty: opts.confidence ? { threshold: opts.uncertainBelow ?? 0, ...u } : undefined,
   };
 }
@@ -174,13 +175,15 @@ export function formatReport(r: Report, c?: { breaches: string[]; notSet: Critic
     L.push(`${f.padEnd(12)} ${pct(s.precision).padEnd(10)} ${pct(s.recall).padEnd(7)} ${s.tp}   ${s.fp}   ${s.fn}`);
   }
   L.push('', 'errors by type:', ...(Object.keys(r.errors).length ? Object.entries(r.errors).map(([k, n]) => `  ${k}: ${n}`) : ['  none']));
+  for (const [why, n] of Object.entries(r.failures)) L.push('', `extraction failed for ${n} documents: ${why}`);
   if (r.uncertainty) {
     const u = r.uncertainty;
     L.push('', `flagged as uncertain (confidence below ${u.threshold}): ${u.flagged} of ${u.fields} values; ${u.wrongFlagged} of ${u.wrong} wrong values`);
   }
   if (c) {
     if (c.notSet.length) L.push('', `thresholds NOT SET (not enforced): ${c.notSet.join(', ')}`);
-    L.push('', c.breaches.length ? `FAILED:\n${c.breaches.map((b) => `  ${b}`).join('\n')}` : 'no threshold breached');
+    if (r.errors.extraction_failed) L.push('', 'NOT A VALID RUN: extraction failed, so nothing here measures accuracy.');
+    else L.push('', c.breaches.length ?`FAILED:\n${c.breaches.map((b) => `  ${b}`).join('\n')}` : 'no threshold breached');
   }
   return L.join('\n');
 }

@@ -16,7 +16,8 @@ export async function main(args: string[], assist: Assist): Promise<number> {
   // Nothing measured is not a pass once a threshold is set: an unmeasured field counts as a breach.
   console.log(report.documents ? formatReport(report, gate)
     : ['No labelled documents in ' + dir + '. Nothing was measured.', ...(gate.breaches.length ? ['FAILED:', ...gate.breaches] : [])].join('\n'));
-  return gate.breaches.length ? 1 : 0;
+  // A run where extraction itself failed measured nothing, so it is never a pass.
+  return gate.breaches.length || report.errors.extraction_failed ? 1 : 0;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2), claudeAssist());

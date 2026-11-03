@@ -69,6 +69,12 @@ test('a failed extraction is an error, not a crash', async () => {
   const r = await runExtraction(DIR, { ...replay(), extract: async () => { throw new Error('down'); } });
   expect(r.errors.extraction_failed).toBe(9);
   expect(r.fields.value.recall).toBe(0);
+  expect(r.failures).toEqual({ down: 9 });
+  // The CLI says why, and a run that measured nothing is not a pass even with TBD thresholds.
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  expect(await main(['--dir', DIR], { ...replay(), extract: async () => { throw new Error('ANTHROPIC_API_KEY is not set'); } })).toBe(1);
+  expect(String(log.mock.calls)).toMatch(/extraction failed for 9 documents: ANTHROPIC_API_KEY is not set/);
+  log.mockRestore();
 });
 
 test('how often the system flags its own uncertainty, and the samples for calibration', async () => {
