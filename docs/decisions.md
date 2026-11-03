@@ -138,3 +138,5 @@
 - Onboarding (9A.5) is a read-only checklist for admins at the top of Settings, computed from records. It disappears when all five steps are done. Step 2 counts as done when country, languages, approval rules and a margin threshold are all set.
 - Rollback drill runs in-process on synthetic data (`ops/rollback-drill.ts`, `npm run drill`). No staging environment exists; the record says so.
 - Exception-only gate: no change; the existing check (99% over at least 100 decided approvals, admin approval, database trigger) is the S14 gate. No new threshold was set.
+- Hosting: Neon Postgres, Singapore region (decided 4 Nov 2026). Closest to Asia users. No real data until the data-residency check clears (spec 17.2).
+- Observer starting levels (founder, 4 Nov 2026): min_sample 20, correction_rate 0.20, low_confidence 5. Recommended values an admin enters via setObserverLevels; not hard-coded defaults (levels stay null until set). edit_rate and repeated_failures not yet decided.

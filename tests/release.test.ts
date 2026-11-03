@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { AddressInfo } from 'node:net';
-import { acceptInvite, invite } from '../accounts/accounts.ts';
+import { acceptInvite, invite, login } from '../accounts/accounts.ts';
+import { totpNow } from '../accounts/crypto.ts';
 import { onboardingSteps } from '../accounts/onboarding.ts';
 import { updateOrganisation } from '../accounts/organisation.ts';
 import { listAudit } from '../audit/audit.ts';
@@ -54,6 +55,26 @@ test('an unexpected error shows plain English and a reference that is findable',
     const body = await res.text();
     expect(body).toMatch(/Reference: ERR-[0-9A-F]{8}/);
     expect(body).not.toMatch(/\.ts:\d+/);
+  } finally { server.close(); }
+});
+
+test('a 500 for a signed-in user shows the reference and writes error.reported with no message text', async () => {
+  const db = await appDb();
+  const { actor, secret } = await org(db);
+  const { id } = await ingest(actor, storage(), { filename: 'note.txt', bytes: Buffer.from('plain synthetic note') });
+  const token = await login(db, 'a@x.test', PW, totpNow(secret));
+  const server = await listen(db, storage(), 0); // empty storage: reading the stored file throws a non-user error
+  const port = (server.address() as AddressInfo).port;
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/sources/${id}`, { headers: { cookie: `escal_session=${encodeURIComponent(token)}` } });
+    const body = await res.text();
+    expect(res.status).toBe(500);
+    const ref = body.match(/Reference: (ERR-[0-9A-F]{8})/)?.[1];
+    expect(ref).toBeTruthy();
+    expect(body).not.toMatch(/ENOENT/);
+    const e = (await listAudit(actor.dal)).find((x) => (x as { action: string }).action === 'error.reported') as { entity: string; after: Record<string, unknown> };
+    expect(e).toMatchObject({ entity: `error:${ref}`, after: { ref, kind: 'system' } });
+    expect(Object.keys(e.after).sort()).toEqual(['kind', 'ref']);
   } finally { server.close(); }
 });
 
