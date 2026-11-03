@@ -96,7 +96,7 @@ export interface SettingsView {
   admin: boolean; mfaEnabled: boolean; mfaSecret?: string; warning: string | null;
   members: { id: string; name: string; email: string; role: string; status: string; me: boolean }[];
   memoryAccess: string; margin: number | null; priceMove: number | null; languages: string[];
-  connections: { provider: string; status: string }[]; flags: { flag: string; enabled: boolean }[]; at: Date | string;
+  connections: { id: string; provider: string; scopes: string[]; status: string }[]; flags: { flag: string; enabled: boolean }[]; at: Date | string;
 }
 const percent = (x: number | null) => x === null ? '' : String(Number((x * 100).toFixed(4)));
 
@@ -123,7 +123,7 @@ export function settingsPage(c: Ctx, v: SettingsView, n?: Notice): string {
     + (v.admin ? form('/settings/thresholds', field(c, 'margin.margin', `<input name="margin" type="number" step="any" min="0" value="${esc(percent(v.margin))}">`) + field(c, 'margin.move', `<input name="move" type="number" step="any" min="0" value="${esc(percent(v.priceMove))}">`), 'settings.save')
       : `<p>${esc(t(c.lang, 'margin.margin'))}: ${esc(v.margin === null ? unset : `${percent(v.margin)}%`)}</p><p>${esc(t(c.lang, 'margin.move'))}: ${esc(v.priceMove === null ? unset : `${percent(v.priceMove)}%`)}</p>`)
     + `<h2>${esc(t(c.lang, 'conn.title'))}</h2><p class="muted">${esc(t(c.lang, 'conn.intro'))}</p>`
-    + `<ul class="list">${v.connections.length ? v.connections.map((x) => `<li>${esc(x.provider)} · ${esc(t(c.lang, `cstatus.${x.status}`))}</li>`).join('') : `<li>${esc(t(c.lang, 'conn.none'))}</li>`}</ul>`
+    + `<ul class="list">${v.connections.length ? v.connections.map((x) => `<li>${esc(x.provider)} · ${esc(t(c.lang, `cstatus.${x.status}`))} · ${esc(x.scopes.join(', '))}${v.admin && x.status === 'connected' ? btn(c, 'conn.revoke', `/settings/connections/${x.id}/revoke`, 'danger') : ''}</li>`).join('') : `<li>${esc(t(c.lang, 'conn.none'))}</li>`}</ul>`
     + `<ul class="list">${v.flags.map((x) => `<li>${esc(t(c.lang, `flag.${x.flag}`))} · ${esc(t(c.lang, x.enabled ? 'flag.on' : 'flag.off'))}</li>`).join('')}</ul>`
     + `<h2>${esc(t(c.lang, 'lang.title'))}</h2><p class="muted">${esc(t(c.lang, 'lang.intro'))}</p>`
     + (v.admin ? form('/settings/languages', ['en', 'ms', 'zh'].map((l) => `<p><label><input type="checkbox" name="lang" value="${l}"${v.languages.includes(l) ? ' checked' : ''}>${esc(t(c.lang, `lang.${l}`))}</label></p>`).join(''), 'settings.save')

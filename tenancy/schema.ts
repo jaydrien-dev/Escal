@@ -476,6 +476,7 @@ CREATE TABLE integration_connections (
   tenant_id uuid NOT NULL REFERENCES tenants(id),
   provider text NOT NULL,
   scopes jsonb NOT NULL DEFAULT '[]',
+  secret_hash text,
   status text NOT NULL DEFAULT 'connected' CHECK (status IN ('connected', 'revoked', 'error'))
 );
 

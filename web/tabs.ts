@@ -7,6 +7,7 @@ import { AGENT_NAME, AGENTS, pausedAgents, setAgentPaused, type Pausable } from 
 import { setMarginThreshold } from '../agents/sales.ts';
 import { choose, messages, pending, send, type ChatDeps } from '../chat/chat.ts';
 import { FLAGS, isEnabled } from '../config/flags.ts';
+import { listConnections, revoke } from '../integrations/integrations.ts';
 import type { Storage } from '../extraction/extract.ts';
 import { approveItem, listItems, rejectItem, resolveAffected, resolveConflict, setMemoryApprovalAccess, uploadDocument, type Item, type MemoryAccess, type Tier } from '../memory/memory.ts';
 import { firstRun, setPriceMoveThreshold, workspace } from '../strategy/strategy.ts';
@@ -22,7 +23,7 @@ const MAX_UPLOAD = 10_000_000;
 export interface Route { a: Actor; c: Ctx; url: URL; post: boolean; req: IncomingMessage; form: () => Promise<URLSearchParams>; deps: ChatDeps; storage: Storage }
 export type Reply = { status: number; html: string } | { to: string };
 
-const OK_KEYS = ['diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn'];
+const OK_KEYS = ['diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked'];
 const pausable = (k: string): k is Pausable => k === 'observer' || (AGENTS as readonly string[]).includes(k);
 const agentKey = (k: string) => (k === 'customer_service' ? 'service' : k);
 const done = (path: string, key: string, agent?: string): Reply => ({ to: `${path}?ok=${key}${agent ? `&agent=${agent}` : ''}` });
@@ -102,7 +103,7 @@ async function settingsView(a: Actor, mfaSecret?: string): Promise<SettingsView>
     members: (await a.dal.find<{ id: string; name: string; email: string; status: string }>('profiles')).map((p) => ({ ...p, role: roles.get(p.id) ?? 'employee', me: p.id === a.profileId })),
     memoryAccess: s.memory_approval ?? 'any_employee', margin: s.margin_threshold ?? null, priceMove: s.price_move_threshold ?? null,
     languages: (org?.languages as string[] | undefined) ?? ['en'],
-    connections: await a.dal.find<{ provider: string; status: string }>('integration_connections'),
+    connections: await listConnections(a.dal),
     flags: await Promise.all(FLAGS.map(async (flag) => ({ flag, enabled: await isEnabled(a.dal, flag) }))), at: new Date(),
   };
 }
@@ -167,6 +168,8 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       if (role !== 'admin' && role !== 'employee') throw new AccountError('Choose a role.');
       return done('/settings', (await changeRole(a, id(m), role as Role)) === 'offered' ? 'members.roleOffered' : 'members.roleChanged');
     }
+    m = p.match(new RegExp(`^/settings/connections/(${UUID})/revoke$`));
+    if (m) { await revoke(a, id(m)); return done('/settings', 'conn.revoked'); }
     if (p === '/settings/approval') { await setMemoryApprovalAccess(a, (await r.form()).get('access') as MemoryAccess); return done('/settings', 'settings.saved'); }
     if (p === '/settings/thresholds') {
       const f = await r.form(), cur = await settingsView(a);

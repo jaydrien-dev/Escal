@@ -39,7 +39,7 @@ const TABLES: Record<string, string[]> = {
   chat_messages: ['id', 'role', 'author', 'content', 'label', 'node_id', 'agent'],
   research_jobs: ['id', 'topic', 'node_id', 'status', 'summary', 'created_by'],
   observations: ['id', 'workflow_id', 'workflow_version_id', 'issue_type', 'key', 'evidence', 'explanation', 'proposed_fix', 'status'],
-  integration_connections: ['id', 'provider', 'scopes', 'status'],
+  integration_connections: ['id', 'provider', 'scopes', 'secret_hash', 'status'],
   memory_items: [
     'id', 'type', 'entity_key', 'field', 'value', 'unit', 'currency', 'valid_from', 'valid_to', 'trust_level',
     'risk_tier', 'source_reference', 'author', 'status', 'supersedes_id', 'document_id', 'restricted', 'auto_accepted',
