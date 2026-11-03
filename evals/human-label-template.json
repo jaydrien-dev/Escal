@@ -1,0 +1,10 @@
+{
+  "output_id": "",
+  "output_type": "quote | reply | campaign | strategy_note",
+  "labelled_by": "Full name of the person grading. Not the builder, and not a model.",
+  "labelled_at": "YYYY-MM-DD",
+  "answers": {
+    "<criterion id from rubric.json>": "pass | fail | not_applicable"
+  },
+  "notes": ""
+}

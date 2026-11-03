@@ -6,7 +6,8 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true
   },
-  "include": ["tenancy", "audit", "accounts", "approvals", "config", "decisions","extraction", "ingestion", "fixtures", "tests"]
+  "include": ["tenancy", "audit", "accounts", "approvals", "config", "decisions", "evals", "extraction", "ingestion", "fixtures", "tests"]
 }

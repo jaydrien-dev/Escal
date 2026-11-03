@@ -148,6 +148,9 @@ export const classifyRisk = (a: Actor, jev: Jev, item: RiskItem) =>
 
 // --- Confidence scoring for extracted fields ---------------------------------------------------
 
+// Shared with the evaluation harness, so calibration is measured on the question production asks.
+export const CONFIDENCE_QUESTION: JevQuestion = { type: 'noul', instructions: 'Does the excerpt state that this field has exactly this value?' };
+
 // Asks Jev, for each field, how likely it is that the document really says that value at the cited
 // place. State per field: field name, value, location, and the cited line or cell (if the document
 // has text). PDF text is read with unpdf; images have no text to show Jev yet, so their fields stay
@@ -171,9 +174,7 @@ export async function scoreExtraction(a: Actor, st: Storage, jev: Jev, documentI
         out.needsHuman.push({ field: name, reason: down ?? 'Jev cannot read this part of the document yet.' });
         continue;
       }
-      const d = await decide(a, jev, 'confidence', {
-        type: 'noul', instructions: 'Does the excerpt state that this field has exactly this value?',
-      }, { field: name, value: f.value, location: loc, excerpt });
+      const d = await decide(a, jev, 'confidence', CONFIDENCE_QUESTION, { field: name, value: f.value, location: loc, excerpt });
       if (d.ok || d.confidence !== undefined) { f.confidence = { score: d.confidence!, reason: d.ok ? 'Scored by Jev.' : d.reason }; out.scored++; }
       if (!d.ok) { out.needsHuman.push({ field: name, reason: d.reason }); if (d.unavailable || d.reason.includes('not set')) down = d.reason; }
     }

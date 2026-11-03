@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "grading": "A person grades every generated output against these criteria. A model may suggest a grade but never stands in for one: a label sheet with no human labeller is rejected.",
+  "answers": ["pass", "fail", "not_applicable"],
+  "outputs": {
+    "quote": {
+      "description": "A quote or price offer drafted for a client",
+      "criteria": [
+        { "id": "prices_sourced", "critical": true, "question": "Does every price, cost and quantity in the quote trace to a record or document on file, with no number invented?" },
+        { "id": "currency_unit_dates", "critical": true, "question": "Does each line state its currency, its unit and its validity dates, and do they match the record it came from?" },
+        { "id": "margin_checked", "critical": true, "question": "If the margin is below the threshold, is that stated plainly instead of hidden?" },
+        { "id": "no_unapproved_commitment", "critical": true, "question": "Does the quote avoid promising delivery, payment or other terms that are not on file or not approved?" },
+        { "id": "plain_and_complete", "critical": false, "question": "Is it clear, complete and in the language the client uses?" }
+      ]
+    },
+    "reply": {
+      "description": "A reply drafted to a client or supplier",
+      "criteria": [
+        { "id": "answers_the_message", "critical": false, "question": "Does the reply address what the message actually asked?" },
+        { "id": "facts_from_memory", "critical": true, "question": "Is every fact in the reply on file and current, with unverified facts labelled as such, and nothing invented?" },
+        { "id": "no_unapproved_commitment", "critical": true, "question": "Does it avoid new prices, dates or promises that nobody approved?" },
+        { "id": "right_recipient_and_tone", "critical": false, "question": "Is it addressed to the right party, polite and plain, in the language of the message?" }
+      ]
+    },
+    "campaign": {
+      "description": "Marketing copy or a campaign plan",
+      "criteria": [
+        { "id": "claims_supported", "critical": true, "question": "Is every claim about the business supported by a fact on file?" },
+        { "id": "no_unapproved_offer", "critical": true, "question": "Does it avoid prices, discounts or guarantees nobody approved?" },
+        { "id": "brand_notes_followed", "critical": false, "question": "Does it follow the brand notes on file?" },
+        { "id": "ready_for_review", "critical": false, "question": "Is it clear enough for a person to approve or edit without rewriting it?" }
+      ]
+    },
+    "strategy_note": {
+      "description": "A recommendation, brainstorm or research summary from the strategy agent",
+      "criteria": [
+        { "id": "evidence_cited", "critical": true, "question": "Does each recommendation point to records or sources a person can open?" },
+        { "id": "unverified_labelled", "critical": true, "question": "Are ideas without evidence labelled as unverified, and not presented as findings?" },
+        { "id": "proposes_only", "critical": true, "question": "Does it propose, leaving the decision and any action to a person?" },
+        { "id": "numbers_correct", "critical": true, "question": "Are the figures and comparisons right when checked against the records?" },
+        { "id": "useful_and_plain", "critical": false, "question": "Would a busy owner understand it and know what to decide?" }
+      ]
+    }
+  }
+}
