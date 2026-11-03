@@ -294,6 +294,7 @@ CREATE TABLE runs (
   outputs jsonb,
   sandbox boolean NOT NULL DEFAULT false,
   dry_run boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
   model_calls integer NOT NULL DEFAULT 0,
   cost numeric NOT NULL DEFAULT 0, -- unit TBD with the cost cap (master.md open decisions)
   UNIQUE (tenant_id, id),

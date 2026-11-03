@@ -16,15 +16,17 @@ export const ISSUES = ['repeated_failure', 'low_confidence', 'margin_below_thres
 export type Issue = (typeof ISSUES)[number];
 
 // Every level is an organisation setting an admin sets (master.md: levels are TBD, never guessed). With a level
-// unset, the check that needs it does not run and `observe` says so. Counts are whole numbers of 1 or more;
+// unset (null), the check that needs it does not run and `observe` says so. Counts are whole numbers of 1 or more;
 // rates are shares above 0 up to 1. min_sample is how many decided approvals (or items) a rate needs before it counts.
 export interface Levels { repeated_failures: number | null; low_confidence: number | null; edit_rate: number | null; correction_rate: number | null; min_sample: number | null }
 const COUNTS: (keyof Levels)[] = ['repeated_failures', 'low_confidence', 'min_sample'];
 const NO_LEVELS: Levels = { repeated_failures: null, low_confidence: null, edit_rate: null, correction_rate: null, min_sample: null };
+// Founder, 3 Nov 2026: 2 failures in a row; heavy editing is above 30%. The rest are still TBD. An admin can change or clear any of them.
+export const DEFAULT_LEVELS: Levels = { ...NO_LEVELS, repeated_failures: 2, edit_rate: 0.3 };
 
 export async function observerLevels(a: Actor): Promise<Levels> {
   const s = ((await getOrganisation(a))?.settings ?? {}) as { observer_levels?: Partial<Levels> };
-  return { ...NO_LEVELS, ...s.observer_levels };
+  return { ...DEFAULT_LEVELS, ...s.observer_levels };
 }
 
 // Admin only (updateOrganisation checks and audits it). null removes a level.
@@ -46,7 +48,7 @@ const OBSERVER = 'agent:observer';
 interface Found { type: Issue; key: string; workflowId?: string; versionId?: string; evidence: string[]; minFresh: number; explanation: string; fixRequest?: string }
 
 interface VersionRow { id: string; workflow_id: string; version: number }
-interface RunRow { id: string; workflow_version_id: string; sandbox: boolean; status: string; outputs: { stopped_at?: string; reason?: string } | null }
+interface RunRow { id: string; created_at: Date; workflow_version_id: string; sandbox: boolean; status: string; outputs: { stopped_at?: string; reason?: string } | null }
 interface ApprovalRow { id: string; workflow_id: string; kind: string; status: string; created_by: string; deadline: Date; edited_after: unknown; proposal: { confidence: { score: unknown } } }
 const say = (r: unknown) => (typeof r === 'string' && plain(r) ? r : 'a technical problem'); // engine errors can look like code; customers never see that
 const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -65,16 +67,21 @@ async function detect(a: Actor, now: Date) {
   const group = <T>(xs: T[], by: (x: T) => string) => { const m = new Map<string, T[]>(); for (const x of xs) m.set(by(x), [...(m.get(by(x)) ?? []), x]); return m; };
   const live = (wf: string) => wfs.find((w) => w.id === wf)?.active_version_id ?? undefined;
 
-  // Repeated failures: runs that stopped (not test runs), grouped by version and step.
+  // Repeated failures: the latest runs of a version (not test runs) that stopped one after another at the same step.
+  // A run still waiting for a person is neither a success nor a failure, so it is skipped.
   if (need(lv.repeated_failures, 'repeated failures')) {
-    const stopped = (await dal.find<RunRow>('runs')).filter((r) => !r.sandbox && r.status === 'escalated' && r.outputs?.stopped_at);
-    for (const [k, rs] of group(stopped, (r) => `${r.workflow_version_id}|${r.outputs!.stopped_at}`)) {
+    const real = (await dal.find<RunRow>('runs')).filter((r) => !r.sandbox && (r.status === 'closed' || r.outputs?.stopped_at));
+    for (const [vid, all] of group(real, (r) => r.workflow_version_id)) {
+      const latest = all.sort((x, y) => +new Date(y.created_at) - +new Date(x.created_at));
+      const step = latest[0].outputs?.stopped_at;
+      if (!step) continue; // the latest run did not fail
+      const rs: RunRow[] = [];
+      for (const r of latest) { if (r.outputs?.stopped_at !== step) break; rs.push(r); }
       if (rs.length < lv.repeated_failures!) continue;
-      const v = versions.get(rs[0].workflow_version_id)!;
-      const step = rs[0].outputs!.stopped_at!;
+      const v = versions.get(vid)!;
       const reasons = [...new Set(rs.map((r) => say(r.outputs!.reason)))].join('; ');
-      const explanation = `"${name(v.workflow_id)}" has stopped ${times(rs.length)} at the step "${step}". Why: ${reasons}.`;
-      found.push({ type: 'repeated_failure', key: `failure:${k}`, workflowId: v.workflow_id, versionId: v.id, evidence: rs.map((r) => r.id), minFresh: lv.repeated_failures!, explanation,
+      const explanation = `"${name(v.workflow_id)}" has stopped ${times(rs.length)} in a row at the step "${step}". Why: ${reasons}.`;
+      found.push({ type: 'repeated_failure', key: `failure:${vid}|${step}`, workflowId: v.workflow_id, versionId: v.id, evidence: rs.map((r) => r.id), minFresh: lv.repeated_failures!, explanation,
         fixRequest: `${explanation} Change the workflow so this step no longer stops it.` });
     }
   }
@@ -120,7 +127,7 @@ async function detect(a: Actor, now: Date) {
   if ([need(lv.edit_rate, 'edit rate'), need(lv.min_sample, 'minimum sample')].every(Boolean)) {
     for (const [wf, xs] of group(approvals.filter((x) => x.kind === 'change' && ['approved', 'rejected'].includes(x.status)), (x) => x.workflow_id)) {
       const edited = xs.filter((x) => x.status === 'approved' && x.edited_after !== null);
-      if (xs.length < lv.min_sample! || edited.length / xs.length < lv.edit_rate!) continue;
+      if (xs.length < lv.min_sample! || edited.length / xs.length <= lv.edit_rate!) continue;
       const explanation = `Staff changed the result in ${edited.length} of ${xs.length} decisions on "${name(wf)}" (${pct(edited.length / xs.length)}). That usually means the workflow is not doing quite the right thing.`;
       found.push({ type: 'heavy_editing', key: `edits:${wf}`, workflowId: wf, versionId: live(wf), evidence: edited.map((x) => x.id), minFresh: 1, explanation,
         fixRequest: `${explanation} Change the workflow so its result needs fewer changes.` });

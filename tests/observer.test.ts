@@ -68,7 +68,7 @@ test('a seeded failure produces an explanation and a draft fix; the live version
   expect(raised).toHaveLength(1);
   const [o] = raised;
   expect(o.type).toBe('repeated_failure');
-  expect(o.explanation).toContain('"Price check" has stopped 2 times at the step "Read the new price"');
+  expect(o.explanation).toContain('"Price check" has stopped 2 times in a row at the step "Read the new price"');
   expect(o.explanation).toContain('the supplier file could not be read');
   expect(d.requests).toHaveLength(1);
   await audited(s, [o.id]);
@@ -107,6 +107,20 @@ test('a failure after a dismissed observation is reported only when there are ne
   expect((await observe(s.admin, d)).raised).toHaveLength(1);
 });
 
+test('the default is 2 failures in a row: a good run in between breaks the row', async () => {
+  const s = await setup();
+  const { id: wf, v1 } = await liveWorkflow(s);
+  const fail = () => startRun(s.admin.dal, wf, { type: 'price_change' }, failing);
+  await fail();
+  await s.admin.dal.insert('runs', { id: randomUUID(), workflow_version_id: v1, trigger: { type: 'price_change' }, status: 'closed', sandbox: false });
+  await fail();
+  expect((await observe(s.admin, drafter())).raised).toHaveLength(0); // 2 failures, but not in a row
+  await fail();
+  const { raised } = await observe(s.admin, drafter());
+  expect(raised).toHaveLength(1);
+  expect(raised[0].explanation).toContain('stopped 2 times in a row');
+});
+
 test('the heavy-edit detector fires on a synthetic fixture', async () => {
   const s = await setup();
   const wf = await createWorkflow(s.admin, 'Reply drafts');
@@ -115,7 +129,7 @@ test('the heavy-edit detector fires on a synthetic fixture', async () => {
   for (let i = 0; i < 5; i++) ids.push(await newCard(s, wf));
   for (const [i, id] of ids.entries()) await (i < 3 ? edit(s.admin, id, { value: 'a better value' }) : approve(s.admin, id));
   const { raised, notSet } = await observe(s.admin, drafter());
-  expect(notSet).toEqual(['repeated failures', 'low-confidence results', 'margin threshold', 'correction rate']);
+  expect(notSet).toEqual(['low-confidence results', 'margin threshold', 'correction rate']);
   expect(raised).toHaveLength(1);
   expect(raised[0].type).toBe('heavy_editing');
   expect(raised[0].explanation).toContain('3 of 5 decisions on "Reply drafts" (60%)');
@@ -207,7 +221,7 @@ test('a level that is not set means that check does not run, and the scan says s
   for (let i = 0; i < 6; i++) await approve(s.admin, await newCard(s, wf, 'system:jev', 0.5));
   const { raised, notSet } = await observe(s.admin, drafter());
   expect(raised).toHaveLength(0);
-  expect(notSet).toEqual(['repeated failures', 'low-confidence results', 'margin threshold', 'edit rate', 'minimum sample', 'correction rate']);
+  expect(notSet).toEqual(['low-confidence results', 'margin threshold', 'minimum sample', 'correction rate']);
 });
 
 test('only an admin sets the levels, and a level must make sense', async () => {
