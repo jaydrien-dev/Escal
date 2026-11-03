@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
+import { AgentPausedError, setAgentPaused } from '../agents/core.ts';
 import { setMarginThreshold } from '../agents/sales.ts';
 import { approve, createApproval, createWorkflow, edit } from '../approvals/approvals.ts';
 import { listAudit } from '../audit/audit.ts';
@@ -133,23 +134,42 @@ test('light editing, or too small a sample, does not fire', async () => {
   expect((await observe(s.admin, drafter())).raised).toHaveLength(0); // 3 of 7 = 43%, under the 50% level
 });
 
-test('the correction-rate alert fires on a synthetic fixture', async () => {
+const addFact = async (s: S, k: string) => {
+  const r = await addItem(s.admin, jev, { type: 'fact', entityKey: `supplier-${k}/item`, field: 'lead_time', value: 10, sourceReference: 'source_document:t#line 1' });
+  await approveItem(s.admin, r.inboxId!);
+  return r.id;
+};
+
+test('the rising correction-rate alert fires on a synthetic fixture, and not on a steady rate', async () => {
   const s = await setup();
   await setObserverLevels(s.admin, { correction_rate: 0.5, min_sample: 4 });
   const item: string[] = [];
-  for (const k of ['a', 'b', 'c', 'd']) {
-    const r = await addItem(s.admin, jev, { type: 'fact', entityKey: `supplier-${k}/item`, field: 'lead_time', value: 10, sourceReference: 'source_document:t#line 1' });
-    await approveItem(s.admin, r.inboxId!);
-    item.push(r.id);
-  }
-  await correct(s.admin, jev, item[0], { value: 12, reason: 'wrong_value' });
-  expect((await observe(s.admin, drafter())).raised).toHaveLength(0); // 1 of 4
-  await correct(s.admin, jev, item[1], { value: 14, reason: 'outdated' });
+  for (const k of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']) item.push(await addFact(s, k)); // four earlier facts, then the latest four
+  await correct(s.admin, jev, item[4], { value: 12, reason: 'wrong_value' });
+  expect((await observe(s.admin, drafter())).raised).toHaveLength(0); // 1 of the latest 4
+  await correct(s.admin, jev, item[5], { value: 14, reason: 'outdated' });
   const { raised } = await observe(s.admin, drafter());
   expect(raised).toHaveLength(1);
   expect(raised[0]).toMatchObject({ type: 'correction_rate' });
-  expect(raised[0].explanation).toContain('"lead_time" value in 2 of 4 recorded facts (50%)');
+  expect(raised[0].explanation).toContain('"lead_time" value in 2 of the latest 4 recorded facts (50%), up from 0% before');
   await audited(s, [raised[0].id]);
+
+  // Every fact corrected, earlier and now: a high rate, but not rising.
+  const t = await setup();
+  await setObserverLevels(t.admin, { correction_rate: 0.5, min_sample: 2 });
+  for (const k of ['a', 'b', 'c', 'd']) await correct(t.admin, jev, await addFact(t, k), { value: 11, reason: 'wrong_value' });
+  expect((await observe(t.admin, drafter())).raised).toHaveLength(0);
+});
+
+test('an admin can pause the observer; a paused observer records nothing', async () => {
+  const s = await setup();
+  await s.admin.dal.insert('integration_connections', { id: randomUUID(), provider: 'mail', status: 'error' });
+  await expect(setAgentPaused(s.emp, 'observer', true)).rejects.toThrow();
+  await setAgentPaused(s.admin, 'observer', true);
+  await expect(observe(s.admin, drafter())).rejects.toBeInstanceOf(AgentPausedError);
+  expect(await s.admin.dal.find('observations')).toHaveLength(0);
+  await setAgentPaused(s.admin, 'observer', false);
+  expect((await observe(s.admin, drafter())).raised).toHaveLength(1);
 });
 
 test('margin, late approvals, connector problems and low-confidence results are reported', async () => {

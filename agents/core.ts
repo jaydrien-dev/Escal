@@ -23,13 +23,15 @@ export const NONE: Versions = { model: 'none', prompt: 'none' };
 
 // --- Pausing (spec 6.2): an admin (with MFA) can pause any agent at any time ---------------------
 
-export async function pausedAgents(a: Actor): Promise<Agent[]> {
-  const s = ((await getOrganisation(a))?.settings ?? {}) as { paused_agents?: Agent[] };
+// The builder observer can be paused too; it owns no workflow, so it is not in AGENTS.
+export type Pausable = Agent | 'observer';
+export async function pausedAgents(a: Actor): Promise<Pausable[]> {
+  const s = ((await getOrganisation(a))?.settings ?? {}) as { paused_agents?: Pausable[] };
   return s.paused_agents ?? [];
 }
 
-export async function setAgentPaused(a: Actor, agent: Agent, paused: boolean): Promise<void> {
-  if (!AGENTS.includes(agent)) throw new AccountError('unknown agent');
+export async function setAgentPaused(a: Actor, agent: Pausable, paused: boolean): Promise<void> {
+  if (agent !== 'observer' && !AGENTS.includes(agent)) throw new AccountError('unknown agent');
   const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
   const rest = (await pausedAgents(a)).filter((x) => x !== agent);
   await updateOrganisation(a, { settings: { ...settings, paused_agents: paused ? [...rest, agent] : rest } });

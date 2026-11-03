@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
+import { AgentPausedError, pausedAgents } from '../agents/core.ts';
 import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { requestWorkflowActivation } from '../workflows/engine.ts';
 import { appendAudit } from '../audit/audit.ts';
@@ -126,16 +127,22 @@ async function detect(a: Actor, now: Date) {
     }
   }
 
-  // Correction rate on a field (Session 5): corrections as a share of the facts first recorded for that field.
+  // Rising correction rate on a field (Session 5): corrections as a share of the facts first recorded for that field,
+  // for the latest min_sample facts against the ones before. It fires when the latest rate is at the level and above the earlier one.
   if ([need(lv.correction_rate, 'correction rate'), need(lv.min_sample, 'minimum sample')].every(Boolean)) {
-    const items = await dal.find<{ id: string; type: string; field: string | null; source_reference: string }>('memory_items');
-    const field = new Map(items.map((i) => [i.id, i.field]));
-    const events = (await dal.find<{ id: string; memory_item_id: string }>('correction_events')).filter((e) => field.get(e.memory_item_id));
-    for (const [f, es] of group(events, (e) => field.get(e.memory_item_id)!)) {
-      const first = items.filter((i) => i.field === f && i.type !== 'document' && !i.source_reference.startsWith('correction:')).length;
-      if (first < lv.min_sample! || es.length / first < lv.correction_rate!) continue;
-      found.push({ type: 'correction_rate', key: `corrections:${f}`, evidence: es.map((e) => e.id), minFresh: 1,
-        explanation: `People corrected the "${f}" value in ${es.length} of ${first} recorded facts (${pct(es.length / first)}). Whatever reads or records this value is often getting it wrong.` });
+    const items = await dal.find<{ id: string; type: string; field: string | null; source_reference: string; created_at: Date }>('memory_items');
+    const events = await dal.find<{ id: string; memory_item_id: string }>('correction_events');
+    const n = lv.min_sample!;
+    for (const f of new Set(items.map((i) => i.field).filter((x): x is string => !!x))) {
+      const firsts = items.filter((i) => i.field === f && i.type !== 'document' && !i.source_reference.startsWith('correction:'))
+        .sort((x, y) => +new Date(x.created_at) - +new Date(y.created_at));
+      if (firsts.length < 2 * n) continue; // needs a latest window and an earlier one to compare
+      const hit = (xs: typeof firsts) => events.filter((e) => xs.some((i) => i.id === e.memory_item_id));
+      const recent = firsts.slice(-n), before = firsts.slice(0, -n);
+      const latest = hit(recent), rate = latest.length / n, was = hit(before).length / before.length;
+      if (rate < lv.correction_rate! || rate <= was) continue;
+      found.push({ type: 'correction_rate', key: `corrections:${f}`, evidence: latest.map((e) => e.id), minFresh: 1,
+        explanation: `People corrected the "${f}" value in ${latest.length} of the latest ${n} recorded facts (${pct(rate)}), up from ${pct(was)} before. Whatever reads or records this value is getting it wrong more often.` });
     }
   }
   return { found, notSet: [...new Set(notSet)] };
@@ -147,6 +154,7 @@ export interface Observation { id: string; type: Issue; explanation: string; fix
 // audited. A fix is a new draft made by the builder (never a live version) and is reported on the observation.
 // A scan that finds nothing new records nothing, so it is safe to run again and again.
 export async function observe(a: Actor, drafter: Drafter, now = new Date()): Promise<{ raised: Observation[]; notSet: string[] }> {
+  if ((await pausedAgents(a)).includes('observer')) throw new AgentPausedError('The builder observer is paused. An admin can turn it back on.');
   const { found, notSet } = await detect(a, now);
   const before = await a.dal.find<{ key: string; evidence: string[] }>('observations');
   const raised: Observation[] = [];
