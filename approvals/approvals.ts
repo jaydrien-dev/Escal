@@ -223,8 +223,8 @@ export async function revokeDelegation(a: Actor, id: string, now = new Date()): 
 }
 
 // Workflows. Only the mode rules live here; the engine and builder come in Session 6.
+// Any member may start one (the builder does so for employees). It does nothing until an admin approves turning it on.
 export async function createWorkflow(a: Actor, name: string): Promise<string> {
-  await requireAdmin(a);
   const id = randomUUID();
   await a.dal.insert('workflows', { id, name }); // starts in approval mode (column default and trigger)
   await appendAudit(a.dal, { actor: a.profileId, action: 'workflow.created', entity: `workflow:${id}`, after: { name, approval_mode: 'approval' } });
@@ -289,11 +289,11 @@ interface VersionRow { id: string; workflow_id: string; version: number; status:
 const versionOf = async (dal: TenantDal, ap: ApprovalRow): Promise<VersionRow> =>
   (await dal.find<VersionRow>('workflow_versions', { id: (ap.payload as { version_id: string }).version_id }))[0] ?? fail('no such version');
 
+// Any member may put a tested draft forward; only an admin with MFA can approve it.
 // Needs a draft that has passed a sandbox run. The card carries the plan and the change summary.
 export async function requestActivation(
   a: Actor, versionId: string, card: { change: string; before: unknown; after: unknown; reason: string }, now = new Date(),
 ): Promise<string> {
-  await requireAdmin(a);
   const [v] = await a.dal.find<VersionRow>('workflow_versions', { id: versionId });
   if (!v) return fail('no such version');
   if (v.status !== 'draft') fail('only a draft version can be activated');

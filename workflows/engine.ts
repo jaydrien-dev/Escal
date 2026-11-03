@@ -1,14 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts';
+import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { createApproval, getApproval, requestActivation } from '../approvals/approvals.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { isEnabled } from '../config/flags.ts';
 import type { TenantDal } from '../tenancy/dal.ts';
 import { changeSummary, diagram, KIND_WORDS, plan, validateDefinition, type Context, type Definition, type Step, type StepType, type Validation } from './definition.ts';
 
-// Cost cap per run: TBD, founder to set (master.md open decisions). null = no cap until decided.
-// The cost unit is also TBD; executors report it.
-export const WORKFLOW_CONFIG: { maxModelCallsPerRun: number | null; maxCostPerRun: number | null } = { maxModelCallsPerRun: null, maxCostPerRun: null };
+// Cost cap per run: an organisation setting an admin can change (founder, 2 Nov 2026). The default values
+// are still TBD, so with nothing set (null) there is no cap. The cost unit is TBD too; executors report it.
+export interface Caps { maxModelCallsPerRun: number | null; maxCostPerRun: number | null }
+const capsOf = async (dal: TenantDal): Promise<Caps> => {
+  const [org] = await dal.find<{ settings: { workflow_caps?: Partial<Caps> } | null }>('organisations');
+  return { maxModelCallsPerRun: org?.settings?.workflow_caps?.maxModelCallsPerRun ?? null, maxCostPerRun: org?.settings?.workflow_caps?.maxCostPerRun ?? null };
+};
+
+// Admin only (updateOrganisation checks and audits it). null removes a cap.
+export async function setWorkflowCaps(a: Actor, caps: Caps): Promise<void> {
+  for (const v of Object.values(caps)) if (v !== null && !(typeof v === 'number' && Number.isFinite(v) && v >= 0)) fail('a cap must be a number of zero or more, or empty');
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
+  await updateOrganisation(a, { settings: { ...settings, workflow_caps: caps } });
+}
 
 const fail = (m: string): never => { throw new AccountError(m); };
 
@@ -168,6 +180,7 @@ async function finish(dal: TenantDal, run: RunRow, result: string): Promise<RunR
 // Runs the steps from `from`. Stops at an approval step (the run waits), or when a step fails.
 async function advance(dal: TenantDal, wfId: string, run: RunRow, def: Definition, ex: Executors, from: number): Promise<RunResult> {
   const out = (id: string) => run.steps.find((r) => r.id === id)?.output;
+  const cap = await capsOf(dal);
   for (let i = from; i < def.steps.length; i++) {
     const step = def.steps[i];
     bump(run, PHASE[step.type]);
@@ -201,7 +214,6 @@ async function advance(dal: TenantDal, wfId: string, run: RunRow, def: Definitio
       continue;
     }
     if (!run_ex) return stop(dal, wfId, run, step, 'this kind of step is not connected yet');
-    const cap = WORKFLOW_CONFIG;
     if (cap.maxModelCallsPerRun !== null && MODEL_STEPS.includes(step.type) && run.model_calls >= cap.maxModelCallsPerRun) {
       return stop(dal, wfId, run, step, 'the limit on model calls for one run was reached');
     }

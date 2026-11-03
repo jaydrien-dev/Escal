@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
 import { approve, createWorkflow, getApproval, reject } from '../approvals/approvals.ts';
 import { listAudit } from '../audit/audit.ts';
@@ -6,7 +6,7 @@ import { setFlag } from '../config/flags.ts';
 import { buildWorkflow, reviseWorkflow, type DraftReply, type DraftRequest, type Drafter } from '../workflows/builder.ts';
 import { changeSummary, diagram, plan, validateDefinition, type Context, type Definition } from '../workflows/definition.ts';
 import {
-  createDraft, requestWorkflowActivation, resumeRun, rollback, sandboxRun, setDryRun, startRun, viewVersion, WORKFLOW_CONFIG, type Executors,
+  createDraft, requestWorkflowActivation, resumeRun, rollback, sandboxRun, setDryRun, setWorkflowCaps, startRun, viewVersion, type Executors,
 } from '../workflows/engine.ts';
 import { addMember, appDb, asApp, org } from './helpers.ts';
 
@@ -58,8 +58,6 @@ const ok: Executors = {
   draft: async () => ({ output: 'draft sheet' }), update_record: async () => ({ output: 'updated' }), notify: async () => ({ output: 'told' }),
 };
 const action = (e: unknown) => (e as { action: string }).action;
-
-afterEach(() => { WORKFLOW_CONFIG.maxModelCallsPerRun = null; WORKFLOW_CONFIG.maxCostPerRun = null; });
 
 // --- Builder ---------------------------------------------------------------------------------
 
@@ -184,9 +182,8 @@ test('a rejected activation leaves the workflow off; only an admin with MFA can 
   const wf = await createWorkflow(admin, 'W');
   const r = await createDraft(admin.dal, wf, def(), 'agent:builder');
   await sandboxRun(admin.dal, r.versionId!);
-  await expect(requestWorkflowActivation(emp, r.versionId!)).rejects.toThrow(/admin only/);
-  const ap = await requestWorkflowActivation(admin, r.versionId!);
-  await expect(approve(emp, ap)).rejects.toThrow();
+  const ap = await requestWorkflowActivation(emp, r.versionId!); // an employee may put it forward
+  await expect(approve(emp, ap)).rejects.toThrow(); // only an admin decides
   await expect(requestWorkflowActivation(admin, r.versionId!)).rejects.toThrow(/already waiting/);
   await reject(admin, ap, 'not yet');
   await expect(startRun(admin.dal, wf, { type: 'price_change' }, ok)).rejects.toThrow(/not been turned on/);
@@ -316,14 +313,13 @@ test('a run cannot start from the wrong kind of event, and stops when its versio
   expect(await resumeRun(admin.dal, run.runId, ok)).toMatchObject({ status: 'closed', result: expect.stringMatching(/no longer live/) });
 });
 
-test('the cost cap from config stops a run', async () => {
+test('the cost cap is an admin setting and stops a run', async () => {
   const { admin } = await setup();
   const { workflowId } = await live(admin);
-  WORKFLOW_CONFIG.maxModelCallsPerRun = 1; // extract uses the one call; draft would be the second
+  await setWorkflowCaps(admin, { maxModelCallsPerRun: 1, maxCostPerRun: null }); // extract uses the one call; draft would be the second
   const run = await startRun(admin.dal, workflowId, { type: 'price_change' }, ok);
   expect(run).toMatchObject({ status: 'needs_person', result: expect.stringMatching(/limit on model calls/) });
-  WORKFLOW_CONFIG.maxModelCallsPerRun = null;
-  WORKFLOW_CONFIG.maxCostPerRun = 0.5;
+  await setWorkflowCaps(admin, { maxModelCallsPerRun: null, maxCostPerRun: 0.5 });
   const costly = await startRun(admin.dal, workflowId, { type: 'price_change' }, { ...ok, extract: async () => ({ output: 'x', cost: 1 }) });
   expect(costly).toMatchObject({ status: 'needs_person', result: expect.stringMatching(/cost limit/) });
 });
@@ -389,4 +385,20 @@ test('the app role cannot delete versions or runs', async () => {
   await asApp(db);
   await expect(db.query('DELETE FROM workflow_versions WHERE id = $1', [versionId])).rejects.toThrow();
   await expect(db.query('DELETE FROM runs')).rejects.toThrow();
+});
+
+test('an employee can ask the builder for a draft; only an admin can turn it on or set the caps', async () => {
+  const { admin, db } = await setup();
+  const e = await addMember(db, admin, 'e@x.test', 'employee');
+  const emp = await authenticate(db, e.token);
+  const r = await buildWorkflow(emp, stub([{ definition: def() }]), { request: 'x' });
+  expect(r.status).toBe('drafted');
+  if (r.status !== 'drafted') return;
+  const ap = await requestWorkflowActivation(emp, r.versionId);
+  await expect(approve(emp, ap)).rejects.toThrow();
+  await expect(rollback(emp, r.workflowId)).rejects.toThrow(/admin only/);
+  await expect(setWorkflowCaps(emp, { maxModelCallsPerRun: 5, maxCostPerRun: null })).rejects.toThrow(/admin only/);
+  await expect(setWorkflowCaps(admin, { maxModelCallsPerRun: -1, maxCostPerRun: null })).rejects.toThrow(/cap must be/);
+  await approve(admin, ap);
+  expect((await startRun(admin.dal, r.workflowId, { type: 'price_change' }, ok)).status).toBe('waiting_approval');
 });
