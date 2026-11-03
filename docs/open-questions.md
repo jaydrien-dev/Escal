@@ -1,6 +1,6 @@
 # Open questions and decisions
 
-One list for the founder, collected from every session. Go through it after the build. Each handoff in `docs/handoff/` has the detail. Last updated 3 Nov 2026 (after Session 11).
+One list for the founder, collected from every session. Go through it after the build. Each handoff in `docs/handoff/` has the detail. Last updated 3 Nov 2026 (after Session 14, the last session in master.md).
 
 ## A. Still open, from session handoffs
 | # | Session | Question | Today |
@@ -22,6 +22,16 @@ One list for the founder, collected from every session. Go through it after the 
 | 15 | S11 | Feedback: where does the one-click feedback go (address, form, in-app)? | Not built |
 | 16 | S11 | Money at risk: multiply margin change by quantity once quotes carry it. You said "sure" | Not yet; margin is per unit |
 | 17 | S11 | ms and zh strings need a native-speaker review | Marked `TODO-TRANSLATE`; you said leave for now |
+| 18 | S12 | Sign-up and accept-invitation pages are missing, so real invitations cannot work yet | Not built; no session owns it |
+| 19 | S12 | One long page per tab, or sub-tabs on Business? | One long page |
+| 20 | S13 | Reader for the inbound Gmail inbox that calls `receiveForwarded` (needs your Google OAuth setup) | Not built |
+| 21 | S14 | Staging copy of the app (fake data only); repeat the rollback drill there | Not set up; waits for hosting (A2) |
+| 22 | S14 | Backup and restore: daily backups, restore in about 4 h, lose at most 1 day | Proposed, not built or drilled |
+| 23 | S14 | Ops console (staff sign-in and screen) | Skipped; support access is the logged function only |
+| 24 | S14 | Real-data guard covers email addresses in text and email files only; PDFs, spreadsheets and images are not checked | Kept as is; no upload checkbox |
+| 25 | S14 | Error wording and support contact next to the reference | Left as is |
+| 26 | S14 | Tests for the 500 error path and the `error.reported` audit entry; onboarding checklist checked in a browser | Not done |
+| 27 | S14 | Everything on `PILOT_CHECKLIST.md` (lawyer, provider terms, partner agreements, accuracy, penetration test) | All unchecked, for people to sign |
 
 ## B. Master.md "Open decisions" and current status
 - Pricing model, margin targets, cost per customer: open
