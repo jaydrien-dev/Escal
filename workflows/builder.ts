@@ -1,4 +1,5 @@
 import { type Actor } from '../accounts/accounts.ts';
+import { AGENT_NAME, AgentPausedError, emit, pausedAgents } from '../agents/core.ts';
 import { createWorkflow } from '../approvals/approvals.ts';
 import { activeGlossary } from '../extraction/glossary.ts';
 import { diagram, plan, plain, TRIGGERS, validateDefinition, type Definition } from './definition.ts';
@@ -39,6 +40,7 @@ export async function reviseWorkflow(a: Actor, drafter: Drafter, workflowId: str
 }
 
 async function draftFrom(a: Actor, drafter: Drafter, req: { request: string; answer?: string }, workflowId?: string, current?: Definition): Promise<BuildResult> {
+  if ((await pausedAgents(a)).includes('builder')) throw new AgentPausedError(`The ${AGENT_NAME.builder} is paused. An admin can turn it back on.`); // a paused Builder drafts nothing
   const reply = await drafter.draft({ ...req, mayAsk: req.answer === undefined, glossary: await activeGlossary(a.dal), current });
   if ('question' in reply) {
     return req.answer === undefined && plain(reply.question, 300)
@@ -51,6 +53,7 @@ async function draftFrom(a: Actor, drafter: Drafter, req: { request: string; ans
   const meta = { modelVersion: drafter.model, promptVersion: drafter.promptVersion };
   const d = await createDraft(a.dal, workflowId, v.def, 'agent:builder', meta);
   const versionId = d.versionId!;
+  await emit(a, 'builder', { kind: 'workflow_draft', v: { model: drafter.model, prompt: drafter.promptVersion }, content: { workflow_id: workflowId, version_id: versionId } });
   const view = await viewVersion(a.dal, versionId);
   return { status: 'drafted', workflowId, versionId, plan: view.plan, diagram: view.diagram, changes: view.changes, testRun: await sandboxRun(a.dal, versionId) };
 }

@@ -46,7 +46,7 @@ async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, r
   if (!recorded) await say(a, 'user', text, 'builder');
   let r;
   try { r = await buildWorkflow(a, d.drafter, { request: answerTo ?? text, answer: answerTo === undefined ? undefined : text }); }
-  catch { throw new AccountError('The Builder could not be reached. Nothing was changed. Try again in a moment.'); }
+  catch (e) { if (e instanceof AccountError) throw e; throw new AccountError('The Builder could not be reached. Nothing was changed. Try again in a moment.'); }
   if (r.status === 'question') return void await say(a, 'agent', r.question, 'builder', 'question');
   if (r.status === 'unclear') return void await say(a, 'agent', r.message, 'builder');
   if (r.status === 'rejected') return void await say(a, 'agent', `I could not build that as asked. ${r.problems.join(' ')}`, 'builder');

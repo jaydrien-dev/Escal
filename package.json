@@ -6,9 +6,9 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "demo": "node --experimental-transform-types --no-warnings web/demo.ts",
-    "drill": "node --experimental-transform-types --no-warnings ops/rollback-drill.ts",
-    "evals": "node --experimental-transform-types --no-warnings evals/run.ts",
+    "demo": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings web/demo.ts",
+    "drill": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings ops/rollback-drill.ts",
+    "evals": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings evals/run.ts",
     "check": "npm run lint && npm run typecheck && npm test"
   },
   "devDependencies": {

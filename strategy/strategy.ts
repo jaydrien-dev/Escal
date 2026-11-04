@@ -6,6 +6,7 @@ import type { Writer } from '../agents/writer.ts';
 import { workflowAccuracy } from '../approvals/approvals.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { isEnabled } from '../config/flags.ts';
+import { startResearch } from '../agents/research.ts';
 import { startRun, type Executors } from '../workflows/engine.ts';
 
 // Strategy agent and workspace (spec 6.1, 6.4). It reads one tenant's records and proposes. It cannot act:
@@ -23,10 +24,10 @@ export interface NodeRow {
 interface Msg { id: string; seq: number | string; role: 'user' | 'agent'; content: string; label: string | null; node_id: string | null; agent: 'builder' | 'strategy' | null }
 export class FlagOffError extends AccountError {}
 
-const say = (a: Actor, role: Msg['role'], content: string, o: { unverified?: boolean; nodeId?: string } = {}) =>
+export const say = (a: Actor, role: Msg['role'], content: string, o: { unverified?: boolean; nodeId?: string } = {}) =>
   a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label: o.unverified ? 'unverified' : null, node_id: o.nodeId ?? null, agent: 'strategy' });
 
-async function node(a: Actor, id: string): Promise<NodeRow> {
+export async function node(a: Actor, id: string): Promise<NodeRow> {
   const [n] = await a.dal.find<NodeRow>('strategy_nodes', { id });
   if (!n) throw new AccountError('no such node');
   return n;
@@ -277,38 +278,6 @@ export async function chat(a: Actor, text: string, w: Writer, recorded = false) 
   const reply = await w.write(RULES, `Diagram: ${nodes.map((n) => `${n.label} (${n.status})`).join('; ') || '(empty)'}\nMessage: ${text}`);
   await say(a, 'agent', reply || 'I have nothing to add yet.');
   return reply;
-}
-
-export interface Researcher { (topic: string): Promise<{ summary: string; evidence: Evidence[] }> }
-
-export async function startResearch(a: Actor, topic: string, nodeId?: string) {
-  await gate(a, 'strategy');
-  if (!topic.trim()) throw new AccountError('say what to look into');
-  if (nodeId) await node(a, nodeId);
-  const id = randomUUID();
-  await a.dal.insert('research_jobs', { id, topic, node_id: nodeId ?? null, created_by: a.profileId });
-  await say(a, 'agent', `I have started looking into "${topic}". I will post here when I am done.`, { nodeId });
-  return id;
-}
-
-// Run by a worker with no one watching. In-app only: the summary lands in the chat (the channel is an open decision).
-// Evidence needs a source. A failed job says so in the chat instead of going quiet.
-export async function runResearch(a: Actor, jobId: string, research: Researcher) {
-  await gate(a, 'strategy');
-  const [job] = await a.dal.find<{ id: string; topic: string; node_id: string | null; status: string }>('research_jobs', { id: jobId });
-  if (!job || job.status !== 'queued') throw new AccountError('no queued research with that id');
-  await a.dal.update('research_jobs', { status: 'running' }, { id: job.id });
-  try {
-    const r = await research(job.topic);
-    if (!r.summary.trim() || r.evidence.some((e) => !e.ref.trim() || !e.note.trim())) throw new AccountError('the research came back without a summary or without a source');
-    await a.dal.update('research_jobs', { status: 'done', summary: r.summary }, { id: job.id });
-    for (const e of r.evidence) if (job.node_id) await attachEvidence(a, job.node_id, e);
-    await say(a, 'agent', `Research on "${job.topic}" is done. ${r.summary}${job.node_id ? ' I attached the evidence to the node.' : ''}`, { nodeId: job.node_id ?? undefined });
-    await emit(a, 'strategy', { kind: 'research_summary', v: NONE, content: { job_id: job.id, topic: job.topic, summary: r.summary, evidence: r.evidence } });
-  } catch (e) {
-    await a.dal.update('research_jobs', { status: 'failed', summary: (e as Error).message }, { id: job.id });
-    await say(a, 'agent', `Research on "${job.topic}" did not finish: ${(e as Error).message}`, { nodeId: job.node_id ?? undefined });
-  }
 }
 
 // --- Idea to business (Stage D): unreachable unless its flag is on --------------------------------------------

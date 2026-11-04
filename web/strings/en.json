@@ -29,6 +29,7 @@
   "agent.admin": "the Admin agent",
   "agent.service": "the Customer service agent",
   "agent.marketing": "the Marketing agent",
+  "agent.research": "the Research agent",
   "agent.strategy": "the Strategy agent",
   "agent.builder": "the Builder",
   "agent.observer": "the Observer",

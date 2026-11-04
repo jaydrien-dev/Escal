@@ -3,13 +3,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
 import { AgentPausedError, listOutputs, setAgentPaused } from '../agents/core.ts';
+import { runResearch, startResearch } from '../agents/research.ts';
 import { setMarginThreshold } from '../agents/sales.ts';
 import type { Writer } from '../agents/writer.ts';
 import { approve, createWorkflow, reject } from '../approvals/approvals.ts';
 import { setFlag } from '../config/flags.ts';
 import {
-  activateNode, analyse, applyNodeEdit, attachEvidence, brainstorm, chat, editNode, firstRun, proposeNode, runNode, runResearch,
-  setNodePaused, setPriceMoveThreshold, settleRecommendation, startIdeaIntake, startResearch, workspace, type NodeStatus,
+  activateNode, analyse, applyNodeEdit, attachEvidence, brainstorm, chat, editNode, firstRun, proposeNode, runNode,
+  setNodePaused, setPriceMoveThreshold, settleRecommendation, startIdeaIntake, workspace, type NodeStatus,
 } from '../strategy/strategy.ts';
 import { createDraft, requestWorkflowActivation, sandboxRun } from '../workflows/engine.ts';
 import { addMember, appDb, org } from './helpers.ts';
@@ -183,7 +184,7 @@ test('the session resumes with the same chat and diagram after a reload', async 
   expect(again).toEqual(first);
   expect(admin2).toEqual(first);
   expect(first.messages.map((m) => m.role)).toEqual(['user', 'agent', 'user', 'agent', 'agent', 'agent']);
-  expect(first.nodes.filter((n) => n.kind === 'department')).toHaveLength(6);
+  expect(first.nodes.filter((n) => n.kind === 'department')).toHaveLength(8);
   expect(first.nodes.some((n) => n.label === 'Reorder check' && n.status === 'idea')).toBe(true);
   expect(first.research).toMatchObject([{ id: jobId, status: 'queued' }]);
 });
@@ -255,4 +256,18 @@ test('a paused strategy agent does nothing; tenants cannot see each other', asyn
   const { actor: other } = await org(s.db, 'b@y.test');
   expect((await workspace(other)).nodes).toHaveLength(0);
   expect((await workspace(other)).messages).toHaveLength(0);
+});
+
+test('research is its own agent: pausing it stops research, and its summary is its output', async () => {
+  const s = await setup();
+  await setAgentPaused(s.admin, 'research', true);
+  await expect(startResearch(s.emp, 'x')).rejects.toThrow(AgentPausedError);
+  await setAgentPaused(s.admin, 'research', false);
+  const job = await startResearch(s.emp, 'supplier terms');
+  await setAgentPaused(s.admin, 'research', true);
+  await expect(runResearch(s.admin, job, async () => ({ summary: 's', evidence: [] }))).rejects.toThrow(AgentPausedError);
+  await setAgentPaused(s.admin, 'research', false);
+  await runResearch(s.admin, job, async () => ({ summary: 'Two notes.', evidence: [{ ref: 'https://example.test/n', note: 'n' }] }));
+  expect(await listOutputs(s.admin, 'research')).toMatchObject([{ kind: 'research_summary' }]);
+  expect(await listOutputs(s.admin, 'strategy')).toHaveLength(0);
 });

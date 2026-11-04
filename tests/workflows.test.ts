@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
+import { AgentPausedError, listOutputs, setAgentPaused } from '../agents/core.ts';
 import { approve, createWorkflow, getApproval, reject } from '../approvals/approvals.ts';
 import { listAudit } from '../audit/audit.ts';
 import { setFlag } from '../config/flags.ts';
@@ -401,4 +402,16 @@ test('an employee can ask the builder for a draft; only an admin can turn it on 
   await expect(setWorkflowCaps(admin, { maxModelCallsPerRun: -1, maxCostPerRun: null })).rejects.toThrow(/cap must be/);
   await approve(admin, ap);
   expect((await startRun(admin.dal, r.workflowId, { type: 'price_change' }, ok)).status).toBe('waiting_approval');
+});
+
+test('the builder is its own agent: a paused builder drafts nothing, and a draft is recorded as its output', async () => {
+  const { admin } = await setup();
+  const d = stub([{ definition: def() }]);
+  await setAgentPaused(admin, 'builder', true);
+  await expect(buildWorkflow(admin, d, { request: 'x' })).rejects.toBeInstanceOf(AgentPausedError);
+  expect(d.calls).toHaveLength(0);
+  await setAgentPaused(admin, 'builder', false);
+  const r = await buildWorkflow(admin, d, { request: 'x' });
+  expect(r.status).toBe('drafted');
+  expect(await listOutputs(admin, 'builder')).toMatchObject([{ kind: 'workflow_draft', model_version: 'stub-model' }]);
 });

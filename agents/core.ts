@@ -9,12 +9,12 @@ import { recordUsage } from '../memory/memory.ts';
 // It has no way to send: this folder imports no connector, no sender and no `markOutputSent`.
 // Anything that would change a record or reach a person becomes an approval card, never an action.
 
-export const AGENTS = ['ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy'] as const;
+export const AGENTS = ['ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy', 'research', 'builder'] as const;
 export type Agent = (typeof AGENTS)[number];
 export class AgentPausedError extends AccountError {}
 
 export const AGENT_NAME: Record<Agent, string> = {
-  ops: 'Ops agent', sales: 'Sales agent', admin: 'Admin agent', customer_service: 'Customer service agent', marketing: 'Marketing agent', strategy: 'Strategy agent',
+  ops: 'Ops agent', sales: 'Sales agent', admin: 'Admin agent', customer_service: 'Customer service agent', marketing: 'Marketing agent', strategy: 'Strategy agent', research: 'Research agent', builder: 'Builder agent',
 };
 
 // Model and prompt an output was made with; 'none' when no model was involved.

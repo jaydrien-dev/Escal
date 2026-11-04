@@ -578,7 +578,7 @@ CREATE TABLE jev_predictions (
 CREATE TABLE agent_outputs (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
-  agent text NOT NULL CHECK (agent IN ('ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy')),
+  agent text NOT NULL CHECK (agent IN ('ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy', 'research', 'builder')),
   kind text NOT NULL CHECK (kind <> ''),
   content jsonb NOT NULL,
   model_version text NOT NULL,
