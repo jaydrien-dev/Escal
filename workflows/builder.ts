@@ -61,6 +61,7 @@ async function draftFrom(a: Actor, drafter: Drafter, req: { request: string; ans
 const PROMPT = (r: DraftRequest) => `You turn a business request into a workflow definition. Reply with JSON only.
 ${r.mayAsk ? 'If the request is too unclear to build, reply {"question": "<one short plain-English question>"} instead. You may ask only one question.' : 'Do not ask a question. Build the best workflow you can from what you have.'}
 Definition shape: {"name", "summary", "trigger": {"type", "label"}, "steps": [{"id", "type", "label", "inputs"?}]}.
+Each step id is unique, lowercase, starts with a letter, and uses only letters, digits and hyphens (for example "find-contacts"; no underscores or spaces). "inputs" lists ids of earlier steps only.
 Trigger types: ${TRIGGERS.join(', ')}.
 Step types, and only these: ${STEP_TYPES.join(', ')}. Anything that sends something out or changes a record must come after a request_approval step.
 Labels, name and summary are plain English for a business owner: no code, no field or system names.

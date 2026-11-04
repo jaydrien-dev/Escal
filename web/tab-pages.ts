@@ -10,20 +10,34 @@ const field = (c: Ctx, key: string, input: string) => `<p><label>${esc(t(c.lang,
 
 // --- Chat -------------------------------------------------------------------------------------
 
-export interface ChatView { messages: { role: 'user' | 'agent'; content: string; label: string | null; agent: string | null }[]; choose: boolean }
+export interface ChatView {
+  messages: { role: 'user' | 'agent'; content: string; label: string | null; agent: string | null }[]; choose: boolean;
+  threads: { id: string; title: string; agent: string | null }[]; current: { id: string | null; title: string | null; agent: string | null }; agents: string[];
+}
+const agentKey = (k: string) => (k === 'customer_service' ? 'service' : k); // the string keys say "service"
 
 export function chatPage(c: Ctx, v: ChatView, n?: Notice): string {
+  const base = v.current.id ? `/chat/t/${v.current.id}` : '/chat';
   const items = v.messages.map((m) => {
     const meta = m.role === 'user'
-      ? `${t(c.lang, 'chat.you')}${m.agent ? ` · ${t(c.lang, 'chat.handledBy', { agent: agentName(c, m.agent) })}` : ''}`
-      : t(c.lang, 'inbox.from', { agent: m.agent ? agentName(c, m.agent) : t(c.lang, 'chat.helper') });
+      ? `${t(c.lang, 'chat.you')}${m.agent ? ` · ${t(c.lang, 'chat.handledBy', { agent: agentName(c, agentKey(m.agent)) })}` : ''}`
+      : t(c.lang, 'inbox.from', { agent: m.agent ? agentName(c, agentKey(m.agent)) : t(c.lang, 'chat.helper') });
     return `<li class="${m.role}"><p class="msg-meta">${esc(meta)}${m.label === 'unverified' ? ` · <strong>${esc(t(c.lang, 'chat.unverified'))}</strong>` : ''}</p><p class="msg-text">${esc(m.content)}</p></li>`;
   });
   const composer = v.choose
-    ? `<form method="post" action="/chat/choose" class="actions"><p role="status">${esc(t(c.lang, 'chat.choose'))}</p>`
-      + `<button class="primary" name="agent" value="builder">${esc(t(c.lang, 'chat.pickBuilder'))}</button><button class="primary" name="agent" value="strategy">${esc(t(c.lang, 'chat.pickStrategy'))}</button></form>`
-    : `<form method="post" action="/chat/send">${field(c, 'chat.message', '<textarea name="text" required maxlength="4000"></textarea>')}<button class="primary">${esc(t(c.lang, 'chat.send'))}</button></form>`;
-  return page(c, t(c.lang, 'tab.chat'), `<h1>${esc(t(c.lang, 'tab.chat'))}</h1>${banner(n)}<p class="muted">${esc(t(c.lang, 'chat.intro'))}</p>`
+    ? `<form method="post" action="${base}/choose" class="actions"><p role="status">${esc(t(c.lang, 'chat.choose'))}</p>`
+      + v.agents.map((k) => `<button class="primary" name="agent" value="${esc(k)}">${esc(agentName(c, agentKey(k)))}</button>`).join('') + '</form>'
+    : `<form method="post" action="${base}/send">${field(c, 'chat.message', '<textarea name="text" required maxlength="4000"></textarea>')}<button class="primary">${esc(t(c.lang, 'chat.send'))}</button></form>`;
+  const tabs = [{ id: null as string | null, title: t(c.lang, 'chat.main'), agent: null as string | null }, ...v.threads].map((x) =>
+    `<li>${x.id === v.current.id ? `<strong aria-current="page">${esc(x.title)}</strong>` : `<a href="${x.id ? `/chat/t/${x.id}` : '/chat'}">${esc(x.title)}</a>`}`
+    + (x.id ? ` <span class="tag">${esc(x.agent ? agentName(c, agentKey(x.agent)) : t(c.lang, 'chat.auto'))}</span>` : '') + '</li>').join('');
+  const picker = `<option value="">${esc(t(c.lang, 'chat.auto'))}</option>` + v.agents.map((k) => `<option value="${esc(k)}">${esc(agentName(c, agentKey(k)))}</option>`).join('');
+  const heading = v.current.id
+    ? `<h1>${esc(v.current.title ?? '')}</h1><p class="muted">${esc(v.current.agent ? t(c.lang, 'chat.pinned', { agent: agentName(c, agentKey(v.current.agent)) }) : t(c.lang, 'chat.autoHint'))}</p>`
+    : `<h1>${esc(t(c.lang, 'tab.chat'))}</h1><p class="muted">${esc(t(c.lang, 'chat.intro'))}</p>`;
+  return page(c, t(c.lang, 'tab.chat'), `${banner(n)}<h2>${esc(t(c.lang, 'chat.conversations'))}</h2><ul class="list">${tabs}</ul>`
+    + `<form method="post" action="/chat/new">${field(c, 'chat.newName', '<input name="title" required maxlength="80">')}${field(c, 'chat.newWith', `<select name="agent">${picker}</select>`)}<button>${esc(t(c.lang, 'chat.newButton'))}</button></form>`
+    + heading
     + (items.length ? `<ol class="msgs" aria-label="${esc(t(c.lang, 'chat.history'))}">${items.join('')}</ol>` : `<p>${esc(t(c.lang, 'chat.empty'))}</p>`)
     + composer
     + `<h2>${esc(t(c.lang, 'chat.upload'))}</h2><p class="muted">${esc(t(c.lang, 'chat.uploadHint'))}</p>`

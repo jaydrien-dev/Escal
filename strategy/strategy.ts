@@ -21,11 +21,11 @@ export interface NodeRow {
   workflow_id: string | null; evidence: Evidence[]; grounding: string[]; links: string[];
   draft: { label?: string; links?: string[]; approval_id: string } | null;
 }
-interface Msg { id: string; seq: number | string; role: 'user' | 'agent'; content: string; label: string | null; node_id: string | null; agent: 'builder' | 'strategy' | null }
+interface Msg { id: string; seq: number | string; role: 'user' | 'agent'; content: string; label: string | null; node_id: string | null; agent: string | null; thread_id: string | null }
 export class FlagOffError extends AccountError {}
 
-export const say = (a: Actor, role: Msg['role'], content: string, o: { unverified?: boolean; nodeId?: string } = {}) =>
-  a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label: o.unverified ? 'unverified' : null, node_id: o.nodeId ?? null, agent: 'strategy' });
+export const say = (a: Actor, role: Msg['role'], content: string, o: { unverified?: boolean; nodeId?: string; threadId?: string | null } = {}) =>
+  a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label: o.unverified ? 'unverified' : null, node_id: o.nodeId ?? null, agent: 'strategy', thread_id: o.threadId ?? null });
 
 export async function node(a: Actor, id: string): Promise<NodeRow> {
   const [n] = await a.dal.find<NodeRow>('strategy_nodes', { id });
@@ -43,7 +43,7 @@ const unverified = (n: NodeRow) => n.origin !== 'mapped' && n.status === 'idea' 
 // --- The saved workspace: what a person sees on returning ---------------------------------------------
 
 export async function workspace(a: Actor) {
-  const messages = (await a.dal.find<Msg>('chat_messages')).sort((x, y) => Number(x.seq) - Number(y.seq))
+  const messages = (await a.dal.find<Msg>('chat_messages')).filter((m) => !m.thread_id).sort((x, y) => Number(x.seq) - Number(y.seq))
     .map((m) => ({ id: m.id, role: m.role, content: m.content, label: m.label, node_id: m.node_id, agent: m.agent }));
   const nodes = (await a.dal.find<NodeRow>('strategy_nodes')).sort((x, y) => x.label.localeCompare(y.label) || x.id.localeCompare(y.id))
     .map((n) => ({ ...n, label_tag: unverified(n) ? 'Unverified' : null, runs: n.status === 'active' }));
@@ -270,13 +270,13 @@ export async function brainstorm(a: Actor, topic: string, w: Writer) {
 }
 
 // `recorded`: the person's message is already saved (they were asked which agent, then chose this one).
-export async function chat(a: Actor, text: string, w: Writer, recorded = false) {
+export async function chat(a: Actor, text: string, w: Writer, recorded = false, threadId: string | null = null) {
   await gate(a, 'strategy');
   if (!text.trim()) throw new AccountError('write a message first');
-  if (!recorded) await say(a, 'user', text);
+  if (!recorded) await say(a, 'user', text, { threadId });
   const { nodes } = await workspace(a);
   const reply = await w.write(RULES, `Diagram: ${nodes.map((n) => `${n.label} (${n.status})`).join('; ') || '(empty)'}\nMessage: ${text}`);
-  await say(a, 'agent', reply || 'I have nothing to add yet.');
+  await say(a, 'agent', reply || 'I have nothing to add yet.', { threadId });
   return reply;
 }
 

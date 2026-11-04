@@ -6,7 +6,7 @@ import { acceptRoleOffer, adminWarning, AccountError, changeRole, confirmMfa, in
 import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { AGENT_NAME, AGENTS, pausedAgents, setAgentPaused, type Pausable } from '../agents/core.ts';
 import { setMarginThreshold } from '../agents/sales.ts';
-import { choose, messages, pending, send, type ChatDeps } from '../chat/chat.ts';
+import { choose, messages, newThread, pending, send, thread, threads, type ChatDeps } from '../chat/chat.ts';
 import { FLAGS, isEnabled } from '../config/flags.ts';
 import { listConnections, revoke } from '../integrations/integrations.ts';
 import type { Storage } from '../extraction/extract.ts';
@@ -44,8 +44,13 @@ async function upload(r: Route): Promise<FormData> {
 }
 
 // --- views ------------------------------------------------------------------------------------------
-async function chatView(a: Actor) {
-  return { messages: (await messages(a)).map((m) => ({ role: m.role, content: m.content, label: m.label, agent: m.agent })), choose: (await pending(a)) === 'choose' };
+async function chatView(a: Actor, threadId: string | null = null) {
+  const current = threadId ? await thread(a, threadId) : null;
+  return {
+    messages: (await messages(a, threadId)).map((m) => ({ role: m.role, content: m.content, label: m.label, agent: m.agent })), choose: (await pending(a, threadId)) === 'choose',
+    threads: (await threads(a)).map((x) => ({ id: x.id, title: x.title, agent: x.agent })),
+    current: { id: threadId, title: current?.title ?? null, agent: current?.agent ?? null }, agents: [...AGENTS],
+  };
 }
 
 const day = (d: unknown) => (d == null ? null : new Date(d as string).toISOString().slice(0, 10));
@@ -120,14 +125,19 @@ const num = (raw: string | null, c: Ctx) => {
 
 export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const { a, c, url } = r, p = url.pathname, id = (m: RegExpMatchArray | null) => m?.[1] ?? '';
+  const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|choose))?$`));
   const page = async (tab: 'chat' | 'business' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
-    status, html: tab === 'chat' ? chatPage(c, await chatView(a), n) : tab === 'business' ? businessPage(c, await businessView(a, c), n) : settingsPage(c, await settingsView(a), n),
+    status, html: tab === 'chat' ? chatPage(c, await chatView(a, thr?.[1] ?? null), n) : tab === 'business' ? businessPage(c, await businessView(a, c), n) : settingsPage(c, await settingsView(a), n),
   });
   const tab = p.slice(1) as 'chat' | 'business' | 'settings';
+  if (!r.post && thr && !thr[2]) { try { return await page('chat', notice(r)); } catch (e) { if (e instanceof AccountError) return { to: '/chat' }; throw e; } }
   if (!r.post) return ['chat', 'business', 'settings'].includes(tab) ? page(tab, notice(r)) : undefined;
   const home = (['chat', 'business', 'settings'] as const).find((x) => p.startsWith(`/${x}/`));
   if (!home) return undefined;
   try {
+    if (p === '/chat/new') { const f = await r.form(); return { to: `/chat/t/${await newThread(a, { title: f.get('title') ?? '', agent: f.get('agent') || null })}` }; }
+    if (thr?.[2] === 'send') { await send(a, r.deps, (await r.form()).get('text') ?? '', thr[1]); return { to: `/chat/t/${thr[1]}` }; }
+    if (thr?.[2] === 'choose') { await choose(a, r.deps, (await r.form()).get('agent') ?? '', thr[1]); return { to: `/chat/t/${thr[1]}` }; }
     if (p === '/chat/send') { await send(a, r.deps, (await r.form()).get('text') ?? ''); return { to: '/chat' }; }
     if (p === '/chat/choose') { await choose(a, r.deps, (await r.form()).get('agent') ?? ''); return { to: '/chat' }; }
     if (p === '/chat/upload') {

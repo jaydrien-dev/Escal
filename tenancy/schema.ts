@@ -431,6 +431,17 @@ CREATE TABLE strategy_nodes (
 );
 
 -- The one strategy chat of an organisation. Never updated or deleted, so a return shows the same conversation.
+-- A separate conversation (a person can talk to several agents at once). Messages with no thread_id are the main conversation.
+-- agent is the agent the conversation is pinned to; null means Jev picks for each message.
+CREATE TABLE chat_threads (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  title text NOT NULL CHECK (title <> ''),
+  agent text CHECK (agent IN ('ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy', 'research', 'builder')),
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE chat_messages (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
@@ -440,7 +451,8 @@ CREATE TABLE chat_messages (
   content text NOT NULL CHECK (content <> ''),
   label text CHECK (label IN ('unverified', 'question')),
   node_id uuid,
-  agent text CHECK (agent IN ('builder', 'strategy')), -- who handled the message; null while a request is waiting for a person to choose
+  thread_id uuid,
+  agent text CHECK (agent IN ('ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy', 'research', 'builder')), -- who handled the message; null while a request is waiting for a person to choose
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -628,7 +640,7 @@ GRANT UPDATE (status, steps, outputs, model_calls, cost) ON runs TO escal_app;
 GRANT UPDATE (extracted_content) ON source_documents TO escal_app;
 GRANT UPDATE (status, reviewed_by) ON glossary_entries TO escal_app;
 GRANT UPDATE (status) ON strategy_recommendations, observations, integration_connections TO escal_app;
-GRANT SELECT, INSERT ON chat_messages TO escal_app;
+GRANT SELECT, INSERT ON chat_messages, chat_threads TO escal_app;
 GRANT SELECT, INSERT, UPDATE ON strategy_nodes, research_jobs TO escal_app;
 GRANT UPDATE (status, approved_by, trust_level, risk_tier) ON memory_items TO escal_app;
 GRANT UPDATE (affected_outputs) ON correction_events TO escal_app;

@@ -345,3 +345,54 @@ test('memory approvals and the admin-role offer are in the Inbox, with the same 
     expect((await s.go('/inbox')).text).not.toContain('offered the admin role');
   } finally { s.server.close(); }
 });
+
+test('separate conversations: each keeps its own messages, a pinned one skips routing, and every agent can answer', async () => {
+  const s = await boot();
+  try {
+    const mk = async (title: string, agent: string) => (await s.go('/chat/new', { body: { title, agent } })).res.headers.get('location')!;
+    const ops = await mk('Orders', 'ops');
+    const mkt = await mk('Launch', 'marketing');
+    const auto = await mk('Anything', '');
+    expect([ops, mkt, auto].every((u) => /^\/chat\/t\/[0-9a-f-]{36}$/.test(u))).toBe(true);
+
+    const routed = s.deps.jev as ReturnType<typeof jevStub>;
+    const before = (routed.client as { call: unknown }).call;
+    await s.go(`${ops}/send`, { body: { text: 'Where is order 12 up to?' } });
+    await s.go(`${mkt}/send`, { body: { text: 'Draft a launch note' } });
+    expect(before).toBe((routed.client as { call: unknown }).call); // pinned: no routing question was asked
+    expect(writer.calls.some((c) => c.includes('Draft a launch note'))).toBe(true);
+
+    const opsPage = (await s.go(ops)).text, mktPage = (await s.go(mkt)).text;
+    expect(opsPage).toContain('Where is order 12 up to?');
+    expect(opsPage).toContain('From the Ops agent');
+    expect(opsPage).not.toContain('Draft a launch note');
+    expect(mktPage).toContain('From the Marketing agent');
+    expect(mktPage).not.toContain('Where is order 12');
+    expect((await s.go('/chat')).text).not.toContain('Where is order 12'); // the main conversation is untouched
+
+    await s.go(`${auto}/send`, { body: { text: 'Make a workflow that checks prices' } }); // Auto: Jev routes this one
+    expect((await s.go(auto)).text).toContain('Handled by the Builder');
+    expect((await listAudit(s.o.actor.dal) as { action: string; after: { thread?: string; by?: string } }[]).some((e) => e.action === 'chat.routed' && e.after.by === 'person' && !!e.after.thread)).toBe(true);
+
+    expect((await s.go('/chat/t/00000000-0000-4000-8000-000000000000')).res.headers.get('location')).toBe('/chat'); // unknown conversation
+    expect((await s.go('/chat/new', { body: { title: ' ', agent: 'ops' } })).res.status).toBe(400);
+    expect((await s.go('/chat/new', { body: { title: 'x', agent: 'nobody' } })).res.status).toBe(400);
+  } finally { s.server.close(); }
+});
+
+test('a paused agent does not answer in chat, and the research agent starts a job from a conversation', async () => {
+  const s = await boot();
+  try {
+    const t = (await s.go('/chat/new', { body: { title: 'Look into it', agent: 'research' } })).res.headers.get('location')!;
+    await s.go(`${t}/send`, { body: { text: 'bulk pricing for widgets' } });
+    expect((await s.go(t)).text).toContain('I have started looking into');
+    expect(await s.o.actor.dal.find('research_jobs')).toHaveLength(1);
+
+    const ops = (await s.go('/chat/new', { body: { title: 'Orders', agent: 'ops' } })).res.headers.get('location')!;
+    await s.go('/business/agents/ops/pause', { body: {} });
+    const r = await s.go(`${ops}/send`, { body: { text: 'status?' } });
+    expect(r.res.status).toBe(400);
+    expect(r.text).toContain('paused');
+    expect(await s.o.actor.dal.find('agent_outputs', { agent: 'ops' })).toHaveLength(0);
+  } finally { s.server.close(); }
+});
