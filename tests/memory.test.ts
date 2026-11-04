@@ -8,7 +8,7 @@ import { listAudit } from '../audit/audit.ts';
 import type { Jev } from '../decisions/jev.ts';
 import {
   addItem, approveItem, correct, setMemoryApprovalAccess, deleteDocument, getFact, listDocuments, listItems, markOutputSent, recordUsage,
-  resolveAffected, resolveConflict, reverseAutoAcceptance, uploadDocument, type Item,
+  resolveAffected, resolveConflict, reverseAutoAcceptance, uploadDocument, verifyDocument, type Item,
 } from '../memory/memory.ts';
 import { fixture, storage } from './fixtures.ts';
 import { addMember, appDb, asApp, asOwner, org } from './helpers.ts';
@@ -263,4 +263,27 @@ test('an employee cannot decide an item they are not allowed to see', async () =
   const up = await uploadDocument(s.admin, s.st, jev, { filename: 'pasted.txt', bytes: fixture('pasted.txt'), restricted: true });
   const r = await addItem(s.admin, jev, fact('price', 10, { documentId: up.documentId }));
   await expect(approveItem(s.emp, r.inboxId!)).rejects.toThrow(/not allowed/);
+});
+
+test('an admin verifies a document; general facts from it are verified with it, but money, commitments and identity still need approval', async () => {
+  const s = await setup();
+  const up = () => uploadDocument(s.emp, s.st, jev, { filename: 'terms.txt', bytes: Buffer.from(fixture('pasted.txt')) });
+  const { id, documentId } = await up();
+  const from = { documentId, sourceReference: `source_document:${documentId}` };
+
+  expect((await addItem(s.emp, jev, fact('note', 'a', { entityKey: 'client-a', ...from }))).status).toBe('proposed'); // document not verified yet
+  await expect(verifyDocument(s.emp, id)).rejects.toThrow('admin only');
+  await verifyDocument(s.admin, id);
+  expect((await listItems(s.admin, { id }))[0]).toMatchObject({ trust_level: 'verified', approved_by: s.admin.profileId });
+  await expect(verifyDocument(s.admin, id)).rejects.toThrow('already verified');
+
+  const general = await addItem(s.emp, jev, fact('note', 'prefers email', { entityKey: 'client-b', ...from }));
+  expect(general.status).toBe('current');
+  expect((await listItems(s.admin, { id: general.id }))[0]).toMatchObject({ trust_level: 'verified', auto_accepted: true, approved_by: s.admin.profileId });
+  for (const field of ['price', 'payment_terms', 'contact']) {
+    const r = await addItem(s.emp, jev, fact(field, 'x', { entityKey: 'client-c', ...from }));
+    expect(r.status).toBe('proposed');
+    expect(r.inboxId).toBeDefined();
+  }
+  expect((await listAudit(s.admin.dal)).map((e) => e.action)).toContain('memory.document_verified');
 });

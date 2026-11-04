@@ -1,7 +1,7 @@
 import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { AGENT_NAME, emit, gate, type Agent } from './core.ts';
 import { startResearch } from './research.ts';
-import type { Writer } from './writer.ts';
+import { earlier, type Writer } from './writer.ts';
 
 // Chat for the departmental agents (ops, sales, admin, customer service, marketing) and research.
 // The strategy agent and the builder have their own chat code. Chat reads and drafts only: this file
@@ -25,7 +25,7 @@ export async function agentChat(a: Actor, agent: Agent, text: string, w: Writer,
     return `I have started looking into "${text.slice(0, 120)}". I will post the summary in the main conversation when I am done.`;
   }
   await gate(a, agent);
-  const past = history.slice(-6).map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.content}`).join('\n');
+  const past = earlier(history);
   let reply: string;
   try { reply = await w.write(rules(agent), `${past ? `Earlier:\n${past}\n` : ''}Message: ${text}`); }
   catch { throw new AccountError(`The ${AGENT_NAME[agent]} could not be reached. Nothing was changed. Try again in a moment.`); }

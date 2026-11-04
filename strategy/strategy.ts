@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts';
 import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { AGENT_NAME, AGENTS, emit, gate, NONE, pausedAgents } from '../agents/core.ts';
-import type { Writer } from '../agents/writer.ts';
+import { earlier, type Turn, type Writer } from '../agents/writer.ts';
 import { workflowAccuracy } from '../approvals/approvals.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { isEnabled } from '../config/flags.ts';
@@ -270,12 +270,13 @@ export async function brainstorm(a: Actor, topic: string, w: Writer) {
 }
 
 // `recorded`: the person's message is already saved (they were asked which agent, then chose this one).
-export async function chat(a: Actor, text: string, w: Writer, recorded = false, threadId: string | null = null) {
+export async function chat(a: Actor, text: string, w: Writer, recorded = false, threadId: string | null = null, history: Turn[] = []) {
   await gate(a, 'strategy');
   if (!text.trim()) throw new AccountError('write a message first');
   if (!recorded) await say(a, 'user', text, { threadId });
   const { nodes } = await workspace(a);
-  const reply = await w.write(RULES, `Diagram: ${nodes.map((n) => `${n.label} (${n.status})`).join('; ') || '(empty)'}\nMessage: ${text}`);
+  const past = earlier(history);
+  const reply = await w.write(RULES, `Diagram: ${nodes.map((n) => `${n.label} (${n.status})`).join('; ') || '(empty)'}\n${past ? `Earlier:\n${past}\n` : ''}Message: ${text}`);
   await say(a, 'agent', reply || 'I have nothing to add yet.', { threadId });
   return reply;
 }

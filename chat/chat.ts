@@ -67,17 +67,19 @@ export async function pending(a: Actor, threadId: string | null = null): Promise
 }
 
 async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, recorded: boolean, threadId: string | null, answerTo?: string) {
+  // Earlier turns of this conversation, without the message being answered. Every agent gets them.
+  // Strategy saves the message itself; the others are saved just below.
+  const turns = async (saved: boolean) => (await messages(a, threadId)).slice(0, saved ? (recorded ? -2 : -1) : undefined);
   if (agent === 'strategy') {
-    try { await strategyChat(a, text, d.writer, recorded, threadId); } catch (e) { if (e instanceof AccountError) throw e; throw new AccountError('The Strategy agent could not be reached. Nothing was changed. Try again in a moment.'); }
+    const history = await turns(recorded);
+    try { await strategyChat(a, text, d.writer, recorded, threadId, history); } catch (e) { if (e instanceof AccountError) throw e; throw new AccountError('The Strategy agent could not be reached. Nothing was changed. Try again in a moment.'); }
     return;
   }
   if (!recorded) await say(a, threadId, 'user', text, agent);
-  if (agent !== 'builder') {
-    const history = (await messages(a, threadId)).slice(0, recorded ? -2 : -1);
-    return void await say(a, threadId, 'agent', await agentChat(a, agent, text, d.writer, history), agent);
-  }
+  const history = await turns(true);
+  if (agent !== 'builder') return void await say(a, threadId, 'agent', await agentChat(a, agent, text, d.writer, history), agent);
   let r;
-  try { r = await buildWorkflow(a, d.drafter, { request: answerTo ?? text, answer: answerTo === undefined ? undefined : text }); }
+  try { r = await buildWorkflow(a, d.drafter, { request: answerTo ?? text, answer: answerTo === undefined ? undefined : text, history }); }
   catch (e) { if (e instanceof AccountError) throw e; throw new AccountError('The Builder could not be reached. Nothing was changed. Try again in a moment.'); }
   if (r.status === 'question') return void await say(a, threadId, 'agent', r.question, 'builder', 'question');
   if (r.status === 'unclear') return void await say(a, threadId, 'agent', r.message, 'builder');

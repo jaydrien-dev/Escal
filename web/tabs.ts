@@ -10,12 +10,12 @@ import { choose, messages, newThread, pending, send, thread, threads, type ChatD
 import { FLAGS, isEnabled } from '../config/flags.ts';
 import { listConnections, revoke } from '../integrations/integrations.ts';
 import type { Storage } from '../extraction/extract.ts';
-import { approveItem, listItems, rejectItem, resolveAffected, resolveConflict, setMemoryApprovalAccess, uploadDocument, type Item, type MemoryAccess, type Tier } from '../memory/memory.ts';
+import { approveItem, correct, listItems, REASONS, rejectItem, resolveAffected, resolveConflict, setMemoryApprovalAccess, uploadDocument, verifyDocument, type Item, type Reason, type MemoryAccess, type Tier } from '../memory/memory.ts';
 import { firstRun, setPriceMoveThreshold, workspace } from '../strategy/strategy.ts';
 import { requestWorkflowActivation, rollback, viewVersion } from '../workflows/engine.ts';
 import { t } from './i18n.ts';
 import type { Ctx } from './pages.ts';
-import { businessPage, chatPage, inviteDonePage, settingsPage, type BusinessView, type ItemView, type Notice, type SettingsView, type WorkflowView } from './tab-pages.ts';
+import { businessPage, chatPage, inviteDonePage, memoryPage, settingsPage, type BusinessView, type MemoryView, type ItemView, type Notice, type SettingsView, type WorkflowView } from './tab-pages.ts';
 
 // Routes and data for Chat, Business and Settings. Every change goes through the existing service functions,
 // which check the role, enforce the rules and write the audit log; nothing here writes to the database directly.
@@ -24,7 +24,7 @@ const MAX_UPLOAD = 10_000_000;
 export interface Route { a: Actor; c: Ctx; url: URL; post: boolean; req: IncomingMessage; form: () => Promise<URLSearchParams>; deps: ChatDeps; storage: Storage }
 export type Reply = { status: number; html: string } | { to: string };
 
-const OK_KEYS = ['diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked'];
+const OK_KEYS = ['diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked'];
 const pausable = (k: string): k is Pausable => k === 'observer' || (AGENTS as readonly string[]).includes(k);
 const agentKey = (k: string) => (k === 'customer_service' ? 'service' : k);
 const done = (path: string, key: string, agent?: string): Reply => ({ to: `${path}?ok=${key}${agent ? `&agent=${agent}` : ''}` });
@@ -57,7 +57,7 @@ const day = (d: unknown) => (d == null ? null : new Date(d as string).toISOStrin
 const fmt = (v: unknown): string => v == null ? '' : typeof v === 'object' ? Object.entries(v).map(([k, x]) => `${k.replace(/_/g, ' ')}: ${fmt(x)}`).join(', ') : String(v);
 const sourceLink = (ref: string) => { const m = ref.match(new RegExp(`^source_document:(${UUID})$`)); return m ? `/sources/${m[1]}` : null; };
 const itemView = (i: Item): ItemView => ({
-  id: i.id, label: i.type === 'document' ? (i.field ?? '') : [i.entity_key, i.field].filter(Boolean).join(' · '),
+  id: i.id, type: i.type, label: i.type === 'document' ? (i.field ?? '') : [i.entity_key, i.field].filter(Boolean).join(' · '),
   value: i.type === 'document' ? '' : [fmt(i.value), i.currency, i.unit ? `per ${i.unit}` : ''].filter(Boolean).join(' '),
   trust: i.trust_level, tier: i.risk_tier, restricted: i.restricted, source: sourceLink(i.source_reference),
   valid: i.valid_from || i.valid_to ? `${day(i.valid_from) ?? '…'} – ${day(i.valid_to) ?? '…'}` : null,
@@ -90,14 +90,23 @@ async function businessView(a: Actor, c: Ctx): Promise<BusinessView> {
     const back = live && vs.find((v) => v.status === 'retired' && v.version < live.version);
     workflows.push({ id: w.id, name: w.name, liveVersion: live?.version ?? null, practice: w.dry_run, problem, shown, versions: vs.map((v) => ({ version: v.version, status: v.status, by: by(v.created_by) })), rollbackTo: back?.version ?? null, draftVersionId: draft?.id ?? null });
   }
-  const docs = (await listItems(a, { type: 'document' })).map(itemView);
-  const facts = (await listItems(a, { type: 'fact', status: 'current' })).map(itemView);
+  return { admin: a.role === 'admin', nodes, agents: [...AGENTS, 'observer' as const].map((k) => ({ key: agentKey(k), paused: paused.includes(k) })), workflows };
+}
+
+// Business > Memory: every current item the person may see, narrowed by what they typed. Search is plain matching on the key, field and value.
+async function memoryView(a: Actor, url: URL): Promise<MemoryView> {
+  const get = (k: string) => url.searchParams.get(k) ?? '';
+  const filter = { q: get('q').trim().slice(0, 200), type: get('type'), trust: get('trust'), tier: get('tier') };
+  const q = filter.q.toLowerCase();
+  const items = (await listItems(a, { status: 'current' })).filter((i) =>
+    (!filter.type || i.type === filter.type) && (!filter.trust || i.trust_level === filter.trust) && (!filter.tier || i.risk_tier === filter.tier)
+    && (!q || [i.entity_key, i.field, fmt(i.value)].join(' ').toLowerCase().includes(q)));
   const conflicts = [];
   for (const row of await a.dal.find<{ id: string; memory_item_id: string; other_item_id: string | null }>('inbox_items', { kind: 'conflict', status: 'open' })) {
-    const items = (await Promise.all([row.memory_item_id, row.other_item_id].map((id) => id ? listItems(a, { id }) : []))).flat();
-    if (items.length === 2) conflicts.push({ id: row.id, items: items.map(itemView) });
+    const both = (await Promise.all([row.memory_item_id, row.other_item_id].map((id) => id ? listItems(a, { id }) : []))).flat();
+    if (both.length === 2) conflicts.push({ id: row.id, items: both.map(itemView) });
   }
-  return { admin: a.role === 'admin', nodes, agents: [...AGENTS, 'observer' as const].map((k) => ({ key: agentKey(k), paused: paused.includes(k) })), workflows, library: { conflicts, documents: docs, facts } };
+  return { admin: a.role === 'admin', filter, conflicts, items: items.map(itemView) };
 }
 
 async function settingsView(a: Actor, mfaSecret?: string): Promise<SettingsView> {
@@ -126,11 +135,12 @@ const num = (raw: string | null, c: Ctx) => {
 export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const { a, c, url } = r, p = url.pathname, id = (m: RegExpMatchArray | null) => m?.[1] ?? '';
   const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|choose))?$`));
-  const page = async (tab: 'chat' | 'business' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
-    status, html: tab === 'chat' ? chatPage(c, await chatView(a, thr?.[1] ?? null), n) : tab === 'business' ? businessPage(c, await businessView(a, c), n) : settingsPage(c, await settingsView(a), n),
+  const page = async (tab: 'chat' | 'business' | 'memory' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
+    status, html: tab === 'memory' ? memoryPage(c, await memoryView(a, url), n) : tab === 'chat' ? chatPage(c, await chatView(a, thr?.[1] ?? null), n) : tab === 'business' ? businessPage(c, await businessView(a, c), n) : settingsPage(c, await settingsView(a), n),
   });
   const tab = p.slice(1) as 'chat' | 'business' | 'settings';
   if (!r.post && thr && !thr[2]) { try { return await page('chat', notice(r)); } catch (e) { if (e instanceof AccountError) return { to: '/chat' }; throw e; } }
+  if (!r.post && p === '/business/memory') return page('memory', notice(r));
   if (!r.post) return ['chat', 'business', 'settings'].includes(tab) ? page(tab, notice(r)) : undefined;
   const home = (['chat', 'business', 'settings'] as const).find((x) => p.startsWith(`/${x}/`));
   if (!home) return undefined;
@@ -154,6 +164,19 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       if (!pausable(key)) throw new AccountError('unknown agent');
       await setAgentPaused(a, key, m[2] === 'pause');
       return done('/business', m[2] === 'pause' ? 'agents.nowPaused' : 'agents.nowOn', key);
+    }
+    m = p.match(new RegExp(`^/business/memory/(${UUID})/(verify|correct)$`));
+    if (m) {
+      try {
+        if (m[2] === 'verify') { await verifyDocument(a, id(m)); return done('/business/memory', 'mem.verified'); }
+        const f = await r.form(), raw = (f.get('value') ?? '').trim(), reason = f.get('reason') as Reason;
+        if (!raw) throw new AccountError(t(c.lang, 'mem.needValue'));
+        if (!REASONS.includes(reason)) throw new AccountError(t(c.lang, 'mem.needReason'));
+        let value: unknown = raw;
+        try { value = JSON.parse(raw); } catch { /* plain text */ }
+        const res = await correct(a, r.deps.jev, id(m), { value, reason, note: f.get('note')?.trim() || undefined });
+        return done('/business/memory', res.status === 'current' ? 'mem.corrected' : 'mem.correctionAsked');
+      } catch (e) { if (e instanceof AccountError) return page('memory', { error: e.message }, 400); throw e; }
     }
     m = p.match(new RegExp(`^/business/workflows/(${UUID})/rollback$`));
     if (m) { await rollback(a, id(m)); return done('/business', 'wf.rolledBack'); }

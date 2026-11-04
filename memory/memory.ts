@@ -20,7 +20,7 @@ export type Reason = (typeof REASONS)[number];
 
 export const TRUST_LABEL: Record<Trust, string> = {
   verified: 'Verified',
-  employee_provided: 'Unverified (provided by an employee, not checked)',
+  employee_provided: 'Unverified (uploaded, not checked yet)',
   agent_observed: 'Proposal (observed by an agent, not confirmed)',
 };
 
@@ -87,11 +87,12 @@ export async function addItem(a: Actor, jev: Jev, n: NewItem, opts: { workflowId
   const author = n.author ?? a.profileId;
   if (!n.sourceReference?.trim()) fail('every memory item needs a source reference');
   if (n.type === 'fact' && (!n.entityKey || !n.field)) fail('a fact needs an entity key and a field');
-  let restricted = false;
+  let restricted = false, verifiedDoc: Item | undefined;
   if (n.documentId) {
     const [doc] = await a.dal.find<Item>('memory_items', { type: 'document', document_id: n.documentId });
     if (!doc || !canSee(a, doc)) fail('no such document');
     restricted = doc.restricted;
+    if (doc.trust_level === 'verified') verifiedDoc = doc;
   }
   const trust: Trust = isAgent(author) ? 'agent_observed' : 'employee_provided';
   const d = await classifyRisk(a, jev, { type: n.type, entity_key: n.entityKey, field: n.field, value: n.value, unit: n.unit, currency: n.currency });
@@ -111,13 +112,17 @@ export async function addItem(a: Actor, jev: Jev, n: NewItem, opts: { workflowId
     const [wf] = await a.dal.find<{ approval_mode: string }>('workflows', { id: opts.workflowId });
     auto = wf?.approval_mode === 'exception_only';
   }
+  // A fact taken from a verified document is verified with it, but only when Jev rates it general:
+  // money, commitments and identity always need a person (CLAUDE.md). A conflict is never settled silently.
+  const viaDoc = !!verifiedDoc && !conflict && tier === 'general';
+  auto ||= viaDoc;
   const status = conflict ? 'conflict' : auto ? 'current' : 'proposed';
   const id = randomUUID();
   await a.dal.insert('memory_items', {
     id, type: n.type, entity_key: n.entityKey ?? null, field: n.field ?? null, value: json(n.value), unit: n.unit ?? null,
-    currency: n.currency ?? null, valid_from: n.validFrom ?? null, valid_to: n.validTo ?? null, trust_level: trust, risk_tier: tier,
+    currency: n.currency ?? null, valid_from: n.validFrom ?? null, valid_to: n.validTo ?? null, trust_level: viaDoc ? 'verified' : trust, risk_tier: tier,
     source_reference: n.sourceReference, author, status, supersedes_id: cur?.id ?? null, document_id: n.documentId ?? null,
-    restricted, auto_accepted: auto,
+    restricted, auto_accepted: auto, approved_by: viaDoc ? verifiedDoc!.approved_by : null,
   });
   await appendAudit(a.dal, {
     actor: author, action: `memory.${auto ? 'auto_accepted' : conflict ? 'conflict' : 'proposed'}`, entity: `memory_item:${id}`,
@@ -308,6 +313,16 @@ export const markOutputSent = (a: Actor, output: { type: string; id: string }) =
   a.dal.update('memory_usage', { output_sent: true }, { output_type: output.type, output_id: output.id });
 
 // --- Documents ---------------------------------------------------------------------------------
+
+// An admin checks a document against the real thing. Facts added from it afterwards are verified with it (see addItem).
+export async function verifyDocument(a: Actor, itemId: string) {
+  await requireAdmin(a);
+  const doc = await seen(a, itemId);
+  if (doc.type !== 'document') fail('only a document can be verified this way');
+  if (doc.trust_level === 'verified') fail('this document is already verified');
+  await a.dal.update('memory_items', { trust_level: 'verified', approved_by: a.profileId }, { id: doc.id });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'memory.document_verified', entity: `memory_item:${doc.id}`, before: { trust_level: doc.trust_level }, after: { trust_level: 'verified' }, source: doc.source_reference });
+}
 
 // Any employee can upload. The original is stored once (by hash) and gets a memory item with a risk tier from Jev
 // (best effort: a document is not a fact, so no approval is asked for it; facts taken from it are).

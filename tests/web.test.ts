@@ -236,7 +236,7 @@ test.skipIf(!EDGE)('layout: bottom tab bar at 375px, left rail at 1280px, nothin
       const file = join(dir, `p-${w}-${scale}.html`);
       const doc = html.replace('</body>', `<style>html{font-size:${scale}%}</style></body>`).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
       writeFileSync(file, `<!doctype html><body style="margin:0"><iframe id="f" style="width:${w}px;height:${h}px;border:0" srcdoc="${doc}"></iframe>${MEASURE}</body>`);
-      const { stdout } = await promisify(execFile)(EDGE!, ['--headless=new', '--disable-gpu', `--user-data-dir=${join(dir, `u${w}${scale}`)}`,
+      const { stdout } = await promisify(execFile)(EDGE!, ['--headless=new', '--disable-gpu', '--no-sandbox', `--user-data-dir=${join(dir, `u${w}${scale}`)}`,
         `--window-size=1600,1000`, '--virtual-time-budget=4000', '--dump-dom', `file:///${file.replace(/\\/g, '/')}`], { maxBuffer: 1e7 });
       return JSON.parse(stdout.match(/<title>M(\{.*?\})<\/title>/)![1]) as Record<string, { l: number; t: number; r: number; b: number }> & { iw: number; ih: number; sw: number; cw: number };
     };

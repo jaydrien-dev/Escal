@@ -183,13 +183,13 @@ test('an upload creates a memory item with a trust label, shown in the library; 
   try {
     const send = () => { const f = new FormData(); f.set('file', new File([new Uint8Array(fixture('pasted.txt'))], 'pasted.txt', { type: 'text/plain' })); return s.go('/chat/upload', { body: f }); };
     const first = await send();
-    expect(first.text).toContain('Added pasted.txt to the memory library. Trust level: Unverified (provided by an employee, not checked).');
+    expect(first.text).toContain('Added pasted.txt to the memory library. Trust level: Unverified (uploaded, not checked yet).');
     const items = await listItems(s.o.actor, { type: 'document' });
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ trust_level: 'employee_provided', field: 'pasted.txt', status: 'current' });
-    const lib = (await s.go('/business')).text;
+    const lib = (await s.go('/business/memory')).text;
     expect(lib).toContain('pasted.txt');
-    expect(lib).toContain('Unverified (provided by an employee, not checked)');
+    expect(lib).toContain('Unverified (uploaded, not checked yet)');
     expect(lib).toContain('href="/sources/');
     expect((await send()).text).toContain('was already in the memory library');
     expect(await listItems(s.o.actor, { type: 'document' })).toHaveLength(1);
@@ -212,7 +212,7 @@ test('the library lists an open conflict with trust labels', async () => {
     const first = await addItem(s.o.actor, jev, fact(10));
     await approveItem(s.o.actor, first.inboxId!);
     expect((await addItem(emp, jev, fact(12))).status).toBe('conflict');
-    const page = (await s.go('/business')).text;
+    const page = (await s.go('/business/memory')).text;
     expect(page).toContain('Open conflicts');
     expect(page).toContain('Two values disagree.');
     // ...and the decision is in the Inbox: keep the current value.
@@ -224,13 +224,13 @@ test('the library lists an open conflict with trust labels', async () => {
     expect(keepCurrent).not.toBe(keep);
     expect((await s.go(`/inbox/memory/${rowId}/keep`, { body: { keep: keepCurrent } })).res.headers.get('location')).toBe('/inbox?ok=inbox.mem.done');
     expect((await s.go('/inbox')).text).not.toContain('Conflict on');
-    expect((await s.go('/business')).text).toContain('No open conflicts.');
+    expect((await s.go('/business/memory')).text).toContain('No open conflicts.');
     expect(page).toContain('supplier-a/item-1 · price');
     expect(page).toContain('10 USD');
     expect(page).toContain('12 USD');
     expect(page).toContain('Verified');
-    expect(page).toContain('Unverified (provided by an employee, not checked)');
-    expect(page).toContain('Needs approval: money');
+    expect(page).toContain('Unverified (uploaded, not checked yet)');
+    expect(page).toContain('Risk level: money');
   } finally { s.server.close(); }
 });
 
@@ -394,5 +394,34 @@ test('a paused agent does not answer in chat, and the research agent starts a jo
     expect(r.res.status).toBe(400);
     expect(r.text).toContain('paused');
     expect(await s.o.actor.dal.find('agent_outputs', { agent: 'ops' })).toHaveLength(0);
+  } finally { s.server.close(); }
+});
+
+test('Business > Memory: search and filter, an admin marks a document checked, anyone can send a fix', async () => {
+  const s = await boot({ jev: jevDown });
+  try {
+    const f = new FormData(); f.set('file', new File([new Uint8Array(fixture('pasted.txt'))], 'pasted.txt', { type: 'text/plain' }));
+    await s.go('/chat/upload', { body: f });
+    const [doc] = await listItems(s.o.actor, { type: 'document' });
+    const jev: Jev = { threshold: 0.7, client: { call: async () => ({ model: 'jev-test-1', answers: { q: choice('general', 0.95) } }) } };
+    const fact = await addItem(s.o.actor, jev, { type: 'fact', entityKey: 'supplier-a/item-1', field: 'colour', value: 'red', sourceReference: 'source_document:test#line 1' });
+    await approveItem(s.o.actor, fact.inboxId!);
+
+    let page = (await s.go('/business/memory')).text;
+    expect(page).toContain('pasted.txt');
+    expect(page).toContain('supplier-a/item-1 · colour');
+    expect(page).toContain('Mark as checked');
+    expect((await s.go('/business/memory?q=colour')).text).not.toContain('pasted.txt');
+    expect((await s.go('/business/memory?q=nothing-like-this')).text).toContain('Nothing matches.');
+    expect((await s.go('/business/memory?trust=employee_provided')).text).not.toContain('supplier-a/item-1 · colour');
+
+    expect((await s.go(`/business/memory/${doc.id}/verify`, { method: 'POST' })).res.headers.get('location')).toBe('/business/memory?ok=mem.verified');
+    page = (await s.go('/business/memory')).text;
+    expect(page).not.toContain('Mark as checked');
+
+    const fix = await s.go(`/business/memory/${fact.id}/correct`, { body: { value: 'blue', reason: 'wrong_value' } });
+    expect(fix.res.headers.get('location')).toBe('/business/memory?ok=mem.corrected'); // an admin's fix applies at once
+    expect((await s.go('/business/memory')).text).toContain('blue');
+    expect((await s.go(`/business/memory/${fact.id}/correct`, { body: { value: '', reason: 'wrong_value' } })).res.status).toBe(400);
   } finally { s.server.close(); }
 });

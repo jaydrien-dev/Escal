@@ -1,4 +1,5 @@
 import { type Actor } from '../accounts/accounts.ts';
+import { earlier, type Turn } from '../agents/writer.ts';
 import { AGENT_NAME, AgentPausedError, emit, pausedAgents } from '../agents/core.ts';
 import { createWorkflow } from '../approvals/approvals.ts';
 import { activeGlossary } from '../extraction/glossary.ts';
@@ -13,6 +14,7 @@ export const PROMPT_VERSION = 'builder-v1';
 // validates, activates or runs anything. Validation and the sandbox are ordinary code.
 export interface DraftRequest {
   request: string; answer?: string; mayAsk: boolean;
+  history?: Turn[]; // earlier turns of the chat, so "just output it here" is read in context
   glossary: { term: string; meaning: string }[];
   current?: Definition; // when revising
 }
@@ -27,7 +29,7 @@ export type BuildResult =
 
 // Call once with the request. If the result is a question, call again with the same request and the answer.
 // A second question is never passed on: the builder says it could not tell what is wanted.
-export async function buildWorkflow(a: Actor, drafter: Drafter, req: { request: string; answer?: string }): Promise<BuildResult> {
+export async function buildWorkflow(a: Actor, drafter: Drafter, req: { request: string; answer?: string; history?: Turn[] }): Promise<BuildResult> {
   return draftFrom(a, drafter, req);
 }
 
@@ -39,7 +41,7 @@ export async function reviseWorkflow(a: Actor, drafter: Drafter, workflowId: str
   return draftFrom(a, drafter, req, workflowId, base?.definition);
 }
 
-async function draftFrom(a: Actor, drafter: Drafter, req: { request: string; answer?: string }, workflowId?: string, current?: Definition): Promise<BuildResult> {
+async function draftFrom(a: Actor, drafter: Drafter, req: { request: string; answer?: string; history?: Turn[] },workflowId?: string, current?: Definition): Promise<BuildResult> {
   if ((await pausedAgents(a)).includes('builder')) throw new AgentPausedError(`The ${AGENT_NAME.builder} is paused. An admin can turn it back on.`); // a paused Builder drafts nothing
   const reply = await drafter.draft({ ...req, mayAsk: req.answer === undefined, glossary: await activeGlossary(a.dal), current });
   if ('question' in reply) {
@@ -66,7 +68,7 @@ Trigger types: ${TRIGGERS.join(', ')}.
 Step types, and only these: ${STEP_TYPES.join(', ')}. Anything that sends something out or changes a record must come after a request_approval step.
 Labels, name and summary are plain English for a business owner: no code, no field or system names.
 Tenant glossary (local terms): ${JSON.stringify(r.glossary)}
-${r.current ? `Current workflow (change it as asked): ${JSON.stringify(r.current)}\n` : ''}Request: ${r.request}${r.answer ? `\nAnswer to your question: ${r.answer}` : ''}`;
+${r.current ? `Current workflow (change it as asked): ${JSON.stringify(r.current)}\n` : ''}${r.history?.length ? `Earlier in this chat (the request may refer to it):\n${earlier(r.history)}\n` : ''}Request: ${r.request}${r.answer ? `\nAnswer to your question: ${r.answer}` : ''}`;
 
 // The real drafter: claude-sonnet-5-5 over the Messages API (no SDK, no new dependency).
 // ponytail: not exercised against the live API in this build (needs a key); tests use a stub.

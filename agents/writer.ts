@@ -4,6 +4,10 @@ export const MODEL = 'claude-sonnet-5-5';
 
 export interface Writer { model: string; promptVersion: string; write(instructions: string, input: string): Promise<string> }
 
+// The earlier turns of a chat, oldest first, as text for a prompt. Every chat agent gets the same last six.
+export type Turn = { role: 'user' | 'agent'; content: string };
+export const earlier = (history: Turn[] = []) => history.slice(-6).map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.content}`).join('\n');
+
 // ponytail: not exercised against the live API in this build (needs a key); tests use a stub.
 export function claudeWriter(promptVersion: string, apiKey = process.env.ANTHROPIC_API_KEY): Writer {
   return {
