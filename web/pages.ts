@@ -7,7 +7,7 @@ import type { MemoryCard } from './tabs.ts';
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => ENTITIES[c]);
 
-export const TABS = ['inbox', 'chat', 'business', 'settings'] as const;
+export const TABS = ['inbox', 'chat', 'business', 'memory', 'operations', 'settings'] as const;
 export type Tab = (typeof TABS)[number];
 
 export interface Ctx { lang: Lang; path: string }

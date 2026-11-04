@@ -95,7 +95,7 @@ export function businessPage(c: Ctx, v: BusinessView, n?: Notice): string {
     + `<h2>${esc(t(c.lang, 'diagram.title'))}</h2><p class="muted">${esc(t(c.lang, 'diagram.intro'))}</p>${diagram}`
     + `<h2>${esc(t(c.lang, 'agents.title'))}</h2><p class="muted">${esc(t(c.lang, v.admin ? 'agents.intro' : 'agents.introView'))}</p><ul class="list">${agents}</ul>`
     + `<h2>${esc(t(c.lang, 'wf.title'))}</h2>` + (v.workflows.length ? v.workflows.map((w) => workflowBlock(c, w, v.admin)).join('') : `<p>${esc(t(c.lang, 'wf.empty'))}</p>`)
-    + `<h2>${esc(t(c.lang, 'mem.title'))}</h2><p class="muted">${esc(t(c.lang, 'lib.intro'))}</p><p><a href="/business/memory">${esc(t(c.lang, 'mem.open'))}</a></p>`, 'business');
+    + `<h2>${esc(t(c.lang, 'mem.title'))}</h2><p class="muted">${esc(t(c.lang, 'lib.intro'))}</p><p><a href="/memory">${esc(t(c.lang, 'mem.open'))}</a></p>`, 'business');
 }
 
 // --- Business > Memory -------------------------------------------------------------------------
@@ -110,26 +110,26 @@ const TIERS = ['money', 'commitments', 'identity', 'general'];
 export function memoryPage(c: Ctx, v: MemoryView, n?: Notice): string {
   const opt = (value: string, key: string, cur: string) => `<option value="${value}"${value === cur ? ' selected' : ''}>${esc(t(c.lang, key))}</option>`;
   const f = v.filter;
-  const search = `<form method="get" action="/business/memory">${field(c, 'mem.search', `<input type="search" name="q" value="${esc(f.q)}" maxlength="200">`)}`
+  const search = `<form method="get" action="/memory">${field(c, 'mem.search', `<input type="search" name="q" value="${esc(f.q)}" maxlength="200">`)}`
     + field(c, 'mem.type', `<select name="type">${opt('', 'mem.any', f.type)}${opt('document', 'lib.documents', f.type)}${opt('fact', 'lib.facts', f.type)}${opt('observation', 'mem.observations', f.type)}</select>`)
     + field(c, 'mem.trust', `<select name="trust">${opt('', 'mem.any', f.trust)}${['verified', 'employee_provided', 'agent_observed'].map((x) => opt(x, `trust.${x}`, f.trust)).join('')}</select>`)
     + field(c, 'mem.risk', `<select name="tier">${opt('', 'mem.any', f.tier)}${TIERS.map((x) => opt(x, `tier.${x}`, f.tier)).join('')}</select>`)
     + `<button class="primary">${esc(t(c.lang, 'mem.searchButton'))}</button></form>`;
   const row = (i: ItemView) => {
     const fix = i.type !== 'document'
-      ? `<details><summary>${esc(t(c.lang, 'mem.fix'))}</summary><form method="post" action="/business/memory/${i.id}/correct">`
+      ? `<details><summary>${esc(t(c.lang, 'mem.fix'))}</summary><form method="post" action="/memory/${i.id}/correct">`
         + field(c, 'mem.newValue', '<input name="value" required maxlength="500">')
         + field(c, 'mem.reason', `<select name="reason">${REASONS.map((x) => `<option value="${x}">${esc(t(c.lang, `mem.reason.${x}`))}</option>`).join('')}</select>`)
         + field(c, 'mem.note', '<input name="note" maxlength="500">') + `<button>${esc(t(c.lang, 'mem.fixSend'))}</button></form></details>`
-      : v.admin && i.trust !== 'verified' ? btn(c, 'mem.verify', `/business/memory/${i.id}/verify`, 'primary') : '';
+      : v.admin && i.trust !== 'verified' ? btn(c, 'mem.verify', `/memory/${i.id}/verify`, 'primary') : '';
     return itemRow(c, i).replace(/<\/li>$/, `${fix}</li>`);
   };
   const section = (title: string, items: string[], empty: string) => `<h3>${esc(title)}</h3>` + (items.length ? `<ul class="list">${items.join('')}</ul>` : `<p class="muted">${esc(t(c.lang, empty))}</p>`);
   const of = (type: string) => v.items.filter((i) => i.type === type).map(row);
-  return page(c, t(c.lang, 'mem.title'), `<p><a href="/business">${esc(t(c.lang, 'tab.business'))}</a></p><h1>${esc(t(c.lang, 'mem.title'))}</h1>${banner(n)}`
+  return page(c, t(c.lang, 'mem.title'), `<h1>${esc(t(c.lang, 'mem.title'))}</h1>${banner(n)}`
     + `<p class="muted">${esc(t(c.lang, 'lib.intro'))} ${esc(t(c.lang, 'mem.fixHint'))}</p>${search}`
     + section(t(c.lang, 'lib.conflicts'), v.conflicts.map((x) => `<li><strong>${esc(t(c.lang, 'lib.conflictHint'))}</strong><ul class="list">${x.items.map((i) => itemRow(c, i)).join('')}</ul></li>`), 'lib.noConflicts')
-    + section(t(c.lang, 'lib.documents'), of('document'), 'mem.none') + section(t(c.lang, 'lib.facts'), of('fact'), 'mem.none') + section(t(c.lang, 'mem.observations'), of('observation'), 'mem.none'), 'business');
+    + section(t(c.lang, 'lib.documents'), of('document'), 'mem.none') + section(t(c.lang, 'lib.facts'), of('fact'), 'mem.none') + section(t(c.lang, 'mem.observations'), of('observation'), 'mem.none'), 'memory');
 }
 
 // --- Settings ---------------------------------------------------------------------------------

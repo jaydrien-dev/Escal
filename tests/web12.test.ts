@@ -187,7 +187,7 @@ test('an upload creates a memory item with a trust label, shown in the library; 
     const items = await listItems(s.o.actor, { type: 'document' });
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ trust_level: 'employee_provided', field: 'pasted.txt', status: 'current' });
-    const lib = (await s.go('/business/memory')).text;
+    const lib = (await s.go('/memory')).text;
     expect(lib).toContain('pasted.txt');
     expect(lib).toContain('Unverified (uploaded, not checked yet)');
     expect(lib).toContain('href="/sources/');
@@ -212,7 +212,7 @@ test('the library lists an open conflict with trust labels', async () => {
     const first = await addItem(s.o.actor, jev, fact(10));
     await approveItem(s.o.actor, first.inboxId!);
     expect((await addItem(emp, jev, fact(12))).status).toBe('conflict');
-    const page = (await s.go('/business/memory')).text;
+    const page = (await s.go('/memory')).text;
     expect(page).toContain('Open conflicts');
     expect(page).toContain('Two values disagree.');
     // ...and the decision is in the Inbox: keep the current value.
@@ -224,7 +224,7 @@ test('the library lists an open conflict with trust labels', async () => {
     expect(keepCurrent).not.toBe(keep);
     expect((await s.go(`/inbox/memory/${rowId}/keep`, { body: { keep: keepCurrent } })).res.headers.get('location')).toBe('/inbox?ok=inbox.mem.done');
     expect((await s.go('/inbox')).text).not.toContain('Conflict on');
-    expect((await s.go('/business/memory')).text).toContain('No open conflicts.');
+    expect((await s.go('/memory')).text).toContain('No open conflicts.');
     expect(page).toContain('supplier-a/item-1 · price');
     expect(page).toContain('10 USD');
     expect(page).toContain('12 USD');
@@ -407,21 +407,44 @@ test('Business > Memory: search and filter, an admin marks a document checked, a
     const fact = await addItem(s.o.actor, jev, { type: 'fact', entityKey: 'supplier-a/item-1', field: 'colour', value: 'red', sourceReference: 'source_document:test#line 1' });
     await approveItem(s.o.actor, fact.inboxId!);
 
-    let page = (await s.go('/business/memory')).text;
+    let page = (await s.go('/memory')).text;
     expect(page).toContain('pasted.txt');
     expect(page).toContain('supplier-a/item-1 · colour');
     expect(page).toContain('Mark as checked');
-    expect((await s.go('/business/memory?q=colour')).text).not.toContain('pasted.txt');
-    expect((await s.go('/business/memory?q=nothing-like-this')).text).toContain('Nothing matches.');
-    expect((await s.go('/business/memory?trust=employee_provided')).text).not.toContain('supplier-a/item-1 · colour');
+    expect((await s.go('/memory?q=colour')).text).not.toContain('pasted.txt');
+    expect((await s.go('/memory?q=nothing-like-this')).text).toContain('Nothing matches.');
+    expect((await s.go('/memory?trust=employee_provided')).text).not.toContain('supplier-a/item-1 · colour');
 
-    expect((await s.go(`/business/memory/${doc.id}/verify`, { method: 'POST' })).res.headers.get('location')).toBe('/business/memory?ok=mem.verified');
-    page = (await s.go('/business/memory')).text;
+    expect((await s.go(`/memory/${doc.id}/verify`, { method: 'POST' })).res.headers.get('location')).toBe('/memory?ok=mem.verified');
+    page = (await s.go('/memory')).text;
     expect(page).not.toContain('Mark as checked');
 
-    const fix = await s.go(`/business/memory/${fact.id}/correct`, { body: { value: 'blue', reason: 'wrong_value' } });
-    expect(fix.res.headers.get('location')).toBe('/business/memory?ok=mem.corrected'); // an admin's fix applies at once
-    expect((await s.go('/business/memory')).text).toContain('blue');
-    expect((await s.go(`/business/memory/${fact.id}/correct`, { body: { value: '', reason: 'wrong_value' } })).res.status).toBe(400);
+    const fix = await s.go(`/memory/${fact.id}/correct`, { body: { value: 'blue', reason: 'wrong_value' } });
+    expect(fix.res.headers.get('location')).toBe('/memory?ok=mem.corrected'); // an admin's fix applies at once
+    expect((await s.go('/memory')).text).toContain('blue');
+    expect((await s.go(`/memory/${fact.id}/correct`, { body: { value: '', reason: 'wrong_value' } })).res.status).toBe(400);
+  } finally { s.server.close(); }
+});
+
+test('Memory is a tab of its own (the old Business address forwards), and Operations shows real status for agents, workflows and systems', async () => {
+  const s = await boot();
+  try {
+    expect((await s.go('/business/memory')).res.headers.get('location')).toBe('/memory');
+    const memory = (await s.go('/memory')).text;
+    expect(memory).toContain('aria-current="page">Memory');
+    for (const other of ['Inbox', 'Chat', 'Business', 'Operations', 'Settings']) expect(memory).toContain(`>${other}</a>`);
+
+    await s.go('/chat/send', { body: { text: 'Make a workflow that checks supplier prices' } }); // a workflow that is turned on, in practice mode
+    const [, wfId, versionId] = (await s.go('/business')).text.match(/workflows\/([0-9a-f-]{36})\/activate"[^>]*><input type="hidden" name="version" value="([0-9a-f-]{36})"/)!;
+    await s.go(`/business/workflows/${wfId}/activate`, { body: { version: versionId } });
+    await approve(s.o.actor, (await s.o.actor.dal.find<{ id: string; kind: string }>('approvals')).find((x) => x.kind === 'activation')!.id);
+    await s.go('/business/agents/ops/pause', { method: 'POST' });
+    const ops = (await s.go('/operations')).text;
+    expect(ops).toContain('aria-current="page">Operations');
+    expect(ops).toContain('Early version');
+    for (const word of ['Where work comes in', 'Approvals and records', 'Approval queue', 'Memory library', 'Audit log', 'File uploads', 'Check supplier price changes', 'Practice mode', 'Paused by an admin']) expect(ops).toContain(word);
+    expect(ops).toContain('class="ops-node s-off"'); // the paused agent
+    expect(ops).toContain('class="ops-edge flow"'); // something is active, so a line moves
+    expect(ops).toContain('prefers-reduced-motion'); // and motion stops for people who ask
   } finally { s.server.close(); }
 });

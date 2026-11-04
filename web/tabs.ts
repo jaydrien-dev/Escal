@@ -12,6 +12,7 @@ import { listConnections, revoke } from '../integrations/integrations.ts';
 import type { Storage } from '../extraction/extract.ts';
 import { approveItem, correct, listItems, REASONS, rejectItem, resolveAffected, resolveConflict, setMemoryApprovalAccess, uploadDocument, verifyDocument, type Item, type Reason, type MemoryAccess, type Tier } from '../memory/memory.ts';
 import { firstRun, setPriceMoveThreshold, workspace } from '../strategy/strategy.ts';
+import { operationsPage, operationsView } from './operations.ts';
 import { requestWorkflowActivation, rollback, viewVersion } from '../workflows/engine.ts';
 import { t } from './i18n.ts';
 import type { Ctx } from './pages.ts';
@@ -135,14 +136,14 @@ const num = (raw: string | null, c: Ctx) => {
 export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const { a, c, url } = r, p = url.pathname, id = (m: RegExpMatchArray | null) => m?.[1] ?? '';
   const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|choose))?$`));
-  const page = async (tab: 'chat' | 'business' | 'memory' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
-    status, html: tab === 'memory' ? memoryPage(c, await memoryView(a, url), n) : tab === 'chat' ? chatPage(c, await chatView(a, thr?.[1] ?? null), n) : tab === 'business' ? businessPage(c, await businessView(a, c), n) : settingsPage(c, await settingsView(a), n),
+  const page = async (tab: 'chat' | 'business' | 'memory' | 'operations' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
+    status, html: tab === 'operations' ? operationsPage(c, await operationsView(a, c)) : tab === 'memory' ? memoryPage(c, await memoryView(a, url), n) : tab === 'chat' ? chatPage(c, await chatView(a, thr?.[1] ?? null), n) : tab === 'business' ? businessPage(c, await businessView(a, c), n) : settingsPage(c, await settingsView(a), n),
   });
-  const tab = p.slice(1) as 'chat' | 'business' | 'settings';
+  const tab = p.slice(1) as 'chat' | 'business' | 'memory' | 'operations' | 'settings';
   if (!r.post && thr && !thr[2]) { try { return await page('chat', notice(r)); } catch (e) { if (e instanceof AccountError) return { to: '/chat' }; throw e; } }
-  if (!r.post && p === '/business/memory') return page('memory', notice(r));
-  if (!r.post) return ['chat', 'business', 'settings'].includes(tab) ? page(tab, notice(r)) : undefined;
-  const home = (['chat', 'business', 'settings'] as const).find((x) => p.startsWith(`/${x}/`));
+  if (!r.post && p === '/business/memory') return { to: '/memory' };
+  if (!r.post) return ['chat', 'business', 'memory', 'operations', 'settings'].includes(tab) ? page(tab, notice(r)) : undefined;
+  const home = (['chat', 'business', 'memory', 'settings'] as const).find((x) => p.startsWith(`/${x}/`));
   if (!home) return undefined;
   try {
     if (p === '/chat/new') { const f = await r.form(); return { to: `/chat/t/${await newThread(a, { title: f.get('title') ?? '', agent: f.get('agent') || null })}` }; }
@@ -165,17 +166,17 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       await setAgentPaused(a, key, m[2] === 'pause');
       return done('/business', m[2] === 'pause' ? 'agents.nowPaused' : 'agents.nowOn', key);
     }
-    m = p.match(new RegExp(`^/business/memory/(${UUID})/(verify|correct)$`));
+    m = p.match(new RegExp(`^/memory/(${UUID})/(verify|correct)$`));
     if (m) {
       try {
-        if (m[2] === 'verify') { await verifyDocument(a, id(m)); return done('/business/memory', 'mem.verified'); }
+        if (m[2] === 'verify') { await verifyDocument(a, id(m)); return done('/memory', 'mem.verified'); }
         const f = await r.form(), raw = (f.get('value') ?? '').trim(), reason = f.get('reason') as Reason;
         if (!raw) throw new AccountError(t(c.lang, 'mem.needValue'));
         if (!REASONS.includes(reason)) throw new AccountError(t(c.lang, 'mem.needReason'));
         let value: unknown = raw;
         try { value = JSON.parse(raw); } catch { /* plain text */ }
         const res = await correct(a, r.deps.jev, id(m), { value, reason, note: f.get('note')?.trim() || undefined });
-        return done('/business/memory', res.status === 'current' ? 'mem.corrected' : 'mem.correctionAsked');
+        return done('/memory', res.status === 'current' ? 'mem.corrected' : 'mem.correctionAsked');
       } catch (e) { if (e instanceof AccountError) return page('memory', { error: e.message }, 400); throw e; }
     }
     m = p.match(new RegExp(`^/business/workflows/(${UUID})/rollback$`));

@@ -74,4 +74,30 @@ form.inline{display:inline}
 }
 `;
 
-export const css = cssVariables() + base;
+// Operations picture. Colour comes from the Ledger variables. Motion is decoration only, and stops for people who ask for less.
+const ops = `
+.tabs a{min-width:0;overflow-wrap:anywhere;padding:var(--space-1)}
+.ops-map{overflow-x:auto;background:var(--surface-0);border:0.0625rem solid var(--border-subtle);border-radius:var(--radius-lg);padding:var(--space-2);margin:0 0 var(--space-4)}
+.ops-svg{display:block;width:100%;min-width:56rem;height:auto}
+.ops-col{fill:var(--muted);font-size:13px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase}
+.ops-edge{fill:none;stroke:var(--border-control);stroke-width:1.5;opacity:0.45}
+.ops-edge.flow{stroke:var(--brand);opacity:1;stroke-dasharray:6 8;animation:ops-flow 1.1s linear infinite}
+.ops-node rect{fill:var(--surface-100);stroke:var(--border-subtle);stroke-width:1.5;transition:stroke 0.2s}
+.ops-node{animation:ops-rise 0.5s ease both;animation-delay:calc(var(--i) * 35ms)}
+.ops-node:hover rect{stroke:var(--brand)}
+.ops-name{fill:var(--ink);font-size:14px;font-weight:700}
+.ops-sub{fill:var(--muted);font-size:12px}
+.ops-dot{fill:var(--border-control)}
+.s-working .ops-dot{fill:var(--success);animation:ops-pulse 1.8s ease-in-out infinite}
+.s-waiting .ops-dot{fill:var(--brand);animation:ops-pulse 1.1s ease-in-out infinite}
+.s-problem .ops-dot{fill:var(--danger)}
+.s-problem rect{stroke:var(--danger)}
+.s-off .ops-dot{fill:none;stroke:var(--muted);stroke-width:1.5}
+.s-off .ops-name,.s-off .ops-sub{opacity:0.7}
+@keyframes ops-flow{to{stroke-dashoffset:-14}}
+@keyframes ops-pulse{50%{opacity:0.3}}
+@keyframes ops-rise{from{opacity:0;transform:translateY(0.5rem)}}
+@media (prefers-reduced-motion:reduce){.ops-node,.ops-edge.flow,.ops-dot{animation:none}}
+`;
+
+export const css = cssVariables() + base + ops;

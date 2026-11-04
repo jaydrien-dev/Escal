@@ -37,7 +37,7 @@ If this file, `spec.md`, or `master.md` conflict, stop and ask. Do not resolve t
 - Stop and ask on any `[VERIFY]`, `[OPEN]`, or `[DEFERRED]` item that blocks work. Do not guess legal, tax, pricing, or threshold values.
 
 ## Interface and design
-- **Four tabs:** Inbox, Chat, Business, Settings. Bottom tab bar on phones, left rail on desktop. This layout is proposed, not yet confirmed. Confirm with the founder before building beyond the shell.
+- **Six tabs (founder, 4 Nov 2026):** Inbox, Chat, Business, Memory, Operations, Settings. Bottom tab bar on phones, left rail on desktop. Memory is where everyone searches memory and fixes mistakes. Operations is a read-only picture of the agents, workflows and systems with their real status; it changes nothing.
 - **Design tokens:** `design/tokens.json` (the Ledger system, light theme only). Do not change its values in a session that doesn't own them.
 - **No raw hex values outside the tokens file.** Components use token references only. Add a lint rule and keep it passing.
 - **Status tokens** (`warning`, amber, grey) are not yet approved. Use the placeholder names `token-warning-TODO` and `token-status-neutral-TODO`, list them in the handoff, and ask.

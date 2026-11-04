@@ -121,7 +121,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
         const note: Flash | undefined = flash ?? (ok === 'members.offerAccepted' || ok === 'inbox.mem.done' ? { ok: t(lang, ok) } : undefined);
         return send(res, 200, inboxPage(c, await inbox(a), note, await extras(a)), setLang);
       }
-      if (['chat', 'business', 'settings'].includes(tab) || /^(chat|business|settings)\//.test(url.pathname.slice(1))) {
+      if (['chat', 'business', 'memory', 'operations', 'settings'].includes(tab) || /^(chat|business|memory|settings)\//.test(url.pathname.slice(1))) {
         const r = await tabRoute({ a, c, url, post, req, form: () => form(req), deps, storage });
         if (r) return 'to' in r ? redirect(res, r.to) : send(res, r.status, r.html, setLang);
       }

@@ -203,15 +203,15 @@ test('similar items collapse into one row; an employee sees only what they may d
   } finally { s.server.close(); }
 });
 
-test('the other three tabs are placeholders with the badge and the shell', async () => {
+test('the other tabs have with the badge and the shell', async () => {
   const s = await boot();
   try {
     await s.signIn('a@x.test', totpNow(s.o.secret));
-    for (const tab of ['chat', 'business', 'settings']) {
+    for (const tab of ['chat', 'business', 'memory', 'operations', 'settings']) {
       const html = (await s.go(`/${tab}`)).text;
       expect(html).toContain('Early version');
       expect(html).toContain(`aria-current="page">${t('en', `tab.${tab}`)}`);
-      for (const other of ['Inbox', 'Chat', 'Business', 'Settings']) expect(html).toContain(`>${other}</a>`);
+      for (const other of ['Inbox', 'Chat', 'Business', 'Memory', 'Operations', 'Settings']) expect(html).toContain(`>${other}</a>`);
     }
     expect((await s.go('/nope')).res.status).toBe(404);
   } finally { s.server.close(); }
