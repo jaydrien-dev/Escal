@@ -2,18 +2,41 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import { AccountError, authenticate, login, logout, type Actor } from '../accounts/accounts.ts';
+import { acceptInvite, AccountError, authenticate, login, logout, type Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
-import { approve, canDecide, edit, getApproval, reject, type ApprovalRow } from '../approvals/approvals.ts';
-import { sourceOf, type Storage } from '../extraction/extract.ts';
-import type { Queryable } from '../tenancy/dal.ts';
-import { claudeWriter } from '../agents/writer.ts';
+import { approve, canDecide, edit, escalateOverdue, getApproval, reject, type ApprovalRow } from '../approvals/approvals.ts';
+import { llmAssist, sourceOf, type Storage } from '../extraction/extract.ts';
+import { listTenantIds, TenantDal, type Queryable } from '../tenancy/dal.ts';
+import { productionExecutors } from '../workflows/dispatch.ts';
+import { sweepRuns } from '../workflows/engine.ts';
+import { llmWriter } from '../agents/writer.ts';
+import { ownerHtml, ownerView } from './owner.ts';
+import { briefHtml, briefView } from './brief.ts';
+import { llmBrain, llmClientReader, llmQuoter } from '../agents/llm.ts';
+import { runQueued } from '../agents/team.ts';
+import { sweepQuietOften } from '../chat/followup.ts';
+import { proposeLessonsOften } from '../agents/lessons.ts';
+import { readPage } from '../integrations/webpage.ts';
 import { defaultJev } from '../decisions/jev.ts';
 import type { ChatDeps } from '../chat/chat.ts';
-import { claudeDrafter } from '../workflows/builder.ts';
+import { llmDrafter } from '../workflows/builder.ts';
 import { isLang, t, type Lang } from './i18n.ts';
-import { memoryAct, memoryInbox, openOffer, tabRoute } from './tabs.ts';
-import { auditPage, errorPage, inboxPage, loginPage, sourcePage, type CardData, type Ctx, type Flash, type TrailEntry } from './pages.ts';
+import { LIVE_CSP_HASH, LIVE_SCRIPT } from './operations.ts';
+import { COMPOSER_CSP_HASH, COMPOSER_SCRIPT } from './composer.ts';
+import { openLink, smtpSender, startDigests, useLink } from './digest.ts';
+import { MAX_AUDIO, transcribe } from '../chat/transcribe.ts';
+import { approveRoutineAct, approveSelectedAct, memoryAct, taskAct, memoryInbox, openOffer, tabRoute, tidyAllAct, workAct } from './tabs.ts';
+import { workInbox } from '../workflows/shadow.ts';
+import { taskInbox } from '../workflows/tasks.ts';
+import { pollSeconds, startPolling } from '../integrations/mailbox.ts';
+import { startFileSync } from '../integrations/files.ts';
+import { WORKPLACE_SYNC_SECONDS } from '../config/asks.ts';
+import { pendingRouter } from '../ingestion/pipeline.ts';
+import { exportAll } from '../tenancy/export.ts';
+import { awayLines, bulkSafe, nextStep } from './inbox.ts';
+import { onboardingSteps } from '../accounts/onboarding.ts';
+import { colour } from './tokens.ts';
+import { auditPage, errorPage, inboxPage, joinPage, linkDonePage, linkPage, loginPage, sourcePage, type CardData, type Ctx, type Flash, type TrailEntry } from './pages.ts';
 
 // Server-rendered pages and plain forms: no client script, so nothing to ship but HTML and CSS.
 // Every request is authenticated against the database; the cookie is only the session token.
@@ -21,7 +44,7 @@ const COOKIE = 'escal_session';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const HEADERS = {
   'content-type': 'text/html; charset=utf-8',
-  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store',
 };
 
@@ -45,8 +68,19 @@ async function report(a: Actor | undefined, e: unknown): Promise<string> {
   return ref;
 }
 
+// A page that carries one of the two known scripts may run exactly that script (by hash) and talk to this server; nothing else may.
+const pageHeaders = (html: string, base: Record<string, string | string[]>) => {
+  const hashes = [[LIVE_SCRIPT, LIVE_CSP_HASH], [COMPOSER_SCRIPT, COMPOSER_CSP_HASH]].filter(([s]) => html.includes(s)).map(([, h]) => h);
+  return hashes.length ? { ...base, 'content-security-policy': `${HEADERS['content-security-policy']}; script-src ${hashes.join(' ')}; connect-src 'self'` } : base;
+};
+
 // Without `deps` the real services are used; they fail politely when their keys are missing (a person then decides).
-export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { jev: defaultJev(), drafter: claudeDrafter(), writer: claudeWriter('chat-v1') }) {
+// The real services. Each fails politely when its key is missing (a person then decides).
+const realDeps = (storage: Storage): ChatDeps => {
+  const jev = defaultJev();
+  return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, clientReader: llmClientReader, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }) } };
+};
+export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = realDeps(storage)) {
   const send = (res: ServerResponse, status: number, html: string, extra: Record<string, string | string[]> = {}) => { res.writeHead(status, { ...HEADERS, ...extra }); res.end(html); };
   const redirect = (res: ServerResponse, to: string, extra: Record<string, string | string[]> = {}) => { res.writeHead(303, { location: to, ...extra }); res.end(); };
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
@@ -59,7 +93,20 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
     return mine.filter((ap): ap is ApprovalRow => ap !== null).map((ap) => ({ ap, workflow: workflows.get(ap.workflow_id) ?? null, names }));
   }
 
-  const extras = async (a: Actor) => ({ memory: await memoryInbox(a), offer: await openOffer(a) });
+  const extras = async (a: Actor) => {
+    const x = { memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), tasks: await taskInbox(a), admin: a.role === 'admin' };
+    const empty = !x.memory.length && !x.work.length && !x.tasks.length && !x.offer;
+    // The closing lines and the next getting-started step are only worked out when they can show (an empty Inbox, an admin who is not set up yet).
+    const ov = await ownerView(a);
+    const bv = await briefView(a);
+    return { ...x, ownerHtml: ov || bv ? (c: Ctx) => (bv ? briefHtml(c, bv) : '') + (ov ? ownerHtml(c, ov) : '') : undefined, away: empty ? await awayLines(a.dal) : undefined, next: x.admin ? nextStep(await onboardingSteps(a)) : undefined };
+  };
+
+  // The number on the Inbox tab and in the browser tab title, on every page. ponytail: recounted per page view; cache it if a tenant gets big.
+  async function waiting(a: Actor): Promise<number> {
+    const [cards, x] = await Promise.all([inbox(a), extras(a)]);
+    return cards.length + x.memory.length + x.work.length + x.tasks.length + (x.offer ? 1 : 0);
+  }
 
   async function trail(a: Actor, id: string) {
     await getApproval(a.dal, id);
@@ -95,6 +142,10 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
     const post = req.method === 'POST';
     if (req.method !== 'GET' && !post) return send(res, 405, errorPage(c, 'Method not allowed', await report(undefined, new AccountError('405'))));
 
+    // Installable on a phone's home screen. No name beyond a plain word: the product name is not cleared for external use (CLAUDE.md).
+    if (url.pathname === '/manifest.webmanifest') { res.writeHead(200, { 'content-type': 'application/manifest+json', 'cache-control': 'public, max-age=86400' }); return void res.end(JSON.stringify({ name: 'Work inbox', short_name: 'Inbox', start_url: '/inbox', display: 'standalone', theme_color: colour('brand'), background_color: colour('surface-100'), icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }] })); }
+    if (url.pathname === '/icon.svg') { res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' }); return void res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${colour('brand')}"/><path d="M18 33l9 9 19-20" fill="none" stroke="${colour('surface-0')}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>`); }
+
     if (url.pathname === '/login') {
       if (!post) return send(res, 200, loginPage(c), setLang);
       const f = await form(req);
@@ -102,6 +153,31 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
         const token = await login(db, f.get('email') ?? '', f.get('password') ?? '', f.get('code') || undefined);
         return redirect(res, '/inbox', { 'set-cookie': `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict${secure}` });
       } catch { return send(res, 401, loginPage(c, true)); }
+    }
+
+    const tap = url.pathname.match(/^\/t\/([A-Za-z0-9._-]+)$/);
+    if (tap) {
+      // Opening a link changes nothing (mail scanners open links). The button does the one thing, once.
+      try {
+        if (!post) return send(res, 200, linkPage(c, tap[1], (await openLink(db, tap[1])).what), setLang);
+        return send(res, 200, linkDonePage(c, await useLink(db, tap[1])), setLang);
+      } catch (e) {
+        if (!(e instanceof AccountError)) throw e;
+        return send(res, 400, linkPage(c, tap[1], undefined, e.message), setLang);
+      }
+    }
+    if (url.pathname === '/join') {
+      if (!post) return send(res, 200, joinPage(c, url.searchParams.get('code') ?? ''), setLang);
+      const f = await form(req), code = f.get('code') ?? '';
+      try {
+        const joined = await acceptInvite(db, code, { name: (f.get('name') ?? '').trim(), password: f.get('password') ?? '', consent: f.get('consent') === 'yes', language: lang });
+        const [me] = await new TenantDal(db, joined.tenantId).find<{ email: string }>('profiles', { id: joined.profileId });
+        const token = await login(db, me.email, f.get('password') ?? '');
+        return redirect(res, '/inbox', { 'set-cookie': `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict${secure}` });
+      } catch (e) {
+        if (!(e instanceof AccountError)) throw e;
+        return send(res, 400, joinPage(c, code, t(lang, 'join.invalid')));
+      }
     }
 
     let a: Actor;
@@ -118,15 +194,75 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
         const kind = url.searchParams.get('done'), id = url.searchParams.get('id') ?? '';
         const flash: Flash | undefined = kind && ['approved', 'rejected', 'edited'].includes(kind) && new RegExp(`^${UUID}$`).test(id) ? { kind, id } : undefined;
         const ok = url.searchParams.get('ok');
-        const note: Flash | undefined = flash ?? (ok === 'members.offerAccepted' || ok === 'inbox.mem.done' ? { ok: t(lang, ok) } : undefined);
-        return send(res, 200, inboxPage(c, await inbox(a), note, await extras(a)), setLang);
+        const note: Flash | undefined = flash ?? (ok === 'inbox.groupDone' ? { ok: t(lang, ok, { n: String(Number(url.searchParams.get('n')) || 0) }) } : ok === 'members.offerAccepted' || ok === 'inbox.mem.done' || ok === 'inbox.task.closed' ? { ok: t(lang, ok) } : undefined);
+        return send(res, 200, inboxPage(c, await inbox(a), note, { ...(await extras(a)), all: url.searchParams.get('all') === '1', at: Number(url.searchParams.get('at')) || 0 }), setLang);
       }
-      if (['chat', 'business', 'memory', 'operations', 'settings'].includes(tab) || /^(chat|business|memory|settings)\//.test(url.pathname.slice(1))) {
+      if (post && url.pathname === '/chat/transcribe') {
+        // Voice input: a recording in, the words out (JSON). The cookie is SameSite=Strict and only an audio content type is accepted, so another site cannot post here.
+        const json = (status: number, body: object) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
+        try {
+          const chunks: Buffer[] = []; let size = 0;
+          for await (const ch of req) { size += (ch as Buffer).length; if (size > MAX_AUDIO) throw new AccountError('That recording is too long. Try a shorter one.'); chunks.push(ch as Buffer); }
+          return json(200, { text: await transcribe(a, Buffer.concat(chunks), String(req.headers['content-type'] ?? '')) });
+        } catch (e) {
+          if (e instanceof AccountError) return json(400, { error: e.message });
+          return json(500, { error: `Something went wrong. Reference: ${await report(a, e)}` });
+        }
+      }
+      if (post && url.pathname === '/settings/export') {
+        const x = await exportAll(a); // admin with two-step sign-in only; audited; a download, nothing is shown on a page
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${x.filename}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        return void res.end(x.json);
+      }
+      if (!post && url.pathname !== '/inbox') c.waiting = await waiting(a);
+      if (['chat', 'business', 'memory', 'operations', 'settings'].includes(tab) || /^(chat|business|memory|operations|settings)\//.test(url.pathname.slice(1))) {
         const r = await tabRoute({ a, c, url, post, req, form: () => form(req), deps, storage });
-        if (r) return 'to' in r ? redirect(res, r.to) : send(res, r.status, r.html, setLang);
+        if (r) return 'to' in r ? redirect(res, r.to) : send(res, r.status, r.html, pageHeaders(r.html, setLang));
       }
 
-      const mem = url.pathname.match(new RegExp(`^/inbox/memory/(${UUID})/(approve|reject|keep|affected)$`));
+      if (url.pathname === '/inbox/memory/approve-routine' && post) {
+        try { await approveRoutineAct(a); }
+        catch (e) {
+          if (!(e instanceof AccountError)) throw e;
+          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
+        }
+        return redirect(res, '/inbox?ok=inbox.mem.done');
+      }
+      if (url.pathname === '/inbox/memory/approve-selected' && post) {
+        try { await approveSelectedAct(a, (await form(req)).getAll('id')); }
+        catch (e) {
+          if (!(e instanceof AccountError)) throw e;
+          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
+        }
+        return redirect(res, '/inbox?ok=inbox.mem.done');
+      }
+      if (url.pathname === '/inbox/tidy/archive-all' && post) {
+        try { await tidyAllAct(a, 'archive'); }
+        catch (e) {
+          if (!(e instanceof AccountError)) throw e;
+          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
+        }
+        return redirect(res, '/inbox?ok=inbox.mem.done');
+      }
+      const task = url.pathname.match(new RegExp(`^/inbox/task/(${UUID})/(done|candidate|override)$`));
+      if (task && post) {
+        try { await taskAct(a, storage, req, task[1], task[2], () => form(req)); }
+        catch (e) {
+          if (!(e instanceof AccountError)) throw e;
+          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
+        }
+        return redirect(res, '/inbox?ok=inbox.task.closed');
+      }
+      const work = url.pathname.match(new RegExp(`^/inbox/work/(${UUID})/([\\w-]+)$`));
+      if (work && post) {
+        try { await workAct(a, work[1], work[2], await form(req)); }
+        catch (e) {
+          if (!(e instanceof AccountError)) throw e;
+          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
+        }
+        return redirect(res, '/inbox?ok=inbox.mem.done');
+      }
+      const mem = url.pathname.match(new RegExp(`^/inbox/memory/(${UUID})/(approve|reject|keep|affected|archive|keepit)$`));
       if (mem && post) {
         try { await memoryAct(a, mem[1], mem[2], await form(req)); }
         catch (e) {
@@ -136,6 +272,17 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
         return redirect(res, '/inbox?ok=inbox.mem.done');
       }
 
+      if (url.pathname === '/approvals/approve-group' && post) {
+        // Each item is checked again and approved on its own, so every one is audited; anything not safe for bulk is skipped.
+        let n = 0;
+        for (const id of (await form(req)).getAll('id')) {
+          if (!new RegExp(`^${UUID}$`).test(id)) continue;
+          const ap = await getApproval(a.dal, id).catch(() => null);
+          if (!ap || ap.status === 'approved' || ap.status === 'rejected' || !bulkSafe(ap)) continue;
+          try { await approve(a, id); n++; } catch (e) { if (!(e instanceof AccountError)) throw e; }
+        }
+        return redirect(res, `/inbox?ok=inbox.groupDone&n=${n}`);
+      }
       const m = url.pathname.match(new RegExp(`^/approvals/(${UUID})/(approve|reject|edit|audit)$`));
       if (m && post && m[2] !== 'audit') {
         try { await decide(a, m[1], m[2], await form(req)); }
@@ -170,4 +317,34 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = { je
 }
 
 export const listen = (db: Queryable, storage: Storage, port = 0, deps?: ChatDeps): Promise<Server> =>
-  new Promise((ok) => { const s = createServer(createApp(db, storage, deps)); s.listen(port, '127.0.0.1', () => ok(s)); });
+  new Promise((ok) => {
+    const s = createServer(createApp(db, storage, deps));
+    // Scheduled mailbox pulls run only when MAIL_POLL_SECONDS is set (the interval is TBD, so there is no default).
+    const secs = pollSeconds(), assist = deps?.assist;
+    if (secs && assist) s.on('close', startPolling(db, { st: storage, assist, router: pendingRouter, jev: deps.jev, drafter: deps.drafter, writer: deps.writer, quoter: deps.quoter }, secs));
+    // Scheduled reads of picked files and calendars run only when WORKPLACE_SYNC_SECONDS is set (default every 15 minutes, set 10 Nov 2026).
+    const fsecs = Number(process.env.WORKPLACE_SYNC_SECONDS ?? WORKPLACE_SYNC_SECONDS);
+    if (fsecs > 0 && assist) s.on('close', startFileSync(db, { st: storage, assist, router: pendingRouter, jev: deps.jev }, fsecs));
+    // The daily digest goes out only when a mail server is set (SMTP_HOST, SMTP_FROM) and the public address is known, for the links in it.
+    const sender = smtpSender(), base = (process.env.PUBLIC_BASE_URL ?? process.env.OAUTH_REDIRECT_BASE_URL)?.replace(/\/$/, '');
+    if (sender && base) s.on('close', startDigests(db, sender, base));
+    // Every minute, runs whose wait is over carry on: a pause that ran out, an approval that was decided, a task that was closed.
+    {
+      const d = deps ?? realDeps(storage);
+      const sweep = setInterval(() => {
+        void (async () => {
+          for (const id of await listTenantIds(db)) {
+            const dal = new TenantDal(db, id);
+            await proposeLessonsOften(dal, d.jev).catch(() => 0); // the same kind of change made again and again becomes one proposal for a person
+            await sweepQuietOften(dal).catch(() => 0); // an approved quote met by silence gets a follow-up drafted for one tap; nothing is sent
+            await escalateOverdue(dal).catch(() => []); // past its deadline an approval escalates to a person; it is never approved by itself
+            await sweepRuns(dal, productionExecutors(dal, { jev: d.jev, writer: d.writer, st: storage })).catch(() => 0);
+            if (d.team) await runQueued(dal, d.team).catch(() => 0); // helpers' jobs left waiting (a restart, say) are started side by side
+          }
+        })().catch(() => undefined);
+      }, 60_000);
+      sweep.unref();
+      s.on('close', () => clearInterval(sweep));
+    }
+    s.listen(port, '127.0.0.1', () => ok(s));
+  });

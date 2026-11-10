@@ -13,6 +13,8 @@ export interface Tokens {
 
 export const tokens: Tokens = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'design', 'tokens.json'), 'utf8'));
 
+export const colour = (name: string) => tokens.color.tokens.find((c) => c.name === name)?.value ?? '';
+
 // px to rem, so text follows the reader's text size (WCAG 1.4.4, 200%).
 const rem = (px: string) => `${parseFloat(px) / 16}rem`;
 

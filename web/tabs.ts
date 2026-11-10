@@ -1,22 +1,41 @@
 import type { IncomingMessage } from 'node:http';
 import { basename } from 'node:path';
 import { Readable } from 'node:stream';
+import { appendAudit } from '../audit/audit.ts';
 import { onboardingSteps } from '../accounts/onboarding.ts';
-import { acceptRoleOffer, adminWarning, AccountError, changeRole, confirmMfa, invite, reinstate, startMfa, suspend, visibleAssignments, type Actor, type Role } from '../accounts/accounts.ts';
+import { acceptRoleOffer, adminWarning, AccountError, changeRole, confirmMfa, invite, reinstate, requireAdmin, startMfa, suspend, visibleAssignments, type Actor, type Role } from '../accounts/accounts.ts';
 import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { AGENT_NAME, AGENTS, pausedAgents, setAgentPaused, type Pausable } from '../agents/core.ts';
 import { setMarginThreshold } from '../agents/sales.ts';
-import { choose, messages, newThread, pending, send, thread, threads, type ChatDeps } from '../chat/chat.ts';
+import { recentTasks } from '../agents/team.ts';
+import { sttEnabled } from '../chat/transcribe.ts';
+import { clientJobs, draftStatusUpdate, getJob, jobLinks, jobTimes, moveClient, whatBlocksClosing } from '../chat/jobs.ts';
+import { LOST, broughtInBy, getClient, peopleWithAccess, setClientEmail, setStages, shareClient, stageList, unshareClient } from '../chat/clients.ts';
+import { draftText, addJob, addNote, bulkWaiting, prepareMessage, doAll, doIt, sendingOn, setSending, finishJob, listJobs, listNotes, listPayments, markPayment, checkPayment, notThis, paymentsNeedCheck, promoteNote, setPaymentsNeedCheck, waitingApprovals } from '../chat/session.ts';
+import { messages, send, sessions, startSession, thread, type ChatDeps } from '../chat/chat.ts';
 import { FLAGS, isEnabled } from '../config/flags.ts';
 import { listConnections, revoke } from '../integrations/integrations.ts';
+import { availableFolders, connectMailbox, finishMailboxOAuth, listMailboxes, pullMailbox, pullOlder, setFolders, setSentFolders, type MailDeps } from '../integrations/mailbox.ts';
+import { browse, finishConnectOAuth, startConnectOAuth, finishWorkplaceOAuth, listWorkplace, pickById, setPicks, startWorkplaceOAuth, syncAccount, type FilesDeps } from '../integrations/files.ts';
+import { isOAuthProvider, startOAuth } from '../integrations/oauth.ts';
+import { addSite, listSites, removeSite, setOpenWeb } from '../integrations/webpage.ts';
+import { pendingRouter } from '../ingestion/pipeline.ts';
 import type { Storage } from '../extraction/extract.ts';
-import { approveItem, correct, listItems, REASONS, rejectItem, resolveAffected, resolveConflict, setMemoryApprovalAccess, uploadDocument, verifyDocument, type Item, type Reason, type MemoryAccess, type Tier } from '../memory/memory.ts';
+import { processPending } from '../ingestion/pipeline.ts';
+import { addRule, listRules, removeRule, rescan, setCategories, SWITCHABLE, switchedOff } from '../memory/privacy.ts';
+import { approveAllGeneral, approveItem, approveSelected, archiveDocument, correct, isExpired, listItems, proposeTidyUp, REASONS, rejectItem, resolveAffected, resolveConflict, restoreItem, setMemoryApprovalAccess, setTidyAfterDays, tidyAfterDays, tidyAll, tidyDecide, uploadDocument, verifyDocument, type Item, type Reason, type MemoryAccess, type Tier } from '../memory/memory.ts';
 import { firstRun, setPriceMoveThreshold, workspace } from '../strategy/strategy.ts';
-import { operationsPage, operationsView } from './operations.ts';
-import { requestWorkflowActivation, rollback, viewVersion } from '../workflows/engine.ts';
+import { operationsView } from './operations.ts';
+import { answerStep } from '../workflows/evidence.ts';
+import { answerByHand, answerShadow } from '../workflows/shadow.ts';
+import { answerCandidate, completeTask, overrideTask } from '../workflows/tasks.ts';
+import { requestWorkflowActivation, rollback, setDryRun, viewVersion } from '../workflows/engine.ts';
+import { approve } from '../approvals/approvals.ts';
+import { dailyLimit, setDailyLimit } from '../workflows/usage.ts';
+import { buildDigest, digestText } from '../workflows/evidence.ts';
 import { t } from './i18n.ts';
 import type { Ctx } from './pages.ts';
-import { businessPage, chatPage, inviteDonePage, memoryPage, settingsPage, type BusinessView, type MemoryView, type ItemView, type Notice, type SettingsView, type WorkflowView } from './tab-pages.ts';
+import { businessPage, chatPage, inviteDonePage, memoryPage, settingsPage, jobPage, type BusinessView, type ChatView, type JobView, type MemoryView, type ItemView, type Notice, type SettingsView, type WorkflowView } from './tab-pages.ts';
 
 // Routes and data for Chat, Business and Settings. Every change goes through the existing service functions,
 // which check the role, enforce the rules and write the audit log; nothing here writes to the database directly.
@@ -25,9 +44,9 @@ const MAX_UPLOAD = 10_000_000;
 export interface Route { a: Actor; c: Ctx; url: URL; post: boolean; req: IncomingMessage; form: () => Promise<URLSearchParams>; deps: ChatDeps; storage: Storage }
 export type Reply = { status: number; html: string } | { to: string };
 
-const OK_KEYS = ['diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked'];
-const pausable = (k: string): k is Pausable => k === 'observer' || (AGENTS as readonly string[]).includes(k);
-const agentKey = (k: string) => (k === 'customer_service' ? 'service' : k);
+const OK_KEYS = ['wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
+const pausable = (k: string): k is Pausable => (AGENTS as readonly string[]).includes(k);
+const agentKey = (k: string) => k;
 const done = (path: string, key: string, agent?: string): Reply => ({ to: `${path}?ok=${key}${agent ? `&agent=${agent}` : ''}` });
 
 function notice(r: Route): Notice | undefined {
@@ -45,13 +64,19 @@ async function upload(r: Route): Promise<FormData> {
 }
 
 // --- views ------------------------------------------------------------------------------------------
-async function chatView(a: Actor, threadId: string | null = null) {
-  const current = threadId ? await thread(a, threadId) : null;
-  return {
-    messages: (await messages(a, threadId)).map((m) => ({ role: m.role, content: m.content, label: m.label, agent: m.agent })), choose: (await pending(a, threadId)) === 'choose',
-    threads: (await threads(a)).map((x) => ({ id: x.id, title: x.title, agent: x.agent })),
-    current: { id: threadId, title: current?.title ?? null, agent: current?.agent ?? null }, agents: [...AGENTS],
-  };
+// Three faces of the Chat tab: the landing page (six newest sessions), the full list, and one session.
+const RECENT = 6;
+async function chatView(a: Actor, threadId: string | null, all = false, detail = false): Promise<ChatView> {
+  const list = (await sessions(a)).map((x) => ({ id: x.id, title: x.title, last: x.last, agents: x.agents.map(agentKey), client: x.client }));
+  if (threadId) {
+    const th = await thread(a, threadId);
+    const waiting = th.client_id ? await waitingApprovals(a, threadId) : await bulkWaiting(a, threadId);
+    const stages = await stageList(a);
+    const client = th.client_id ? { requests: (await clientJobs(a, th.client_id)).map((j) => ({ id: j.id, reference: j.reference, title: j.title, stage: j.stage, status: j.status })), jobs: await listJobs(a, threadId), notes: (await listNotes(a, threadId)).map((n) => ({ id: n.id, text: String(n.value) })), access: a.role === 'admin' ? await peopleWithAccess(a, th.client_id) : [], payments: await listPayments(a, threadId), by: await broughtInBy(a, th.client_id), admin: a.role === 'admin', email: (await a.dal.find<{ email: string | null }>('counterparties', { id: th.client_id }))[0]?.email ?? null, stage: (await getClient(a, th.client_id)).stage ?? stages[0], stages: [...stages, LOST], people: a.role === 'admin' ? (await a.dal.find<{ id: string; name: string }>('profiles')).filter((p) => p.id !== a.profileId).map((p) => ({ id: p.id, name: p.name })) : [] } : undefined;
+    return { mode: detail ? 'client' : 'session', voice: sttEnabled(), sessions: list, hasMore: false, current: { id: threadId, title: th.title, client },
+      messages: await Promise.all((await messages(a, threadId)).map(async (m) => ({ role: m.role, content: m.content, label: m.label, agent: m.agent, waiting: m.approval_id && waiting.has(m.approval_id) ? m.approval_id : null, editText: m.approval_id && waiting.has(m.approval_id) && th.client_id ? await draftText(a, threadId, m.approval_id) : null, bulk: !th.client_id }))) };
+  }
+  return { mode: all ? 'all' : 'home', voice: false, sessions: all ? list : list.slice(0, RECENT), hasMore: !all && list.length > RECENT, current: { id: null, title: null, client: undefined }, messages: [] };
 }
 
 const day = (d: unknown) => (d == null ? null : new Date(d as string).toISOString().slice(0, 10));
@@ -62,7 +87,19 @@ const itemView = (i: Item): ItemView => ({
   value: i.type === 'document' ? '' : [fmt(i.value), i.currency, i.unit ? `per ${i.unit}` : ''].filter(Boolean).join(' '),
   trust: i.trust_level, tier: i.risk_tier, restricted: i.restricted, source: sourceLink(i.source_reference),
   valid: i.valid_from || i.valid_to ? `${day(i.valid_from) ?? '…'} – ${day(i.valid_to) ?? '…'}` : null,
+  state: i.status === 'retired' ? 'archived' : isExpired(i) ? 'expired' : 'live',
 });
+
+async function jobView(a: Actor, id: string): Promise<JobView> {
+  const j = await getJob(a, id);
+  const th = (await a.dal.find<{ id: string; client_id: string | null }>('chat_threads')).find((x) => x.client_id === j.counterparty_id);
+  const links = await jobLinks(a, id);
+  const pend = (await Promise.all(links.filter((l) => l.kind === 'approval').map((l) => a.dal.find<{ status: string }>('approvals', { id: l.ref })))).flat().filter((x) => x.status === 'pending' || x.status === 'escalated').length;
+  const tm = await jobTimes(a, id);
+  return { id, reference: j.reference, title: j.title, stage: j.stage, status: j.status, opened: day(j.opened_at)!, client: (await getClient(a, j.counterparty_id)).name, thread: th?.id ?? null,
+    links: links.map((l) => ({ kind: l.kind, source: l.source, href: sourceLink(l.source) })), waiting: [...(await whatBlocksClosing(a, id)), ...(pend ? [`${pend} draft${pend === 1 ? '' : 's'} waiting for a person to approve.`] : [])],
+    times: Object.entries(tm.perStage).map(([stage, ms]) => ({ stage, ms })), total: tm.total };
+}
 
 async function businessView(a: Actor, c: Ctx): Promise<BusinessView> {
   const paused = await pausedAgents(a);
@@ -85,13 +122,13 @@ async function businessView(a: Actor, c: Ctx): Promise<BusinessView> {
     const show = draft ?? live ?? vs[0];
     let shown: WorkflowView['shown'] = null, problem: string | null = null;
     if (show) {
-      try { const v = await viewVersion(a.dal, show.id); shown = { version: v.version, planText: v.plan.text, steps: v.diagram.nodes.map((x) => ({ kind: x.kind, label: x.label, approval: x.needs_approval })), changes: v.changes }; }
+      try { const v = await viewVersion(a.dal, show.id); shown = { version: v.version, planText: v.plan.text, steps: v.diagram.nodes.map((x) => ({ kind: x.kind, label: x.label, approval: x.needs_approval, notes: x.notes })), changes: v.changes }; }
       catch (e) { problem = e instanceof AccountError ? e.message : t(c.lang, 'wf.notLive'); }
     }
     const back = live && vs.find((v) => v.status === 'retired' && v.version < live.version);
     workflows.push({ id: w.id, name: w.name, liveVersion: live?.version ?? null, practice: w.dry_run, problem, shown, versions: vs.map((v) => ({ version: v.version, status: v.status, by: by(v.created_by) })), rollbackTo: back?.version ?? null, draftVersionId: draft?.id ?? null });
   }
-  return { admin: a.role === 'admin', nodes, agents: [...AGENTS, 'observer' as const].map((k) => ({ key: agentKey(k), paused: paused.includes(k) })), workflows };
+  return { admin: a.role === 'admin', nodes, agents: [...AGENTS].map((k) => ({ key: agentKey(k), paused: paused.includes(k) })), workflows, team: a.role === 'admin' ? await recentTasks(a.dal) : [] };
 }
 
 // Business > Memory: every current item the person may see, narrowed by what they typed. Search is plain matching on the key, field and value.
@@ -99,18 +136,22 @@ async function memoryView(a: Actor, url: URL): Promise<MemoryView> {
   const get = (k: string) => url.searchParams.get(k) ?? '';
   const filter = { q: get('q').trim().slice(0, 200), type: get('type'), trust: get('trust'), tier: get('tier') };
   const q = filter.q.toLowerCase();
-  const items = (await listItems(a, { status: 'current' })).filter((i) =>
+  const archived = get('show') === 'archived';
+  const items = (await listItems(a, { status: archived ? 'retired' : 'current' })).filter((i) =>
     (!filter.type || i.type === filter.type) && (!filter.trust || i.trust_level === filter.trust) && (!filter.tier || i.risk_tier === filter.tier)
     && (!q || [i.entity_key, i.field, fmt(i.value)].join(' ').toLowerCase().includes(q)));
   const conflicts = [];
   for (const row of await a.dal.find<{ id: string; memory_item_id: string; other_item_id: string | null }>('inbox_items', { kind: 'conflict', status: 'open' })) {
-    const both = (await Promise.all([row.memory_item_id, row.other_item_id].map((id) => id ? listItems(a, { id }) : []))).flat();
+    const both = (await Promise.all([row.memory_item_id, row.other_item_id].map((id) => id ? listItems(a, { id }, 'all') : []))).flat();
     if (both.length === 2) conflicts.push({ id: row.id, items: both.map(itemView) });
   }
-  return { admin: a.role === 'admin', filter, conflicts, items: items.map(itemView) };
+  const org = await getOrganisation(a), access = ((org?.settings ?? {}) as { memory_approval?: MemoryAccess }).memory_approval ?? 'any_employee';
+  const admin = a.role === 'admin';
+  const privacy = admin ? { off: await switchedOff(a), rules: (await listRules(a)).filter((x) => x.active).map((x) => ({ id: x.id, rule: x.rule })) } : null;
+  return { admin, filter, conflicts, items: items.map(itemView), archived, tidyDays: await tidyAfterDays(a), memoryAccess: access, privacy };
 }
 
-async function settingsView(a: Actor, mfaSecret?: string): Promise<SettingsView> {
+async function settingsView(a: Actor, mfaSecret?: string, choosing?: { id: string; folders: string[] }, picking?: SettingsView['picking']): Promise<SettingsView> {
   const org = await getOrganisation(a);
   const s = (org?.settings ?? {}) as { memory_approval?: MemoryAccess; margin_threshold?: number | null; price_move_threshold?: number | null };
   const roles = new Map((await a.dal.find<{ profile_id: string; role: string }>('memberships')).map((m) => [m.profile_id, m.role]));
@@ -118,10 +159,14 @@ async function settingsView(a: Actor, mfaSecret?: string): Promise<SettingsView>
     admin: a.role === 'admin', mfaEnabled: a.mfaEnabled, mfaSecret, warning: await adminWarning(a.dal),
     members: (await a.dal.find<{ id: string; name: string; email: string; status: string }>('profiles')).map((p) => ({ ...p, role: roles.get(p.id) ?? 'employee', me: p.id === a.profileId })),
     memoryAccess: s.memory_approval ?? 'any_employee', margin: s.margin_threshold ?? null, priceMove: s.price_move_threshold ?? null,
-    languages: (org?.languages as string[] | undefined) ?? ['en'],
+    languages: (org?.languages as string[] | undefined) ?? ['en'], dailyLimit: await dailyLimit(a.dal), stages: await stageList(a), paymentsNeedCheck: await paymentsNeedCheck(a), sendingOn: await sendingOn(a),
     connections: await listConnections(a.dal),
     flags: await Promise.all(FLAGS.map(async (flag) => ({ flag, enabled: await isEnabled(a.dal, flag) }))), at: new Date(),
     onboarding: await onboardingSteps(a),
+    mailboxes: await listMailboxes(a.dal), choosing, workplace: await listWorkplace(a.dal), picking,
+    openWeb: (((await getOrganisation(a))?.settings ?? {}) as { open_web?: boolean }).open_web === true,
+    sites: (await listSites(a)).map((x) => ({ id: x.id, host: x.host, needs_person: x.needs_person, last_read_at: x.last_read_at, last_error: x.last_error })),
+    oauthReady: (['google', 'microsoft'] as const).filter((p) => process.env[`${p.toUpperCase()}_CLIENT_ID`] && process.env[`${p.toUpperCase()}_CLIENT_SECRET`] && process.env.OAUTH_REDIRECT_BASE_URL),
   };
 }
 
@@ -135,40 +180,142 @@ const num = (raw: string | null, c: Ctx) => {
 
 export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const { a, c, url } = r, p = url.pathname, id = (m: RegExpMatchArray | null) => m?.[1] ?? '';
-  const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|choose))?$`));
-  const page = async (tab: 'chat' | 'business' | 'memory' | 'operations' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
-    status, html: tab === 'operations' ? operationsPage(c, await operationsView(a, c)) : tab === 'memory' ? memoryPage(c, await memoryView(a, url), n) : tab === 'chat' ? chatPage(c, await chatView(a, thr?.[1] ?? null), n) : tab === 'business' ? businessPage(c, await businessView(a, c), n) : settingsPage(c, await settingsView(a), n),
+  const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|upload|stage|share|unshare|promote|job|note|pay|paycheck|do|doall|no|client|email|prepare))?$`));
+  const jobDone = p.match(new RegExp(`^/chat/t/(${UUID})/job/(${UUID})/done$`));
+  const page = async (tab: 'chat' | 'business' | 'memory' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
+    status, html: tab === 'memory' ? memoryPage(c, await memoryView(a, url), n) : tab === 'chat' ? chatPage(c, await chatView(a, thr?.[1] ?? null, p === '/chat/all', thr?.[2] === 'client'), n) : tab === 'business' ? businessPage(c, await businessView(a, c), await operationsView(a), n) : settingsPage(c, await settingsView(a), n),
   });
-  const tab = p.slice(1) as 'chat' | 'business' | 'memory' | 'operations' | 'settings';
-  if (!r.post && thr && !thr[2]) { try { return await page('chat', notice(r)); } catch (e) { if (e instanceof AccountError) return { to: '/chat' }; throw e; } }
+  const tab = p.slice(1) as 'chat' | 'business' | 'memory' | 'settings';
+  if (!r.post && p === '/operations') return { to: '/business' }; // Operations became part of Business
+  if (!r.post && thr && (!thr[2] || thr[2] === 'client')) { try { return await page('chat', notice(r)); } catch (e) { if (e instanceof AccountError) return { to: '/chat' }; throw e; } }
+  const jobUrl = p.match(new RegExp(`^/jobs/(${UUID})(?:/(update))?$`));
+  if (jobUrl) {
+    try {
+      if (r.post && jobUrl[2] === 'update') { await draftStatusUpdate(a, r.deps.writer, jobUrl[1]); return done(`/jobs/${jobUrl[1]}`, 'job.drafted'); }
+      if (!r.post) return { status: 200, html: jobPage(c, await jobView(a, jobUrl[1]), notice(r)) };
+    } catch (e) { if (e instanceof AccountError) return r.post ? { status: 400, html: jobPage(c, await jobView(a, jobUrl[1]), { error: e.message }) } : { to: '/chat' }; throw e; }
+  }
+  if (!r.post && p === '/chat/all') return page('chat', notice(r));
   if (!r.post && p === '/business/memory') return { to: '/memory' };
-  if (!r.post) return ['chat', 'business', 'memory', 'operations', 'settings'].includes(tab) ? page(tab, notice(r)) : undefined;
-  const home = (['chat', 'business', 'memory', 'settings'] as const).find((x) => p.startsWith(`/${x}/`));
-  if (!home) return undefined;
+  if (!r.post && p === '/settings/connect/oauth/callback') {
+    try {
+      if (url.searchParams.get('error')) throw new AccountError(t(c.lang, 'mail.oauthDenied'));
+      await finishConnectOAuth(a, url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '');
+      return done('/settings', 'connect.done');
+    } catch (e) { if (e instanceof AccountError) return page('settings', { error: e.message }, 400); throw e; }
+  }
+  if (!r.post && p === '/settings/mailboxes/oauth/callback') {
+    try {
+      const err = url.searchParams.get('error');
+      if (err) throw new AccountError(t(c.lang, 'mail.oauthDenied'));
+      await finishMailboxOAuth(a, url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '');
+      return done('/settings', 'mail.connected');
+    } catch (e) { if (e instanceof AccountError) return page('settings', { error: e.message }, 400); throw e; }
+  }
+  if (!r.post && p === '/settings/workplace/oauth/callback') {
+    try {
+      if (url.searchParams.get('error')) throw new AccountError(t(c.lang, 'mail.oauthDenied'));
+      await finishWorkplaceOAuth(a, url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '');
+      return done('/settings', 'wp.connected');
+    } catch (e) { if (e instanceof AccountError) return page('settings', { error: e.message }, 400); throw e; }
+  }
+  if (!r.post) return ['chat', 'business', 'memory', 'settings'].includes(tab) ? page(tab, notice(r)) : undefined;
+  const homeKey = (['chat', 'business', 'memory', 'operations', 'settings'] as const).find((x) => p.startsWith(`/${x}/`));
+  if (!homeKey) return undefined;
+  const home = homeKey === 'operations' ? 'business' : homeKey;
   try {
-    if (p === '/chat/new') { const f = await r.form(); return { to: `/chat/t/${await newThread(a, { title: f.get('title') ?? '', agent: f.get('agent') || null })}` }; }
-    if (thr?.[2] === 'send') { await send(a, r.deps, (await r.form()).get('text') ?? '', thr[1]); return { to: `/chat/t/${thr[1]}` }; }
-    if (thr?.[2] === 'choose') { await choose(a, r.deps, (await r.form()).get('agent') ?? '', thr[1]); return { to: `/chat/t/${thr[1]}` }; }
-    if (p === '/chat/send') { await send(a, r.deps, (await r.form()).get('text') ?? ''); return { to: '/chat' }; }
-    if (p === '/chat/choose') { await choose(a, r.deps, (await r.form()).get('agent') ?? ''); return { to: '/chat' }; }
-    if (p === '/chat/upload') {
+    if (jobDone) { await finishJob(a, jobDone[1], jobDone[2]); return { to: `/chat/t/${jobDone[1]}` }; }
+    if (thr?.[2] === 'do' || thr?.[2] === 'no') {
+      const f2 = await r.form(), approval = f2.get('approval') ?? '';
+      if (thr[2] === 'do') await doIt(a, thr[1], approval, r.deps.sender, f2.get('edited') ? { text: f2.get('edited')!, reason: f2.get('reason') ?? undefined } : undefined); else await notThis(a, thr[1], approval, f2.get('reason') ?? undefined);
+      return { to: `/chat/t/${thr[1]}` };
+    }
+    if (thr?.[2] === 'doall') { await doAll(a, thr[1], (await r.form()).get('approval') ?? '', r.deps.sender); return { to: `/chat/t/${thr[1]}` }; }
+    if (thr?.[2] === 'prepare') { await prepareMessage(a, thr[1], (await r.form()).get('kind') === 'reminder' ? 'reminder' : 'confirmation'); return { to: `/chat/t/${thr[1]}` }; }
+    if (thr?.[2] === 'email') { await setClientEmail(a, (await thread(a, thr[1])).client_id ?? '', (await r.form()).get('email') ?? ''); return { to: `/chat/t/${thr[1]}/client` }; }
+    if (thr?.[2] === 'job') { await addJob(a, thr[1], (await r.form()).get('title') ?? ''); return { to: `/chat/t/${thr[1]}/client` }; }
+    if (thr?.[2] === 'note') { await addNote(a, r.deps.jev, thr[1], (await r.form()).get('text') ?? ''); return done(`/chat/t/${thr[1]}/client`, 'client.noteSaved'); }
+    if (thr?.[2] === 'pay') {
+      const f = await r.form();
+      const amount = (f.get('amount') ?? '').trim();
+      await markPayment(a, thr[1], { received: f.get('received') === '1', amount: amount ? Number(amount) : undefined, currency: f.get('currency') ?? undefined, note: f.get('note') ?? undefined });
+      return { to: `/chat/t/${thr[1]}/client` };
+    }
+    if (thr?.[2] === 'paycheck') { const f = await r.form(); await checkPayment(a, thr[1], f.get('payment') ?? '', f.get('ok') === '1'); return { to: `/chat/t/${thr[1]}/client` }; }
+    if (thr?.[2] === 'promote') { await promoteNote(a, r.deps.jev, thr[1], (await r.form()).get('note') ?? ''); return done(`/chat/t/${thr[1]}/client`, 'client.noteShared'); }
+    if (thr?.[2] === 'stage' || thr?.[2] === 'share' || thr?.[2] === 'unshare') {
+      const cid = (await thread(a, thr[1])).client_id;
+      if (!cid) throw new AccountError(t(c.lang, 'client.notClient'));
+      const f = await r.form();
+      if (thr[2] === 'stage') await moveClient(a, cid, f.get('stage') ?? '');
+      else if (thr[2] === 'unshare') await unshareClient(a, cid, f.get('person') ?? '');
+      else await shareClient(a, cid, f.get('person') ?? '');
+      return done(`/chat/t/${thr[1]}/client`, thr[2] === 'stage' ? 'client.stageSaved' : thr[2] === 'unshare' ? 'client.unshared' : 'client.shared');
+    }
+    if (p === '/chat/start') { return { to: `/chat/t/${await startSession(a, r.deps, (await r.form()).get('text') ?? '')}` }; }
+    if (thr?.[2] === 'send') {
+      // The box at the bottom sends text, a file, or both. A plain form post (no file) works too.
+      const fd = (r.req.headers['content-type'] ?? '').startsWith('multipart/') ? await upload(r) : await r.form();
+      const file = fd.get('file'), picks = fd.getAll('pick').map(String);
+      const text = (picks.length ? `${String(fd.get('q') ?? '').trim()}${fd.get('q') ? ' ' : ''}${picks.join(', ')}` : String(fd.get('text') ?? '')).trim().slice(0, 4000); // ticked choices from a helper's question
+      const hasFile = file instanceof File && !!file.name;
+      if (hasFile) {
+        await uploadDocument(a, r.storage, r.deps.jev, { filename: basename(file.name), bytes: Buffer.from(await file.arrayBuffer()) });
+        if (r.deps.assist) void processPending(a, r.storage, r.deps.assist).catch(() => undefined);
+      }
+      if (text || !hasFile) await send(a, r.deps, text, thr[1]);
+      return hasFile ? done(`/chat/t/${thr[1]}`, 'chat.fileReceived') : { to: `/chat/t/${thr[1]}` };
+    }
+    if (thr?.[2] === 'upload') {
       const file = (await upload(r)).get('file');
       if (!(file instanceof File) || !file.name) throw new AccountError(t(c.lang, 'chat.noFile'));
       const u = await uploadDocument(a, r.storage, r.deps.jev, { filename: basename(file.name), bytes: Buffer.from(await file.arrayBuffer()) });
-      const item = (await listItems(a, { id: u.id }))[0];
-      return page('chat', { ok: t(c.lang, u.duplicate ? 'chat.uploadedAgain' : 'chat.uploaded', { name: file.name, trust: t(c.lang, `trust.${item.trust_level}`) }) });
+      // The original is safe already. Reading it (and retrying anything that failed before) happens in the background.
+      if (r.deps.assist) void processPending(a, r.storage, r.deps.assist).catch(() => undefined);
+      return page('chat', { ok: t(c.lang, u.duplicate ? 'chat.uploadedAgain' : 'chat.received', { name: file.name }) }); // the same words whatever the privacy check decided
     }
-    if (p === '/business/setup') { await firstRun(a, (await r.form()).get('prompt') ?? ''); return done('/business', 'diagram.made'); }
+    if (p === '/memory/privacy/categories') {
+      await requireAdmin(a);
+      const on = (await r.form()).getAll('on');
+      await setCategories(a, Object.keys(SWITCHABLE).filter((k) => !on.includes(k)));
+      await rescan(a, r.deps.jev);
+      return done('/memory', 'priv.saved');
+    }
+    if (p === '/memory/privacy/rules') { await addRule(a, (await r.form()).get('rule') ?? ''); await rescan(a, r.deps.jev); return done('/memory', 'priv.ruleAdded'); }
+    const rm = p.match(new RegExp(`^/memory/privacy/rules/(${UUID})/remove$`));
+    if (rm) { await removeRule(a, rm[1]); return done('/memory', 'priv.ruleRemoved'); }
+    if (p === '/business/setup') {
+      let said = ((await r.form()).get('prompt') ?? '').trim();
+      if (!said) { const d = await buildDigest(a.dal); said = d.messages ? `This is what comes in:\n${digestText(d)}` : 'Set up from my work mail.'; } // nobody has to type it
+      await firstRun(a, said);
+      return done('/business', 'diagram.made');
+    }
     let m = p.match(/^\/business\/agents\/(\w+)\/(pause|resume)$/);
     if (m) {
-      const key = m[1] === 'service' ? 'customer_service' : m[1];
+      const key = m[1];
       if (!pausable(key)) throw new AccountError('unknown agent');
       await setAgentPaused(a, key, m[2] === 'pause');
       return done('/business', m[2] === 'pause' ? 'agents.nowPaused' : 'agents.nowOn', key);
     }
-    m = p.match(new RegExp(`^/memory/(${UUID})/(verify|correct)$`));
+    if (p === '/memory/tidy') {
+      await requireAdmin(a);
+      const raw = ((await r.form()).get('days') ?? '').trim();
+      try {
+        await setTidyAfterDays(a, raw ? Number(raw) : null);
+        await proposeTidyUp(a);
+      } catch (e) { if (e instanceof AccountError) return page('memory', { error: e.message }, 400); throw e; }
+      return done('/memory', 'mem.tidied');
+    }
+    m = p.match(new RegExp(`^/memory/(${UUID})/(verify|correct|archive|restore)$`));
     if (m) {
       try {
+        if (m[2] === 'restore') { await restoreItem(a, id(m)); return done('/memory', 'mem.restored'); }
+        if (m[2] === 'archive') {
+          const [doc] = await listItems(a, { id: id(m), type: 'document' });
+          if (!doc?.document_id) throw new AccountError('Only a document can be archived here.');
+          await archiveDocument(a, doc.document_id);
+          return done('/memory', 'mem.archived');
+        }
         if (m[2] === 'verify') { await verifyDocument(a, id(m)); return done('/memory', 'mem.verified'); }
         const f = await r.form(), raw = (f.get('value') ?? '').trim(), reason = f.get('reason') as Reason;
         if (!raw) throw new AccountError(t(c.lang, 'mem.needValue'));
@@ -181,20 +328,37 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     }
     m = p.match(new RegExp(`^/business/workflows/(${UUID})/rollback$`));
     if (m) { await rollback(a, id(m)); return done('/business', 'wf.rolledBack'); }
+    m = p.match(new RegExp(`^/business/workflows/(${UUID})/(real|practice)$`));
+    if (m) { await setDryRun(a, id(m), m[2] === 'practice'); return done('/business', m[2] === 'real' ? 'wf.nowReal' : 'wf.nowPractice'); }
     m = p.match(new RegExp(`^/business/workflows/(${UUID})/activate$`));
     if (m) {
       const version = (await r.form()).get('version') ?? '';
       if (!(await a.dal.find('workflow_versions', { id: version, workflow_id: id(m) })).length) throw new AccountError('no such version');
-      await requestWorkflowActivation(a, version);
-      return done('/business', 'wf.asked');
+      await approve(a, await requestWorkflowActivation(a, version)); // the admin's one tap is the approval; both steps are audited
+      return done('/business', 'wf.turnedOn');
     }
     if (p === '/settings/mfa/start') return { status: 200, html: settingsPage(c, await settingsView(a, await startMfa(a))) };
     if (p === '/settings/mfa/confirm') { await confirmMfa(a, ((await r.form()).get('code') ?? '').trim()); return done('/settings', 'mfa.enabled'); }
     if (p === '/settings/offer/accept') { await acceptRoleOffer(a); return { to: '/inbox?ok=members.offerAccepted' }; }
+    if (p === '/settings/stages') { await setStages(a, ((await r.form()).get('stages') ?? '').split(/\r?\n/)); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/sending') { await setSending(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/payments') { await setPaymentsNeedCheck(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/limit') { await setDailyLimit(a, Number((await r.form()).get('limit'))); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/openweb') { await setOpenWeb(a, (await r.form()).get('on') === 'yes'); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/sites/add') { await addSite(a, (await r.form()).get('host') ?? ''); return done('/settings', 'sites.added'); }
+    const rs = p.match(new RegExp(`^/settings/sites/(${UUID})/remove$`));
+    if (rs) { await removeSite(a, rs[1]); return done('/settings', 'sites.removed'); }
     if (p === '/settings/invite') {
       const f = await r.form(), email = (f.get('email') ?? '').trim(), role = f.get('role');
       if (role !== 'admin' && role !== 'employee') throw new AccountError('Choose a role.');
-      return { status: 200, html: inviteDonePage(c, email, await invite(a, email, role)) };
+      const token = await invite(a, email, role), base = (process.env.OAUTH_REDIRECT_BASE_URL ?? `http://${r.req.headers.host ?? 'localhost'}`).replace(/\/$/, '');
+      const link = `${base}/join?code=${encodeURIComponent(token)}`;
+      let emailed = false;
+      if (r.deps.sender) { // the admin named this person; if a mail server is set, the link is sent as well as shown
+        try { await r.deps.sender.send({ to: email, subject: 'You are invited to join your team', text: `You have been invited to join your team.\nOpen this link to choose a password. It works once and expires in 72 hours:\n${link}` }); emailed = true; await appendAudit(a.dal, { actor: a.profileId, action: 'invitation.emailed', entity: `profile:${a.profileId}`, after: { to_domain: email.split('@')[1] ?? '' } }); }
+        catch { /* the link is still shown below */ }
+      }
+      return { status: 200, html: inviteDonePage(c, email, link, emailed) };
     }
     m = p.match(new RegExp(`^/settings/members/(${UUID})/(role|suspend|reinstate)$`));
     if (m) {
@@ -206,7 +370,71 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     }
     m = p.match(new RegExp(`^/settings/connections/(${UUID})/revoke$`));
     if (m) { await revoke(a, id(m)); return done('/settings', 'conn.revoked'); }
-    if (p === '/settings/approval') { await setMemoryApprovalAccess(a, (await r.form()).get('access') as MemoryAccess); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/connect/oauth/start') {
+      try {
+        const f = await r.form(), provider = f.get('provider') ?? '';
+        if (!isOAuthProvider(provider)) throw new AccountError(t(c.lang, 'mail.noOauth'));
+        return { to: await startConnectOAuth(a, provider, (f.get('username') ?? '').trim()) };
+      } catch (e) { if (e instanceof AccountError) return page('settings', { error: e.message }, 400); throw e; }
+    }
+    if (p.startsWith('/settings/mailboxes/')) {
+      try {
+        const mail = (): MailDeps => {
+          if (!r.deps.assist) throw new AccountError(t(c.lang, 'mail.noAssist'));
+          return { st: r.storage, assist: r.deps.assist, router: pendingRouter, jev: r.deps.jev, drafter: r.deps.drafter, writer: r.deps.writer };
+        };
+        if (p === '/settings/mailboxes/connect') {
+          const f = await r.form();
+          await connectMailbox(a, { host: f.get('host') ?? '', port: Number(f.get('port') || 993), username: (f.get('username') ?? '').trim(), password: f.get('password') ?? '' });
+          return done('/settings', 'mail.connected');
+        }
+        if (p === '/settings/mailboxes/oauth/start') {
+          const f = await r.form(), provider = f.get('provider') ?? '';
+          if (!isOAuthProvider(provider)) throw new AccountError(t(c.lang, 'mail.noOauth'));
+          return { to: await startOAuth(a, provider, (f.get('username') ?? '').trim()) };
+        }
+        m = p.match(new RegExp(`^/settings/mailboxes/(${UUID})/(folders/load|folders/save|pull|older)$`));
+        if (m?.[2] === 'folders/load') return { status: 200, html: settingsPage(c, await settingsView(a, undefined, { id: id(m), folders: await availableFolders(a, id(m), mail()) })) };
+        if (m?.[2] === 'folders/save') { const f = await r.form(); await setFolders(a, id(m), f.getAll('folder')); await setSentFolders(a, id(m), f.getAll('sent')); return done('/settings', 'mail.foldersSaved'); }
+        if (m?.[2] === 'older') {
+          const res = await pullOlder(a, id(m), (await r.form()).get('q') ?? '', mail());
+          return page('settings', { ok: t(c.lang, 'mail.olderDone', { found: String(res.found), n: String(res.imported) }) });
+        }
+        if (m?.[2] === 'pull') {
+          await requireAdmin(a);
+          const res = await pullMailbox(a.dal, id(m), mail());
+          return page('settings', res.error ? { error: t(c.lang, 'mail.pullProblem', { error: res.error }) } : { ok: t(c.lang, 'mail.pulled', { n: String(res.imported) }) });
+        }
+      } catch (e) { if (e instanceof AccountError) return page('settings', { error: e.message }, 400); throw e; }
+    }
+    if (p.startsWith('/settings/workplace/')) {
+      try {
+        const files = (): FilesDeps => {
+          if (!r.deps.assist) throw new AccountError(t(c.lang, 'mail.noAssist'));
+          return { st: r.storage, assist: r.deps.assist, router: pendingRouter, jev: r.deps.jev };
+        };
+        if (p === '/settings/workplace/oauth/start') {
+          const f = await r.form(), provider = f.get('provider') ?? '';
+          if (!isOAuthProvider(provider)) throw new AccountError(t(c.lang, 'mail.noOauth'));
+          return { to: await startWorkplaceOAuth(a, provider, (f.get('username') ?? '').trim(), f.get('write') === '1') };
+        }
+        m = p.match(new RegExp(`^/settings/workplace/(${UUID})/(choose|picks|add|sync)$`));
+        if (m?.[2] === 'choose') { const got = await browse(a, id(m), {}); return { status: 200, html: settingsPage(c, await settingsView(a, undefined, undefined, { id: id(m), files: got.files.map((f) => ({ id: f.id, name: f.name, folder: f.folder })), calendars: got.calendars, suggested: got.suggested })) }; }
+        if (m?.[2] === 'picks') {
+          type P = { id: string; name: string; kind: 'file' | 'folder' };
+          const f = await r.form(), parse = (k: string) => f.getAll(k).map((x): P | null => { try { return JSON.parse(x) as P; } catch { return null; } }).filter((x): x is P => !!x?.id);
+          await setPicks(a, id(m), { files: parse('file'), calendars: parse('calendar') });
+          return done('/settings', 'wp.picksSaved');
+        }
+        if (m?.[2] === 'add') { await pickById(a, id(m), {}, (await r.form()).get('link') ?? ''); return done('/settings', 'wp.picksSaved'); }
+        if (m?.[2] === 'sync') {
+          await requireAdmin(a);
+          const res = await syncAccount(a.dal, id(m), files());
+          return page('settings', res.error ? { error: t(c.lang, 'wp.syncProblem', { error: res.error }) } : { ok: [t(c.lang, 'wp.synced', { files: String(res.files), unchanged: String(res.unchanged), events: String(res.events) }), res.skipped.length ? t(c.lang, 'wp.syncSkipped', { skipped: res.skipped.join('; ') }) : ''].filter(Boolean).join(' ') });
+        }
+      } catch (e) { if (e instanceof AccountError) return page('settings', { error: e.message }, 400); throw e; }
+    }
+    if (p === '/settings/approval') { await setMemoryApprovalAccess(a, (await r.form()).get('access') as MemoryAccess); return done('/memory', 'settings.saved'); }
     if (p === '/settings/thresholds') {
       const f = await r.form(), cur = await settingsView(a);
       const [margin, move] = [num(f.get('margin'), c), num(f.get('move'), c)];
@@ -231,8 +459,8 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
 export const openOffer = async (a: Actor) =>
   (await a.dal.find<{ accepted_at: unknown; expires_at: Date }>('role_offers', { profile_id: a.profileId })).some((o) => !o.accepted_at && new Date(o.expires_at) > new Date());
 
-export interface MemoryCard { id: string; kind: string; change: string; before: string; after: string; source: string | null; needsTier: boolean; keepIds: [string, string] | null }
-type Row = { id: string; kind: string; memory_item_id: string; other_item_id: string | null; detail: { change?: string; before?: unknown; after?: unknown; source?: string; risk_tier?: string | null } };
+export interface MemoryCard { id: string; kind: string; change: string; before: string; after: string; source: string | null; needsTier: boolean; keepIds: [string, string] | null; routine: boolean }
+type Row = { id: string; kind: string; memory_item_id: string | null; other_item_id: string | null; detail: { change?: string; before?: unknown; after?: unknown; source?: string; risk_tier?: string | null } };
 
 // The same rules as the service functions: an employee sees these only if an admin allows it, only for items they may see,
 // and never for an item they added themselves. Acting is still checked again by the service function.
@@ -241,15 +469,39 @@ export async function memoryInbox(a: Actor): Promise<MemoryCard[]> {
   const access = (((await getOrganisation(a))?.settings ?? {}) as { memory_approval?: MemoryAccess }).memory_approval;
   const out: MemoryCard[] = [];
   for (const r of rows) {
-    const [item] = await listItems(a, { id: r.memory_item_id });
-    if (!item || (a.role !== 'admin' && (access === 'admin_only' || (r.kind !== 'affected_by_correction' && item.author === a.profileId)))) continue;
+    if (!r.memory_item_id) continue; // the Session 13C cards are drawn by workInbox
+    const [item] = await listItems(a, { id: r.memory_item_id }, 'all');
+    if (!item || (r.kind === 'tidy_up' && a.role !== 'admin') || (a.role !== 'admin' && (access === 'admin_only' || (r.kind !== 'affected_by_correction' && item.author === a.profileId)))) continue;
     const d = r.detail;
     out.push({
       id: r.id, kind: r.kind, change: d.change ?? '', before: fmt(d.before), after: fmt(d.after), source: d.source ? sourceLink(d.source) : null,
-      needsTier: r.kind === 'memory_approval' && !item.risk_tier, keepIds: r.kind === 'conflict' && r.other_item_id ? [r.memory_item_id, r.other_item_id] : null,
+      routine: r.kind === 'memory_approval' && item.risk_tier === 'general', needsTier: r.kind === 'memory_approval' && !item.risk_tier, keepIds: r.kind === 'conflict' && r.other_item_id ? [r.memory_item_id, r.other_item_id] : null,
     });
   }
   return out;
+}
+
+// One tap on a Session 13C card. The kind of card decides what the answer means.
+export async function workAct(a: Actor, id: string, answer: string, f: URLSearchParams = new URLSearchParams()): Promise<void> {
+  const [row] = await a.dal.find<{ kind: string }>('inbox_items', { id });
+  if (row?.kind === 'step_question') await answerStep(a, id, answer, f.getAll('change'));
+  else if (row?.kind === 'shadow_difference') await answerShadow(a, id, answer);
+  else if (row?.kind === 'done_by_hand') await answerByHand(a, id, answer);
+  else throw new AccountError('unknown action');
+}
+
+export const tidyAllAct = (a: Actor, action: 'archive' | 'keep') => tidyAll(a, action);
+export const approveRoutineAct = (a: Actor) => approveAllGeneral(a);
+export const approveSelectedAct = (a: Actor, ids: string[]) => approveSelected(a, ids);
+
+// One tap on a task (Session 13D). "done" takes a note and/or a file; "override" is the admin's skip or finish-without-proof, with a reason.
+export async function taskAct(a: Actor, st: Storage, req: IncomingMessage, id: string, verb: string, form: () => Promise<URLSearchParams>): Promise<void> {
+  if (verb === 'done') {
+    const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': req.headers['content-type'] ?? '' }, body: Readable.toWeb(req) as ReadableStream, duplex: 'half' } as RequestInit).formData();
+    const file = fd.get('file');
+    await completeTask(a, st, id, { text: String(fd.get('note') ?? ''), file: file instanceof File && file.name ? { filename: basename(file.name), bytes: Buffer.from(await file.arrayBuffer()) } : undefined });
+  } else if (verb === 'candidate') await answerCandidate(a, id, (await form()).get('answer') === 'yes');
+  else { const f = await form(); await overrideTask(a, id, f.get('reason') ?? '', f.get('how') === 'skipped' ? 'skipped' : 'done'); }
 }
 
 export async function memoryAct(a: Actor, id: string, verb: string, f: URLSearchParams): Promise<void> {
@@ -257,6 +509,7 @@ export async function memoryAct(a: Actor, id: string, verb: string, f: URLSearch
   if (verb === 'approve') await approveItem(a, id, tier);
   else if (verb === 'reject') await rejectItem(a, id, f.get('note')?.trim() || undefined);
   else if (verb === 'keep') await resolveConflict(a, id, f.get('keep') ?? '', tier);
+  else if (verb === 'archive' || verb === 'keepit') await tidyDecide(a, id, verb === 'archive' ? 'archive' : 'keep');
   else if (verb === 'affected') {
     const action = f.get('action');
     if (action !== 'requote' && action !== 'resend' && action !== 'no_action') throw new AccountError('Choose what should happen.');

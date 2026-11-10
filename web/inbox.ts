@@ -1,4 +1,5 @@
 import type { ApprovalRow } from '../approvals/approvals.ts';
+import type { TenantDal } from '../tenancy/dal.ts';
 import { JEV_CONFIG } from '../decisions/jev.ts';
 
 // Money at risk (proposed rule, to be confirmed): the change in margin shown on the card, else the
@@ -19,6 +20,26 @@ export function moneyAtRisk(ap: Pick<ApprovalRow, 'proposal'>): number | null {
 
 // One summary line: the first sentence of the plain-English change.
 export const summaryLine = (change: string) => (change.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? change).trim();
+
+// One tap for many (the laziness rule): a plain record change with no money, nothing sent to anyone, and Jev confident.
+// Everything else stays one by one. The server checks this again for each item; the page only offers the button.
+const BULK_STEPS = ['update_record', 'log', 'lookup', 'compare', 'compute', 'extract'];
+export const bulkSafe = (ap: ApprovalRow) => ap.kind === 'change' && BULK_STEPS.includes(ap.step_type ?? '') && moneyAtRisk(ap) === null
+  && !JSON.stringify(ap.proposal.after ?? '').includes('currency') && confidenceBand(ap.proposal.confidence.score) === 'high';
+
+// "While you were away": counts of things the platform itself recorded in the last day. Nothing here is estimated.
+const AWAY: [string, string][] = [['mailbox.message_ingested', 'inbox.away.mail'], ['memory.auto_accepted', 'inbox.away.memory'], ['quote.drafted', 'inbox.away.quotes']];
+export async function awayLines(dal: TenantDal, now = new Date()): Promise<{ key: string; n: number }[]> {
+  const got = await dal.countActions(AWAY.map(([a]) => a), new Date(now.getTime() - 24 * 3_600_000));
+  return AWAY.filter(([a]) => got[a]).map(([a, key]) => ({ key, n: got[a] }));
+}
+
+// The one thing an admin does next to get going (laziness: the app leads, so nobody hunts through Settings). Where each step is done.
+const NEXT_AT: Record<string, string> = { mailbox: '/settings', invites: '/settings', workflow: '/business' };
+export function nextStep(steps: { step: string; done: boolean }[]): { step: string; at: string; done: number; of: number } | undefined {
+  const todo = steps.find((s) => !s.done && NEXT_AT[s.step]);
+  return todo && { step: todo.step, at: NEXT_AT[todo.step], done: steps.filter((s) => s.done).length, of: steps.length };
+}
 
 export const agentKey = (createdBy: string) => createdBy.startsWith('agent:') ? createdBy.slice(6) : null;
 

@@ -37,9 +37,9 @@ export async function ownerView(a: Actor, now = new Date()): Promise<OwnerView |
   const [names, threads] = await Promise.all([a.dal.find<{ id: string; name: string }>('counterparties', { type: 'client' }), a.dal.find<{ id: string; client_id: string | null }>('chat_threads')]);
   const links = (ids: string[]) => [...new Set(ids)].slice(0, 5).flatMap((id) => { const th = threads.find((x) => x.client_id === id); const n = names.find((x) => x.id === id); return th && n ? [{ name: n.name, href: `/chat/t/${th.id}/client` }] : []; });
 
-  const open = clients.filter((c) => (c.stage ?? stages[0]) !== last && c.stage !== LOST);
+  const live = clients.filter((c) => (c.stage ?? stages[0]) !== last && c.stage !== LOST);
   const backlog = stages.filter((s) => s !== last).map((s) => {
-    const mine = open.filter((c) => (c.stage ?? stages[0]) === s);
+    const mine = live.filter((c) => (c.stage ?? stages[0]) === s);
     return { stage: s, n: mine.length, old: mine.filter((c) => created.has(c.id) && now.getTime() - created.get(c.id)! > OLD_AFTER_DAYS * DAY).length };
   });
 
@@ -49,7 +49,18 @@ export async function ownerView(a: Actor, now = new Date()): Promise<OwnerView |
   // An ended price used on purpose is an exception for as long as that quote is live (a rejected quote drops out, so it disappears once resolved).
   const liveQuote = new Map(quotes.map((q) => [`quote:${q.id}`, q.client_id]));
   const endedQuotes = audit.filter((e) => e.action === 'quote.drafted' && liveQuote.has(e.entity) && ((e.after as { ended_prices_accepted?: string[] } | null)?.ended_prices_accepted?.length ?? 0) > 0).map((e) => liveQuote.get(e.entity)!);
+  // Anything unlike the usual workflow needs a person (founder, 10 Nov 2026): an order check that did not match, a difference between the
+  // workflow and what people did, and above all a question nobody has answered. An open question older than OLD_AFTER_DAYS is counted again as old.
+  const mismatches = (await a.dal.find<{ status: string }>('approvals', { step: 'confirmation_compare' })).filter((x) => x.status === 'pending' || x.status === 'escalated').length;
+  const open = await a.dal.find<{ kind: string; created_at: Date | string }>('inbox_items', { status: 'open' });
+  const questions = open.filter((i) => ['step_question', 'job_question', 'done_by_hand'].includes(i.kind));
+  const oldQuestions = questions.filter((i) => now.getTime() - new Date(i.created_at).getTime() > OLD_AFTER_DAYS * DAY).length;
+  const differences = open.filter((i) => i.kind === 'shadow_difference').length;
   const exceptions = [
+    { key: 'owner.exc.questions', n: questions.length, source: 'owner.src.inbox', clients: [] },
+    { key: 'owner.exc.oldQuestions', n: oldQuestions, source: 'owner.src.inbox', clients: [] },
+    { key: 'owner.exc.mismatch', n: mismatches, source: 'owner.src.orders', clients: [] },
+    { key: 'owner.exc.differences', n: differences, source: 'owner.src.inbox', clients: [] },
     { key: 'owner.exc.escalated', n: escalated, source: 'owner.src.approvals', clients: [] },
     { key: 'owner.exc.overdue', n: overdue, source: 'owner.src.tasks', clients: [] },
     { key: 'owner.exc.payments', n: unchecked.length, source: 'owner.src.payments', clients: links(unchecked.map((p) => p.counterparty_id)) },
