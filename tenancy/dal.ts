@@ -43,6 +43,7 @@ const TABLES: Record<string, string[]> = {
   strategy_nodes: ['id', 'kind', 'origin', 'label', 'status', 'workflow_id', 'evidence', 'grounding', 'links', 'draft'],
   chat_messages: ['id', 'role', 'author', 'content', 'label', 'node_id', 'agent', 'thread_id', 'approval_id'],
   meeting_actions: ['id', 'thread_id', 'document_id', 'task', 'owner_said', 'owner_profile_id', 'due_said', 'due_on', 'source_lines', 'status', 'created_at', 'done_at', 'done_by'],
+  document_chunks: ['id', 'document_id', 'seq', 'first_line', 'body'],
   chat_summaries: ['id', 'thread_id', 'upto_seq', 'content', 'tokens_before', 'tokens_after', 'auto', 'calls', 'created_at'],
   chat_threads: ['id', 'title', 'agent', 'client_id', 'workflow_id', 'created_by'],
   agent_tasks: ['id', 'thread_id', 'agent', 'goal', 'parent_id', 'status', 'context', 'transcript', 'result', 'turns', 'model_calls', 'tools_used', 'node_id', 'created_by', 'finished_at'],
@@ -135,6 +136,30 @@ export class TenantDal {
       [this.tenantId, ...vals],
     );
     wrote(this.tenantId, table);
+  }
+
+  // Ranked full-text search. `terms` are plain lower-case words (already cleaned by agents/retrieval.ts); they are joined with OR and every
+  // one is quoted, so nothing in them can be read as search syntax. The tenant is always in the query.
+  private query(terms: string[]): string { return terms.map((t) => `'${t.replace(/[^a-z0-9_-]/g, '')}'`).filter((t) => t.length > 2).join(' | '); }
+  async searchChunks(terms: string[], limit = 10): Promise<{ document_id: string; seq: number; first_line: number; body: string; rank: number }[]> {
+    const q = this.query(terms);
+    if (!q) return [];
+    const r = await this.db.query<{ document_id: string; seq: number; first_line: number; body: string; rank: number }>(
+      "SELECT document_id, seq, first_line, body, ts_rank_cd(tsv, query) AS rank FROM document_chunks, to_tsquery('simple', $2) query WHERE tenant_id = $1 AND tsv @@ query ORDER BY rank DESC, seq LIMIT $3", [this.tenantId, q, limit]);
+    return r.rows;
+  }
+  async searchMemoryIds(terms: string[], limit = 30): Promise<{ id: string; rank: number }[]> {
+    const q = this.query(terms);
+    if (!q) return [];
+    const r = await this.db.query<{ id: string; rank: number }>(
+      "SELECT id, ts_rank_cd(v, query) AS rank FROM (SELECT id, to_tsvector('simple', coalesce(entity_key, '') || ' ' || coalesce(field, '') || ' ' || coalesce(value::text, '')) AS v FROM memory_items WHERE tenant_id = $1 AND status = 'current') m, to_tsquery('simple', $2) query WHERE v @@ query ORDER BY rank DESC LIMIT $3", [this.tenantId, q, limit]);
+    return r.rows;
+  }
+  // Stored documents that have text to search but no pieces yet (older ones, or ones whose indexing was interrupted).
+  async unindexedDocuments(limit = 5): Promise<{ id: string; type: string; file_path: string; filename: string | null }[]> {
+    const r = await this.db.query<{ id: string; type: string; file_path: string; filename: string | null }>(
+      "SELECT id, type, file_path, filename FROM source_documents d WHERE tenant_id = $1 AND type IN ('text', 'eml', 'xlsx') AND processing <> 'duplicate' AND NOT EXISTS (SELECT 1 FROM document_chunks c WHERE c.tenant_id = d.tenant_id AND c.document_id = d.id) ORDER BY received_at DESC LIMIT $2", [this.tenantId, limit]);
+    return r.rows;
   }
 
   // The chat list in one query: for each chat, when it last changed and which helpers took part (not every message of every chat).

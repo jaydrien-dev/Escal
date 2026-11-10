@@ -6,6 +6,7 @@ import { appendAudit } from '../audit/audit.ts';
 import { refuseRealData } from '../config/stage.ts';
 import type { Storage } from '../extraction/extract.ts';
 import { parseEml } from './eml.ts';
+import { indexDocument } from './chunks.ts';
 
 // 'opaque' is anything we cannot read yet. It is stored like the rest, never refused.
 export type DocType = 'eml' | 'pdf' | 'xlsx' | 'image' | 'text' | 'opaque';
@@ -67,6 +68,7 @@ export async function ingest(a: Actor, st: Storage, input: { filename: string; b
     entity: `source_document:${row.id}`, after: { type, filename: input.filename, content_hash: hash, duplicate_of: nearDuplicateOf ?? null }, source: `source_document:${row.id}`,
   });
   const out: Ingested = { id: row.id, type, duplicate, nearDuplicateOf, attachments: [], skipped: [] };
+  if (!duplicate && type !== 'opaque') await indexDocument(a, st, { id: row.id, type, file_path: `${a.dal.tenantId}/${hash}${extname(input.filename).toLowerCase()}` });
   if (type === 'eml' && !duplicate) { // attachments are stored even when the email is a near-duplicate: the bytes are what counts
     for (const att of parseEml(input.bytes).attachments) {
       try { out.attachments.push(await ingest(a, st, { filename: att.filename, bytes: att.bytes }, row.id)); }

@@ -328,6 +328,16 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
     name: 'an index for the messages of one chat, 11 Nov 2026',
     sql: `CREATE INDEX IF NOT EXISTS chat_messages_by_thread ON chat_messages (tenant_id, thread_id, seq);`,
   },
+  {
+    name: 'searchable document text, 11 Nov 2026',
+    sql: `
+      CREATE TABLE IF NOT EXISTS document_chunks (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), document_id uuid NOT NULL, seq integer NOT NULL, first_line integer NOT NULL,
+        body text NOT NULL CHECK (body <> ''), tsv tsvector GENERATED ALWAYS AS (to_tsvector('simple', body)) STORED,
+        UNIQUE (tenant_id, document_id, seq), FOREIGN KEY (tenant_id, document_id) REFERENCES source_documents(tenant_id, id));
+      CREATE INDEX IF NOT EXISTS document_chunks_search ON document_chunks USING GIN (tsv);
+      GRANT SELECT, INSERT ON document_chunks TO escal_app;`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

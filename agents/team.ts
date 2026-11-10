@@ -25,7 +25,8 @@ import { guardClaims, HONEST } from './writer.ts';
 // The model is the one in LLM_MODEL for all of them (model routing by difficulty is still proposed, D26): what differs is the job, the tools and the context.
 // readPage is handed in by the server, so nothing in this folder imports a connector: a helper can read a public page only through it.
 export type PageReader = (a: Actor, site: string, path: string, open: boolean) => Promise<{ status: 'read'; documentId: string; text: string } | { status: 'needs_person'; reason: string }>;
-export interface TeamDeps { brain: Brain; st: Storage; jev: Jev; readPage?: PageReader; contextWindow?: number }
+// chatTools: helpers answer in a chat with a context pack and tools (agents/chatloop.ts). Off unless a server turns it on, so a test with a scripted brain is not surprised.
+export interface TeamDeps { brain: Brain; st: Storage; jev: Jev; readPage?: PageReader; contextWindow?: number; chatTools?: boolean }
 interface TaskRow {
   id: string; thread_id: string | null; agent: string; goal: string; parent_id: string | null; status: 'queued' | 'running' | 'done' | 'failed' | 'stopped'; context: string | null;
   result: { summary: string; evidence: { ref: string; note: string }[]; notes?: string[] } | null; turns: number; model_calls: number; tools_used: Record<string, number>; node_id: string | null; created_by: string;

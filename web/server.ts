@@ -81,7 +81,7 @@ const pageHeaders = (html: string, base: Record<string, string | string[]>) => {
 // The real services. Each fails politely when its key is missing (a person then decides).
 const realDeps = (storage: Storage): ChatDeps => {
   const jev = defaultJev();
-  return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, clientReader: llmClientReader, ask: llmAsk, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }) } };
+  return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, clientReader: llmClientReader, ask: llmAsk, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { chatTools: true, brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }) } };
 };
 export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = realDeps(storage)) {
   // Every page that carries one of the known scripts gets exactly that script allowed by its hash, whichever route sent it (an error page keeps the live updates too).

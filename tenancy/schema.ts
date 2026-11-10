@@ -997,6 +997,21 @@ CREATE TABLE meeting_actions (
 GRANT SELECT, INSERT ON meeting_actions TO escal_app;
 GRANT UPDATE (owner_profile_id, due_on, status, done_at, done_by) ON meeting_actions TO escal_app;
 CREATE INDEX chat_messages_by_thread ON chat_messages (tenant_id, thread_id, seq);
+-- The text of every stored document in pieces, for ranked full-text search (founder, 11 Nov 2026: top-tier context). Derived data: the original file is
+-- the record, this only lets a helper find the right passage. Never changed, only added to.
+CREATE TABLE document_chunks (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  document_id uuid NOT NULL,
+  seq integer NOT NULL,
+  first_line integer NOT NULL,
+  body text NOT NULL CHECK (body <> ''),
+  tsv tsvector GENERATED ALWAYS AS (to_tsvector('simple', body)) STORED,
+  UNIQUE (tenant_id, document_id, seq),
+  FOREIGN KEY (tenant_id, document_id) REFERENCES source_documents(tenant_id, id)
+);
+CREATE INDEX document_chunks_search ON document_chunks USING GIN (tsv);
+GRANT SELECT, INSERT ON document_chunks TO escal_app;
 GRANT SELECT, INSERT ON chat_messages, chat_threads, chat_summaries TO escal_app;
 GRANT UPDATE (tokens_after) ON chat_summaries TO escal_app;
 GRANT UPDATE (workflow_id, client_id, title) ON chat_threads TO escal_app;

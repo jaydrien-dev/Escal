@@ -2,6 +2,8 @@ import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { listCurrent, type Item } from '../memory/memory.ts';
 import { brief } from './brief.ts';
 import { lessonsBrief } from './lessons.ts';
+import { answerWithTools } from './chatloop.ts';
+import { appendAudit } from '../audit/audit.ts';
 import { writeChecked, type Checked } from './checks.ts';
 import { AGENT_NAME, emit, gate, type Agent } from './core.ts';
 import { runResearch, startResearch } from './research.ts';
@@ -46,6 +48,16 @@ export async function agentChat(a: Actor, agent: Agent, text: string, w: Writer,
     return `I have started looking into "${text.slice(0, 120)}". I will post the summary in the main conversation when I am done.`;
   }
   await gate(a, agent);
+  // With tools on, the helper gets a context pack matched to the request, can look things up, does its sums with a calculator, and every figure is traced.
+  // If that path fails (the model is down, or ran out of room) the plain path below still answers.
+  if (team?.chatTools) {
+    try {
+      const got = await answerWithTools(a, { brain: team.brain, st: team.st }, { rules: rules(agent), agent, text, history, threadId: sessionId });
+      await emit(a, agent, { kind: 'chat_reply', v: { model: 'chat-tools', prompt: 'chatloop-v1' }, content: { message: text, reply: got.text, calls: got.calls, unchecked: got.unsupported }, memoryItemIds: got.refs.filter((r) => r.startsWith('memory_item:')).map((r) => r.slice(12)) });
+      await appendAudit(a.dal, { actor: 'agent:' + agent, action: 'chat.answered_with_tools', entity: `profile:${a.profileId}`, after: { calls: got.calls, unchecked: got.unsupported.length, thread: sessionId ?? null } });
+      return got.text;
+    } catch (e) { if (e instanceof AccountError) throw e; /* fall through to the plain path */ }
+  }
   const past = earlier(history);
   const facts = await onRecord(a, agent, text);
   const record = facts.length ? facts.map(line).join('\n') : '(nothing on record for this yet)';
