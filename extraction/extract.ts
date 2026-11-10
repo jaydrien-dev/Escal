@@ -2,11 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
+import { complete, modelName, readJson } from '../agents/llm.ts';
 import { parseEml } from '../ingestion/eml.ts';
 import { readXlsx } from '../ingestion/xlsx.ts';
 import { activeGlossary } from './glossary.ts';
 
-export const MODEL = 'claude-sonnet-5-5'; // the only generation model (CLAUDE.md)
 export const PROMPT_VERSION = 'extract-v1';
 
 export type Target = 'prices' | 'order';
@@ -128,6 +128,8 @@ export interface Storage { root: string }
 export async function extractDocument(a: Actor, st: Storage, assist: Assist, documentId: string, target: Target = 'prices'): Promise<Extraction> {
   const [doc] = await a.dal.find<Doc>('source_documents', { id: documentId });
   if (!doc) throw new AccountError('no such document');
+  // Kept, not read: there is no reader for it yet, and its state stays "unreadable" so a later reader can pick it up.
+  if (doc.type === 'opaque') return { status: 'failed', target, model: assist.model, records: [], rejected: [], reason: 'No reader for this kind of file yet. The original is kept.' };
   const bytes = await readFile(join(st.root, doc.file_path));
   const { src, text, mediaType } = sourceOf(doc, bytes);
   const glossary = await activeGlossary(a.dal);
@@ -146,7 +148,7 @@ export async function extractDocument(a: Actor, st: Storage, assist: Assist, doc
     out.status = 'failed';
     out.reason = e instanceof Error ? e.message : String(e);
   }
-  await a.dal.update('source_documents', { extracted_content: out }, { id: documentId });
+  await a.dal.update('source_documents', { extracted_content: out, processing: out.status === 'failed' ? 'failed' : 'extracted' }, { id: documentId });
   await appendAudit(a.dal, {
     actor: a.profileId, action: out.status === 'failed' ? 'document.extraction_failed' : 'document.extracted',
     entity: `source_document:${documentId}`,
@@ -164,30 +166,17 @@ Leave out any field you cannot find. Never guess a value. Never include a value 
 Tenant glossary (local terms): ${JSON.stringify(r.glossary)}
 ${r.text ? `Document:\n${r.text}` : ''}`;
 
-// The real assist: claude-sonnet-5-5 over the Messages API. No SDK, so no new dependency.
+// The real assist: the OpenRouter model named in LLM_MODEL (see agents/llm.ts). A PDF goes as a file, a picture as an image, so a
+// document that is only a picture needs a model that can see. Run the evals on the model before trusting it.
 // ponytail: not exercised against the live API in this build (needs a key and fixtures only); tests use a stub.
-export function claudeAssist(apiKey = process.env.ANTHROPIC_API_KEY): Assist {
+export function llmAssist(): Assist {
   return {
-    model: MODEL, promptVersion: PROMPT_VERSION,
+    get model() { return modelName(); }, promptVersion: PROMPT_VERSION,
     async extract(req) {
-      if (!apiKey) throw new Error('ANTHROPIC_API_KEY is not set');
-      const media = req.bytes && (req.kind === 'pdf'
-        ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: req.bytes.toString('base64') } }
-        : { type: 'image', source: { type: 'base64', media_type: req.mediaType ?? 'image/png', data: req.bytes.toString('base64') } });
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: MODEL, max_tokens: 4096,
-          messages: [{ role: 'user', content: [...(media ? [media] : []), { type: 'text', text: PROMPT(req) }] }],
-        }),
-      });
-      if (!res.ok) throw new Error(`extraction assist failed: HTTP ${res.status}`);
-      const body = (await res.json()) as { content: { type: string; text?: string }[] };
-      const raw = body.content.find((c) => c.type === 'text')?.text ?? '';
-      const json = raw.match(/\[[\s\S]*\]/)?.[0];
-      if (!json) throw new Error('extraction assist returned no records');
-      return JSON.parse(json) as RawRecord[];
+      const raw = await complete({ user: PROMPT(req), maxTokens: 8192, strict: true, media: req.bytes ? { kind: req.kind === 'pdf' ? 'pdf' : 'image', bytes: req.bytes, mediaType: req.mediaType } : undefined });
+      const records = readJson(raw);
+      if (!Array.isArray(records)) throw new Error('extraction assist returned no records');
+      return records as RawRecord[];
     },
   };
 }

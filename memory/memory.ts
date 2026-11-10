@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts';
 import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { classifyRisk, type Jev } from '../decisions/jev.ts';
-import type { Storage } from '../extraction/extract.ts';
+import { sourceOf, type Storage } from '../extraction/extract.ts';
 import { ingest } from '../ingestion/ingest.ts';
+import { logWithheld, screen } from './privacy.ts';
 
 // Shared memory (spec 11A). Rules that hold everywhere in this file:
-// - only a 'current' item is used; proposed, conflicting, rejected and superseded items never are;
+// - only a 'current', unexpired item is used; proposed, conflicting, rejected, superseded and retired items never are;
+// - nothing is ever deleted: an item leaves use by being superseded, rejected or retired (archived), and an admin can restore a retired one;
 // - an item is never overwritten: a new version supersedes it and the old one stays in history;
 // - Jev assigns the risk tier; a person approves; nothing is picked silently.
 
@@ -28,10 +30,10 @@ export interface Item {
   id: string; type: 'document' | 'fact' | 'observation'; entity_key: string | null; field: string | null; value: unknown;
   unit: string | null; currency: string | null; valid_from: Date | string | null; valid_to: Date | string | null;
   trust_level: Trust; risk_tier: Tier | null; source_reference: string; author: string;
-  status: 'proposed' | 'current' | 'superseded' | 'rejected' | 'conflict'; supersedes_id: string | null;
-  approved_by: string | null; document_id: string | null; restricted: boolean; auto_accepted: boolean;
+  status: 'proposed' | 'current' | 'superseded' | 'rejected' | 'conflict' | 'retired' | 'withheld'; retired_reason: string | null; supersedes_id: string | null;
+  approved_by: string | null; document_id: string | null; restricted: boolean; auto_accepted: boolean; thread_id: string | null;
 }
-interface InboxRow { id: string; kind: string; memory_item_id: string; other_item_id: string | null; status: string }
+interface InboxRow { id: string; kind: string; memory_item_id: string; other_item_id: string | null; status: string; detail?: { reason?: string } }
 
 const fail = (m: string): never => { throw new AccountError(m); };
 const iso = (d: Date) => d.toISOString();
@@ -44,20 +46,33 @@ const load = async (a: Actor, id: string): Promise<Item> => (await a.dal.find<It
 const canSee = (a: Actor, i: Pick<Item, 'restricted' | 'author'>) => !i.restricted || a.role === 'admin' || i.author === a.profileId;
 const seen = async (a: Actor, id: string): Promise<Item> => {
   const i = await load(a, id);
-  return canSee(a, i) ? i : fail('no such memory item');
+  return canSee(a, i) && i.status !== 'withheld' ? i : fail('no such memory item');
 };
 
 // --- Reading -----------------------------------------------------------------------------------
 
 export const withLabel = (i: Item) => ({ ...i, trust_label: TRUST_LABEL[i.trust_level] });
 
-export async function listItems(a: Actor, where: Record<string, unknown> = {}) {
-  return (await a.dal.find<Item>('memory_items', where)).filter((i) => canSee(a, i)).map(withLabel);
+// scope: business memory only (the default), business memory plus one client session's notes (a thread id), or everything ('all', for
+// the Inbox, the export and the like). A note written in one session is never read from another (founder, 8 Nov 2026).
+export type Scope = string | 'all' | undefined;
+export async function listItems(a: Actor, where: Record<string, unknown> = {}, scope?: Scope) {
+  // A withheld item (kept out by a privacy rule) is never listed, whatever the filter: the platform acts as if it never saw it.
+  return (await a.dal.find<Item>('memory_items', where)).filter((i) => i.status !== 'withheld' && canSee(a, i) && (scope === 'all' || !i.thread_id || i.thread_id === scope)).map(withLabel);
+}
+
+// A fact whose end date has passed is not used, but it stays 'current' until an admin archives it (see the tidy-up below).
+// Nothing is changed when a date passes, so money and commitments never move without a person.
+export const isExpired = (i: Pick<Item, 'valid_to'>, now = new Date()) => !!i.valid_to && day(i.valid_to)! < day(now)!;
+
+// What an agent may use: current and not expired. Every agent read goes through here.
+export async function listCurrent(a: Actor, where: Record<string, unknown> = {}, scope?: Scope) {
+  return (await listItems(a, { ...where, status: 'current' }, scope)).filter((i) => !isExpired(i));
 }
 
 // The value agents may use for a key: the current fact, with its trust label. Never a proposal.
 export async function getFact(a: Actor, entityKey: string, field: string) {
-  return (await listItems(a, { type: 'fact', entity_key: entityKey, field, status: 'current' }))[0];
+  return (await listCurrent(a, { type: 'fact', entity_key: entityKey, field }))[0];
 }
 
 // --- Adding ------------------------------------------------------------------------------------
@@ -83,10 +98,13 @@ async function raise(a: Actor, kind: string, item: string, other: string | null,
 //  - same key as the current fact, different employee or earlier start date: conflict (both held back, Inbox);
 //  - otherwise: proposed, waiting for a person (a supersession proposal when the key already has a current fact);
 //  - general tier, exception-only workflow, not from an agent, and Jev sure: accepted at once (reversible).
-export async function addItem(a: Actor, jev: Jev, n: NewItem, opts: { workflowId?: string } = {}) {
+export async function addItem(a: Actor, jev: Jev, n: NewItem, opts: { workflowId?: string; sessionId?: string } = {}) {
   const author = n.author ?? a.profileId;
   if (!n.sourceReference?.trim()) fail('every memory item needs a source reference');
   if (n.type === 'fact' && (!n.entityKey || !n.field)) fail('a fact needs an entity key and a field');
+  // Privacy first. Something a rule covers is not stored and nothing says it was (memory/privacy.ts). If Jev cannot tell, a person decides: never automatic.
+  const p = await screen(a, jev, { type: n.type, entity_key: n.entityKey, field: n.field, value: n.value, unit: n.unit, currency: n.currency });
+  if (p.verdict === 'blocked') { await logWithheld(a, author, p.by, n.sourceReference); return { id: '', status: 'withheld' as const }; }
   let restricted = false, verifiedDoc: Item | undefined;
   if (n.documentId) {
     const [doc] = await a.dal.find<Item>('memory_items', { type: 'document', document_id: n.documentId });
@@ -108,13 +126,16 @@ export async function addItem(a: Actor, jev: Jev, n: NewItem, opts: { workflowId
   const earlier = !!(cur && n.validFrom && cur.valid_from && n.validFrom < day(cur.valid_from)!);
   const conflict = !!cur && (cur.author !== author || earlier);
   let auto = false;
-  if (!conflict && tier === 'general' && trust !== 'agent_observed' && opts.workflowId) {
+  if (!conflict && tier === 'general' && trust !== 'agent_observed' && p.verdict === 'allowed' && opts.workflowId) {
     const [wf] = await a.dal.find<{ approval_mode: string }>('workflows', { id: opts.workflowId });
     auto = wf?.approval_mode === 'exception_only';
   }
   // A fact taken from a verified document is verified with it, but only when Jev rates it general:
   // money, commitments and identity always need a person (CLAUDE.md). A conflict is never settled silently.
-  const viaDoc = !!verifiedDoc && !conflict && tier === 'general';
+  // A general-tier note typed into a client session is usable in that session at once (nothing leaves it without the usual approval to
+  // promote it). Money, commitments and identity still wait for a person.
+  auto ||= !!opts.sessionId && !conflict && tier === 'general' && trust !== 'agent_observed' && p.verdict === 'allowed';
+  const viaDoc = !!verifiedDoc && !conflict && tier === 'general' && p.verdict === 'allowed';
   auto ||= viaDoc;
   const status = conflict ? 'conflict' : auto ? 'current' : 'proposed';
   const id = randomUUID();
@@ -122,14 +143,14 @@ export async function addItem(a: Actor, jev: Jev, n: NewItem, opts: { workflowId
     id, type: n.type, entity_key: n.entityKey ?? null, field: n.field ?? null, value: json(n.value), unit: n.unit ?? null,
     currency: n.currency ?? null, valid_from: n.validFrom ?? null, valid_to: n.validTo ?? null, trust_level: viaDoc ? 'verified' : trust, risk_tier: tier,
     source_reference: n.sourceReference, author, status, supersedes_id: cur?.id ?? null, document_id: n.documentId ?? null,
-    restricted, auto_accepted: auto, approved_by: viaDoc ? verifiedDoc!.approved_by : null,
+    restricted, auto_accepted: auto, thread_id: opts.sessionId ?? null, approved_by: viaDoc ? verifiedDoc!.approved_by : null,
   });
   await appendAudit(a.dal, {
     actor: author, action: `memory.${auto ? 'auto_accepted' : conflict ? 'conflict' : 'proposed'}`, entity: `memory_item:${id}`,
     after: { status, risk_tier: tier, supersedes: cur?.id ?? null, value: n.value }, source: n.sourceReference,
   });
   const item = await load(a, id);
-  const tierNote = d.ok ? `Jev: ${tier}.` : d.reason;
+  const tierNote = [d.ok ? `Jev: ${tier}.` : d.reason, p.verdict === 'unsure' ? `Privacy check: ${p.reason}` : ''].filter(Boolean).join(' ');
   if (conflict) {
     await a.dal.update('memory_items', { status: 'conflict' }, { id: cur!.id });
     const why = earlier ? 'The new item starts before the current one.' : 'Two different people gave different values.';
@@ -197,6 +218,29 @@ export async function approveItem(a: Actor, inboxId: string, tier?: Tier) {
   await appendAudit(a.dal, { actor: a.profileId, action: 'memory.approved', entity: `memory_item:${item.id}`, before: { status: 'proposed', trust_level: item.trust_level }, after: { status: 'current', trust_level: 'verified' }, source: item.source_reference });
 }
 
+// One tap for the routine ones (the laziness rule): every waiting proposal Jev rated general. Money, commitments and identity are never
+// in it; those stay one by one. Each approval is the ordinary one, checked and audited on its own, so anything this person may not
+// decide (their own item, admin-only memory) is simply left for someone who may.
+export async function approveAllGeneral(a: Actor): Promise<number> {
+  let n = 0;
+  for (const row of await a.dal.find<{ id: string; memory_item_id: string }>('inbox_items', { kind: 'memory_approval', status: 'open' })) {
+    const [item] = await a.dal.find<Item>('memory_items', { id: row.memory_item_id });
+    if (!item || item.status !== 'proposed' || item.risk_tier !== 'general') continue;
+    try { await approveItem(a, row.id); n++; } catch (e) { if (!(e instanceof AccountError)) throw e; }
+  }
+  return n;
+}
+
+// The items a person ticked in the Inbox, approved one by one by the same rule as a single approval; one that needs a tier chosen, or that
+// this person may not approve, is left waiting and counted.
+export async function approveSelected(a: Actor, inboxIds: string[]): Promise<{ approved: number; left: number }> {
+  let approved = 0, left = 0;
+  for (const id of [...new Set(inboxIds)]) {
+    try { await approveItem(a, id); approved++; } catch (e) { if (!(e instanceof AccountError)) throw e; left++; }
+  }
+  return { approved, left };
+}
+
 export async function rejectItem(a: Actor, inboxId: string, reason?: string) {
   const row = await openInbox(a, inboxId, 'memory_approval');
   const item = await load(a, row.memory_item_id);
@@ -242,6 +286,8 @@ export async function correct(
   const old = await seen(a, itemId);
   if (old.status !== 'current' || old.type === 'document') fail('only a current fact or observation can be corrected');
   if (a.role === 'admin') await requireAdmin(a);
+  const p = await screen(a, jev, { type: old.type, entity_key: old.entity_key, field: old.field, value: c.value, unit: c.unit, currency: c.currency });
+  if (p.verdict === 'blocked') { await logWithheld(a, a.profileId, p.by, `correction_of:${old.id}`); return { id: '', eventId: '', status: 'withheld' as const }; }
   const eventId = randomUUID();
   await a.dal.insert('correction_events', {
     id: eventId, memory_item_id: old.id, old_value: json(old.value), new_value: json(c.value), reason_code: c.reason, note: c.note ?? null, actor: a.profileId,
@@ -260,7 +306,7 @@ export async function correct(
     await takeEffect(a, item);
     return { id, eventId, status: 'current' as const };
   }
-  const inboxId = await raise(a, 'memory_approval', id, null, card(`Replace the ${old.field} of ${old.entity_key}? (correction: ${c.reason})`, item, { before: old.value }));
+  const inboxId = await raise(a, 'memory_approval', id, null, card(`Replace the ${old.field} of ${old.entity_key}? (correction: ${c.reason})`, item, { before: old.value, ...(p.verdict === 'unsure' ? { tier_note: `Privacy check: ${p.reason}` } : {}) }));
   return { id, eventId, status: 'proposed' as const, inboxId };
 }
 
@@ -299,6 +345,7 @@ export async function recordUsage(a: Actor, output: { type: string; id: string }
   for (const id of itemIds) {
     const i = await seen(a, id);
     if (i.status !== 'current') fail(`memory item ${id} is ${i.status}, so it cannot be used`);
+    if (isExpired(i)) fail(`memory item ${id} has expired, so it cannot be used`);
     items.push(i);
   }
   for (const i of items) {
@@ -326,49 +373,140 @@ export async function verifyDocument(a: Actor, itemId: string) {
 
 // Any employee can upload. The original is stored once (by hash) and gets a memory item with a risk tier from Jev
 // (best effort: a document is not a fact, so no approval is asked for it; facts taken from it are).
-export async function uploadDocument(a: Actor, st: Storage, jev: Jev, f: { filename: string; bytes: Buffer; restricted?: boolean }) {
+// The first lines of a document's text, for the privacy check. Nothing if it has no text (a picture, say).
+async function excerptOf(a: Actor, st: Storage, documentId: string): Promise<string | undefined> {
+  const [doc] = await a.dal.find<{ type: string; file_path: string }>('source_documents', { id: documentId });
+  try { return doc ? sourceOf(doc as never, await readFile(join(st.root, doc.file_path))).text?.slice(0, 1500) : undefined; } catch { return undefined; }
+}
+
+export async function uploadDocument(a: Actor, st: Storage, jev: Jev, f: { filename: string; bytes: Buffer; restricted?: boolean }, opts: { approval?: boolean } = {}) {
   const ing = await ingest(a, st, f);
   const [have] = await a.dal.find<Item>('memory_items', { type: 'document', document_id: ing.id });
   if (have) return canSee(a, have) ? { id: have.id, documentId: ing.id, duplicate: true } : fail('That file is already in memory.');
+  const p = await screen(a, jev, { type: 'document', field: f.filename, text: await excerptOf(a, st, ing.id) });
+  if (p.verdict === 'blocked') { await logWithheld(a, a.profileId, p.by, `source_document:${ing.id}`); return { id: '', documentId: ing.id, duplicate: false }; }
   const d = await classifyRisk(a, jev, { type: 'document', field: f.filename });
   const id = randomUUID();
+  const approval = !!opts.approval || p.verdict === 'unsure'; // company memory always asks; so does anything the privacy check could not settle
   await a.dal.insert('memory_items', {
     id, type: 'document', field: f.filename, trust_level: 'employee_provided', risk_tier: d.ok ? d.label : null,
-    source_reference: `source_document:${ing.id}`, author: a.profileId, status: 'current', document_id: ing.id, restricted: !!f.restricted,
+    source_reference: `source_document:${ing.id}`, author: a.profileId, status: approval ? 'proposed' : 'current', document_id: ing.id, restricted: !!f.restricted,
   });
   await appendAudit(a.dal, { actor: a.profileId, action: 'memory.document_added', entity: `memory_item:${id}`, after: { filename: f.filename, restricted: !!f.restricted, risk_tier: d.ok ? d.label : null }, source: `source_document:${ing.id}` });
+  if (approval) {
+    const item = await load(a, id);
+    await raise(a, 'memory_approval', id, null, card(`Add "${f.filename}" to company memory?`, item, { tier_note: p.verdict === 'unsure' ? `Privacy check: ${p.reason}` : '' }));
+  }
   return { id, documentId: ing.id, duplicate: false };
 }
 
 export const listDocuments = (a: Actor) => listItems(a, { type: 'document' });
 
-// Deletes the document, the facts derived from it, and their corrections. Items the deleted ones had replaced become
-// current again. The audit log keeps the record. Allowed for whoever uploaded it and for admins.
+// --- Archiving (nothing is ever deleted) ---------------------------------------------------------------
+
+// Takes one item out of use. The item, its history and the original file all stay; an admin can restore it.
+async function retire(a: Actor, item: Item, reason: string) {
+  await a.dal.update('memory_items', { status: 'retired', retired_reason: reason }, { id: item.id });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'memory.retired', entity: `memory_item:${item.id}`, before: { status: item.status }, after: { status: 'retired', reason }, source: item.source_reference });
+}
+
+// Archives a document and the current facts taken from it. Allowed for whoever uploaded it and for admins.
+// Open Inbox items about those facts are closed, since there is nothing left to decide.
 // ponytail: no transaction (the DAL has none); wrap in one with the real DB driver.
-export async function deleteDocument(a: Actor, st: Storage, documentId: string) {
+export async function archiveDocument(a: Actor, documentId: string, reason = 'archived by a person') {
   const derived = await a.dal.find<Item>('memory_items', { document_id: documentId });
   const doc = derived.find((i) => i.type === 'document');
   if (!doc || !canSee(a, doc)) return fail('no such document');
   if (a.role === 'admin') await requireAdmin(a);
-  else if (doc.author !== a.profileId) fail('only the uploader or an admin can delete a document');
-  const [src] = await a.dal.find<{ filename: string; file_path: string; content_hash: string }>('source_documents', { id: documentId });
-  const gone = new Set(derived.map((i) => i.id));
-  for (const i of derived) {
-    if (i.supersedes_id && !gone.has(i.supersedes_id) && i.status === 'current') {
+  else if (doc.author !== a.profileId) fail('only the uploader or an admin can archive a document');
+  if (doc.status === 'retired') fail('this document is already archived');
+  const live = derived.filter((i) => i.status === 'current' || i.status === 'proposed' || i.status === 'conflict');
+  const going = new Set(live.map((i) => i.id));
+  for (const i of live) {
+    for (const row of await a.dal.find<InboxRow>('inbox_items', { memory_item_id: i.id, status: 'open' })) await resolve(a, row, 'document archived');
+    // What this item had replaced comes back into use, as it would if the document had never been added.
+    if (i.status === 'current' && i.supersedes_id && !going.has(i.supersedes_id)) {
       const [p] = await a.dal.find<Item>('memory_items', { id: i.supersedes_id });
       if (p?.status === 'superseded') await a.dal.update('memory_items', { status: 'current' }, { id: p.id });
     }
+    await retire(a, i, reason);
   }
-  for (const i of derived) {
-    for (const row of await a.dal.find<InboxRow>('inbox_items', { memory_item_id: i.id, status: 'open' })) await resolve(a, row, 'document deleted');
-    await a.dal.delete('correction_events', { memory_item_id: i.id });
+  return { archived: live.length };
+}
+
+// Admin only. Brings a retired item back into use, unless a newer value for the same key took its place.
+export async function restoreItem(a: Actor, itemId: string) {
+  await requireAdmin(a);
+  const item = await seen(a, itemId);
+  if (item.status !== 'retired') fail('only an archived item can be restored');
+  if (item.type === 'fact' && (await a.dal.find('memory_items', { type: 'fact', entity_key: item.entity_key, field: item.field, status: 'current' })).length) {
+    fail('a newer value for this is already in use, so this one stays archived');
   }
-  for (const i of derived) await a.dal.delete('memory_items', { id: i.id });
-  await a.dal.delete('source_documents', { id: documentId });
-  if (src) await rm(join(st.root, src.file_path), { force: true });
-  await appendAudit(a.dal, {
-    actor: a.profileId, action: 'memory.document_deleted', entity: `source_document:${documentId}`,
-    before: { filename: src?.filename, content_hash: src?.content_hash, removed_items: [...gone] }, source: `source_document:${documentId}`,
-  });
-  return { removed: derived.length };
+  await a.dal.update('memory_items', { status: 'current', retired_reason: null }, { id: item.id });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'memory.restored', entity: `memory_item:${item.id}`, before: { status: 'retired', reason: item.retired_reason }, after: { status: 'current' }, source: item.source_reference });
+}
+
+// --- Tidy-up: the platform finds what is old, a person decides ----------------------------------------
+// Three reasons an item is put forward, never acted on alone:
+//  - expired: its end date has passed (any risk tier);
+//  - duplicate: a document with the same words as an earlier one (any risk tier);
+//  - unused: general tier, and no agent has used it (or what was taken from it) for the number of days an admin set.
+// Each becomes an Inbox card; an admin archives or keeps it, one by one or all at once.
+// A kept item is not put forward again until the same time has passed. The "unused" days is an admin setting with no
+// default (the number is a business decision, not ours), so without it only expired and duplicate items are found.
+
+export async function setTidyAfterDays(a: Actor, days: number | null) {
+  if (days !== null && (!Number.isInteger(days) || days < 1 || days > 3650)) fail('enter a whole number of days, or leave it empty to turn it off');
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
+  await updateOrganisation(a, { settings: { ...settings, tidy_after_days: days } });
+}
+
+export const tidyAfterDays = async (a: Actor) => (((await getOrganisation(a))?.settings ?? {}) as { tidy_after_days?: number | null }).tidy_after_days ?? null;
+
+export async function proposeTidyUp(a: Actor, now = new Date()) {
+  await requireAdmin(a);
+  const days = await tidyAfterDays(a);
+  const cutoff = days ? new Date(now.getTime() - days * 86_400_000) : null;
+  const items = (await a.dal.find<Item & { created_at: Date }>('memory_items', { status: 'current' }));
+  const docs = new Map((await a.dal.find<{ id: string; duplicate_of: string | null }>('source_documents')).map((d) => [d.id, d]));
+  const usedAt = new Map<string, number>();
+  for (const u of await a.dal.find<{ item_id: string; at: Date }>('memory_usage')) usedAt.set(u.item_id, Math.max(usedAt.get(u.item_id) ?? 0, new Date(u.at).getTime()));
+  const lastUse = (i: Item) => Math.max(0, usedAt.get(i.id) ?? 0, ...(i.type === 'document' ? items.filter((x) => x.document_id === i.document_id).map((x) => usedAt.get(x.id) ?? 0) : []));
+  const asked = await a.dal.find<InboxRow & { decided_at: Date | null }>('inbox_items', { kind: 'tidy_up' });
+  let proposed = 0;
+  for (const i of items) {
+    const open = asked.some((r) => r.memory_item_id === i.id && r.status === 'open');
+    const keptRecently = asked.some((r) => r.memory_item_id === i.id && r.status === 'resolved' && cutoff && r.decided_at && new Date(r.decided_at) > cutoff);
+    if (open || keptRecently) continue;
+    const why = isExpired(i, now) ? 'expired'
+      : i.type === 'document' && docs.get(i.document_id ?? '')?.duplicate_of ? 'duplicate'
+      : cutoff && i.risk_tier === 'general' && new Date(i.created_at) < cutoff && lastUse(i) < cutoff.getTime() ? 'unused' : null;
+    if (!why) continue;
+    const what = i.type === 'document' ? `the document ${i.field}` : `the ${i.field} of ${i.entity_key}`;
+    const text = { expired: `${what} ended on ${day(i.valid_to)}.`, duplicate: `${what} has the same words as an earlier document.`, unused: `${what} has not been used for ${days} days.` }[why];
+    await raise(a, 'tidy_up', i.id, null, card(`Archive ${what}? It is kept and can be restored. Reason: ${text}`, i, { reason: why }));
+    proposed++;
+  }
+  if (proposed) await appendAudit(a.dal, { actor: a.profileId, action: 'memory.tidy_up_proposed', entity: 'memory', after: { proposed } });
+  return { proposed, unusedCheck: days !== null };
+}
+
+// Archive or keep one tidy-up card. Admin only, whatever the memory approval setting says.
+export async function tidyDecide(a: Actor, inboxId: string, action: 'archive' | 'keep') {
+  await requireAdmin(a);
+  const row = await openInbox(a, inboxId, 'tidy_up');
+  const item = await load(a, row.memory_item_id);
+  if (action === 'archive' && item.status === 'current') {
+    const reason = row.detail?.reason ?? 'unused';
+    if (item.type === 'document') await archiveDocument(a, item.document_id!, reason);
+    else await retire(a, item, reason);
+  }
+  await resolve(a, row, action === 'archive' ? 'archived' : 'kept');
+}
+
+export async function tidyAll(a: Actor, action: 'archive' | 'keep') {
+  await requireAdmin(a);
+  const rows = await a.dal.find<InboxRow>('inbox_items', { kind: 'tidy_up', status: 'open' });
+  for (const r of rows) await tidyDecide(a, r.id, action);
+  return rows.length;
 }

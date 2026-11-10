@@ -7,6 +7,7 @@ import { isEnabled, type Flag } from '../config/flags.ts';
 import type { Assist, Storage } from '../extraction/extract.ts';
 import { receive, type Router } from '../ingestion/pipeline.ts';
 import { TenantDal, type Queryable } from '../tenancy/dal.ts';
+import { clearCredentials } from './secrets.ts';
 
 // Spec 13.1 and 13.4: least-privilege scopes, read first, write only with approval,
 // status always visible, revoke any time. Every outbound call goes through `callOut`.
@@ -14,6 +15,10 @@ import { TenantDal, type Queryable } from '../tenancy/dal.ts';
 export const PROVIDERS = {
   email: { flag: null, scopes: ['receive'], stub: false },
   google_drive: { flag: null, scopes: ['drive.readonly', 'drive.file'], stub: false }, // drive.file = only files this app creates
+  google_workspace: { flag: null, scopes: ['drive.readonly', 'calendar.readonly', 'drive.file', 'calendar.events'], stub: false }, // files and calendar (Session 13B); made by connectWorkplace, not `connect`
+  microsoft_365: { flag: null, scopes: ['Files.Read.All', 'Calendars.Read', 'Files.ReadWrite', 'Calendars.ReadWrite'], stub: false }, // the same, through Microsoft Graph
+  mailbox: { flag: null, scopes: ['imap.read'], stub: false }, // a customer's own mailbox, read only (Session 13A); made by connectMailbox, not `connect`
+  web_page: { flag: null, scopes: ['read'], stub: false }, // public pages that need no login, from an allow-list (Session 13E); made by addSite
   whatsapp: { flag: 'whatsapp', scopes: ['messages'], stub: false },
   accounting: { flag: 'accounting', scopes: ['read'], stub: true },
   e_invoicing: { flag: 'e_invoicing', scopes: ['submit'], stub: true },
@@ -35,13 +40,15 @@ export async function connect(a: Actor, provider: string, scopes?: string[]): Pr
   await requireAdmin(a);
   const p = known(provider), def = PROVIDERS[p];
   if (def.stub) fail('This connection is not in this build.');
+  if (p === 'mailbox') fail('Use the mailbox form to connect a mailbox.');
+  if (p === 'google_workspace' || p === 'microsoft_365') fail('Use the files and calendar form to connect this.');
   if (def.flag && !(await isEnabled(a.dal, def.flag))) fail('This connection is switched off for your organisation.');
   const want = scopes?.length ? scopes : [def.scopes[0]];
   for (const s of want) if (!(def.scopes as readonly string[]).includes(s)) fail(`Unknown permission: ${s}`);
   return open(a.dal, a.profileId, p, want);
 }
 
-async function open(dal: TenantDal, actor: string, provider: Provider, scopes: string[], secretHash?: string): Promise<string> {
+export async function open(dal: TenantDal, actor: string, provider: Provider, scopes: string[], secretHash?: string): Promise<string> {
   const id = randomUUID();
   await dal.insert('integration_connections', { id, provider, scopes, secret_hash: secretHash ?? null });
   await appendAudit(dal, { actor, action: 'connection.connected', entity: `connection:${id}`, after: { provider, scopes } });
@@ -55,6 +62,7 @@ export async function revoke(a: Actor, connectionId: string): Promise<void> {
   if (!c) fail('No such connection.');
   if (c.status === 'revoked') return;
   await a.dal.update('integration_connections', { status: 'revoked' }, { id: connectionId });
+  await clearCredentials(a.dal, connectionId); // stored tokens and passwords go with it (a no-op when there are none)
   await appendAudit(a.dal, { actor: a.profileId, action: 'connection.revoked', entity: `connection:${connectionId}`, before: { status: c.status }, after: { status: 'revoked', provider: c.provider } });
 }
 
@@ -110,26 +118,36 @@ export const driveReference = (a: Actor, net: Net, fileId: string) => callOut(a,
 export interface DriveExport { filename: string; content: string }
 const EXPORT_WORKFLOW = 'Drive export';
 
-export async function requestDriveExport(a: Actor, e: DriveExport, sourceRef: string): Promise<string> {
+export const requestDriveExport = (a: Actor, e: DriveExport, sourceRef: string): Promise<string> => requestWrite(a, `Save "${e.filename}" to your Google Drive`, e, sourceRef);
+
+// Asks for an approval to send something outside (a person chose it). Drive exports and the Session 13B writes both come through here.
+export async function requestWrite(a: Actor, change: string, after: unknown, sourceRef: string): Promise<string> {
   const wf = (await a.dal.find<{ id: string; name: string }>('workflows')).find((w) => w.name === EXPORT_WORKFLOW);
   return createApproval(a.dal, {
     workflowId: wf?.id ?? await createWorkflow(a, EXPORT_WORKFLOW), step: 'export', stepType: 'send', createdBy: a.profileId,
     proposal: {
-      change: `Save "${e.filename}" to your Google Drive`, before: null, after: e,
+      change, before: null, after,
       source: { type: 'export', ref: sourceRef, link: sourceRef }, confidence: { score: 'pending', reason: 'A person chose to export this.' }, suggested_action: 'approve',
     },
   });
 }
 
-// Sends what the approver approved (their edit if they made one), once.
-export async function applyDriveExport(a: Actor, net: Net, approvalId: string): Promise<unknown> {
-  const [ap] = await a.dal.find<{ status: string; applied_at: Date | null; proposal: { after: DriveExport }; edited_after: DriveExport | null }>('approvals', { id: approvalId });
-  if (!ap || ap.proposal?.after?.filename === undefined) fail('No such export.');
+// The one rule for anything sent outside after an approval (Drive export, and the Session 13B writes): it must be approved, the switch
+// must be on, and it is claimed before it is sent, so two clicks cannot send it twice. If the send fails the claim is released.
+export async function sendApproved<T, A>(a: Actor, approvalId: string, send: (after: A) => Promise<T>, audit?: { action: string; after: unknown }): Promise<T> {
+  const [ap] = await a.dal.find<{ step: string; status: string; applied_at: Date | null; proposal: { after: unknown }; edited_after: unknown | null }>('approvals', { id: approvalId });
+  if (!ap || ap.step !== 'export' || !ap.proposal?.after) fail('No such export.');
   if (ap.status !== 'approved') fail('This export has not been approved.');
   if (ap.applied_at) fail('This export was already sent.');
   if (!(await isEnabled(a.dal, 'third_party_send'))) fail('Sending to outside services is switched off for your organisation.');
-  const out = await callOut(a, net, 'google_drive', 'drive.file', 'create', ap.edited_after ?? ap.proposal.after);
-  await a.dal.update('approvals', { applied_at: new Date().toISOString() }, { id: approvalId });
-  await appendAudit(a.dal, { actor: a.profileId, action: 'connection.export_sent', entity: `approval:${approvalId}`, after: { provider: 'google_drive' } });
-  return out;
+  if (!(await a.dal.update('approvals', { applied_at: new Date().toISOString() }, { id: approvalId, applied_at: null }))) fail('This export was already sent.');
+  try {
+    const out = await send((ap.edited_after ?? ap.proposal.after) as A);
+    if (audit) await appendAudit(a.dal, { actor: a.profileId, action: audit.action, entity: `approval:${approvalId}`, after: audit.after });
+    return out;
+  } catch (e) { await a.dal.update('approvals', { applied_at: null }, { id: approvalId }); throw e; }
 }
+
+// Sends what the approver approved (their edit if they made one), once.
+export const applyDriveExport = (a: Actor, net: Net, approvalId: string): Promise<unknown> =>
+  sendApproved(a, approvalId, (after: DriveExport) => after.filename === undefined ? fail('No such export.') : callOut(a, net, 'google_drive', 'drive.file', 'create', after), { action: 'connection.export_sent', after: { provider: 'google_drive' } });

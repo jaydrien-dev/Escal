@@ -98,7 +98,7 @@ export async function checkOrderConfirmation(
     let approvalId: string | undefined;
     if (reasons.length) {
       approvalId = await createApproval(a.dal, {
-        workflowId, step: 'confirmation_compare', stepType: 'compare', createdBy: 'agent:ops',
+        workflowId, step: 'confirmation_compare', stepType: 'compare', createdBy: 'agent:builder',
         modelVersion: assist.model, promptVersion: assist.promptVersion,
         proposal: {
           change: `Order ${ref} does not match: ${reasons.join(' ')}${margin ? ` Margin on this line moves from ${margin.before} to ${margin.after}.` : ''}${notes.length ? ` Also note: ${notes.join(' ')}` : ''}`,

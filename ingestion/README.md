@@ -1,1 +1,1 @@
-Reserved for a later session. See master.md.
+Ingestion (spec 11). `ingest.ts` stores every original once and never refuses a file (unreadable ones are kept as opaque). `pipeline.ts` reads and routes them and `processPending` retries what is waiting. `reconcile.ts` checks that every original is still there and unchanged. Readers: `eml.ts`, `xlsx.ts`.
