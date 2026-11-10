@@ -1,0 +1,140 @@
+// The one place that talks to a language model: OpenRouter, with the model named in LLM_MODEL (founder, 4 Nov 2026; no direct
+// Anthropic use). Set OPENROUTER_API_KEY and LLM_MODEL. Whatever model is chosen must pass the evaluation harness for its tasks
+// before it is trusted (CLAUDE.md). It never decides anything typed (routing, classification, confidence, risk): Jev does.
+// No SDK, so no new dependency.
+
+// What to record as the model version on audit entries and outputs. Throws when the setup is incomplete, so a missing model
+// can never be recorded as some other model.
+export function modelName(): string {
+  const m = process.env.LLM_MODEL?.trim();
+  if (!m) throw new Error('LLM_MODEL is not set');
+  return m;
+}
+
+// A PDF or a picture sent along with the text. The chosen model must be able to read it: OpenRouter reads PDFs for any model,
+// but a picture needs a model that can see.
+export interface Media { kind: 'pdf' | 'image'; bytes: Buffer; mediaType?: string }
+
+// The model used its whole allowance (a long message, or a model that thinks a lot) and left nothing usable. Said plainly, never as "unreachable".
+export class CutOffError extends Error {}
+
+// strict: a reply that was cut short is an error, not a half answer (the Builder needs the whole definition). effort: less thinking, more answer.
+// How hard the model thinks before it answers. A call can ask for a level; otherwise LLM_EFFORT (low, medium or high) applies to every call, so
+// the whole team can be made to think harder by one setting. More thinking costs more tokens and time, and the thinking counts toward the reply's room.
+const LEVELS = ['low', 'medium', 'high'];
+const effortOf = (asked?: string): string | undefined => asked ?? (LEVELS.includes(process.env.LLM_EFFORT ?? '') ? process.env.LLM_EFFORT : undefined);
+
+// What each model costs per token (for comparing models, evals/models.ts). The provider's own list; nothing else uses it.
+export async function modelPrices(): Promise<Record<string, { input: number; output: number }>> {
+  const list = (await (await fetch(`${process.env.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1'}/models`)).json()) as { data: { id: string; pricing: { prompt: string; completion: string } }[] };
+  return Object.fromEntries(list.data.map((m) => [m.id, { input: Number(m.pricing.prompt), output: Number(m.pricing.completion) }]));
+}
+
+// Tokens used so far in this process, for comparing models by cost (evals/models.ts). Nothing else reads it.
+export const meter = { calls: 0, input: 0, output: 0 };
+
+export async function complete(o: { system?: string; user: string; maxTokens: number; media?: Media; strict?: boolean; effort?: 'low' | 'medium' | 'high' }): Promise<string> {
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) throw new Error('OPENROUTER_API_KEY is not set');
+  const model = modelName();
+  const m = o.media;
+  const content = !m ? o.user : [
+    m.kind === 'pdf'
+      ? { type: 'file', file: { filename: 'document.pdf', file_data: `data:application/pdf;base64,${m.bytes.toString('base64')}` } }
+      : { type: 'image_url', image_url: { url: `data:${m.mediaType ?? 'image/png'};base64,${m.bytes.toString('base64')}` } },
+    { type: 'text', text: o.user },
+  ];
+  // Portability guard: defaults to OpenRouter; an on-prem OpenAI-compatible server can be set later without a code change.
+  const res = await fetch(`${process.env.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1'}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model, max_tokens: o.maxTokens, ...(effortOf(o.effort) && { reasoning: { effort: effortOf(o.effort) } }), messages: [...(o.system ? [{ role: 'system', content: o.system }] : []), { role: 'user', content }] }),
+  });
+  if (!res.ok) throw new Error(`model request failed: HTTP ${res.status}`);
+  const body = (await res.json()) as { choices?: { message?: { content?: string }; finish_reason?: string }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+  meter.calls++; meter.input += body.usage?.prompt_tokens ?? 0; meter.output += body.usage?.completion_tokens ?? 0;
+  const text = body.choices?.[0]?.message?.content?.trim() ?? '';
+  if ((o.strict && body.choices?.[0]?.finish_reason === 'length') || (!text && body.choices?.[0]?.finish_reason === 'length')) throw new CutOffError('the model ran out of room');
+  return text;
+}
+
+// --- A turn with tools (helpers that work in a loop) -----------------------------------------------------------------------------------
+// One model call in a conversation where the model may ask for tools. The runtime (agents/runtime.ts) owns the loop; this only makes one call
+// and says what came back. Same model, same key as everything else: LLM_MODEL through OpenRouter.
+export interface ToolSpec { name: string; description: string; parameters: object }
+export type ChatMsg =
+  | { role: 'user' | 'system'; content: string }
+  | { role: 'assistant'; content: string; tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+export interface ModelTurn { content: string; toolCalls: { id: string; name: string; args: Record<string, unknown>; bad?: boolean }[] }
+export type Brain = (req: { system: string; messages: ChatMsg[]; tools: ToolSpec[]; maxTokens: number }) => Promise<ModelTurn>;
+
+export const llmBrain: Brain = async ({ system, messages, tools, maxTokens }) => {
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) throw new Error('OPENROUTER_API_KEY is not set');
+  const res = await fetch(`${process.env.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1'}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: modelName(), max_tokens: maxTokens, ...(effortOf() && { reasoning: { effort: effortOf() } }), messages: [{ role: 'system', content: system }, ...messages], tools: tools.map((t) => ({ type: 'function', function: t })), tool_choice: 'auto' }),
+  });
+  if (!res.ok) throw new Error(`model request failed: HTTP ${res.status}`);
+  const body = (await res.json()) as { choices?: { message?: { content?: string | null; tool_calls?: { id: string; function: { name: string; arguments: string } }[] }; finish_reason?: string }[] };
+  const c = body.choices?.[0];
+  if (c?.finish_reason === 'length' && !c.message?.content && !c.message?.tool_calls?.length) throw new CutOffError('the model ran out of room');
+  return {
+    content: c?.message?.content?.trim() ?? '',
+    toolCalls: (c?.message?.tool_calls ?? []).map((t) => {
+      try { return { id: t.id, name: t.function.name, args: JSON.parse(t.function.arguments || '{}') as Record<string, unknown> }; }
+      catch { return { id: t.id, name: t.function.name, args: {}, bad: true }; } // arguments that are not valid JSON are told back to the model
+    }),
+  };
+};
+
+// Reads the JSON out of a model's reply, forgiving the usual slips: a code fence, words around it, curly quotes, a trailing comma. It takes the first
+// complete object or array. A reply that still is not JSON gives null, never an error, so a typed reader falls back to "not read" instead of failing.
+export function readJson(reply: string): unknown {
+  const text = reply.replace(/```(?:json)?/gi, ' ').replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  let from = 0;
+  for (;;) {
+    const start = text.slice(from).search(/[[{]/);
+    if (start < 0) return null;
+    const open = from + start;
+    let depth = 0, inStr = false;
+    for (let i = open; i < text.length; i++) {
+      const ch = text[i];
+      if (inStr) { if (ch === '\\') i++; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') inStr = true;
+      else if (ch === '{' || ch === '[') depth++;
+      else if (ch === '}' || ch === ']') {
+        if (--depth === 0) {
+          try { return JSON.parse(text.slice(open, i + 1).replace(/,\s*([}\]])/g, '$1')); } catch { break; }
+        }
+      }
+    }
+    if (depth > 0) return null; // it never closed: the reply was cut short, and anything inside it is a fragment, not an answer
+    from = open + 1; // it closed but was not JSON: look at the next opening bracket
+  }
+}
+
+// Reads a quote request into typed fields. It never chooses a price: each item must be one of the known items, and the caller matches it to a
+// price on record. Anything it is unsure of it leaves out.
+export const llmQuoter = async (text: string, items: string[]) => {
+  const out = await complete({ user: `Read this request to prepare a quote. Known items: ${JSON.stringify(items)}.\nReply JSON only: {"lines":[{"item":"<exactly one known item>","quantity":<number, leave out if not said>,"markup":<share over cost, 12% is 0.12, leave out if not said>,"sell":<price per unit, leave out if not said>}]}. Use only numbers written in the request. If it is not a request for a quote, or no known item is named, reply {"lines":[]}.\nRequest: ${text}`, maxTokens: 3000, effort: 'low' });
+  const parsed = readJson(out) as { lines?: unknown } | null;
+  if (!parsed || typeof parsed !== 'object') return null;
+  const lines = (Array.isArray(parsed.lines) ? parsed.lines : []) as { item?: unknown; quantity?: unknown; markup?: unknown; sell?: unknown }[];
+  const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : undefined);
+  return { lines: lines.filter((l) => typeof l.item === 'string' && items.includes(l.item)).map((l) => ({ item: l.item as string, quantity: num(l.quantity), markup: num(l.markup), sell: num(l.sell) })) };
+};
+
+// Reads who the client is from a conversation. It only copies a name that was written; it never guesses one.
+export const llmClientReader = async (text: string): Promise<{ name?: string } | null> => {
+  const out = await complete({ user: `Below is a conversation with a business owner about one client or customer. Reply JSON only: {"name":"<the client's name, a person or a company, exactly as written; leave the field out if no name was given>"}. Never guess.
+
+${text}`, maxTokens: 1000, strict: true, effort: 'low' });
+  const parsed = readJson(out) as { name?: unknown } | null;
+  if (!parsed || typeof parsed !== 'object') return null;
+  const name = parsed.name;
+  // An email address is how to reach a client, never their name (a smaller model sometimes copies it into the name).
+  return typeof name === 'string' && name.trim() && !name.includes('@') ? { name: name.trim() } : {};
+};

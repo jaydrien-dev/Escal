@@ -33,7 +33,7 @@ export async function intakeEnquiry(a: Actor, e: { clientId: string; items: { it
   return { enquiryId: out.id, items, missingPrice: items.filter((i) => !i.price_ids.length).map((i) => i.item) };
 }
 
-export interface QuoteLine { item: string; priceId: string; quantity?: number; markup?: number; sell?: number }
+export interface QuoteLine { item: string; priceId: string; quantity?: number; markup?: number; sell?: number; acceptEnded?: boolean }
 export type QuoteResult =
   | { status: 'incomplete'; problems: string[] }
   | { status: 'drafted'; quoteId: string; approvalId: string; margin: number | null; check: MarginCheck; warnings: string[] };
@@ -47,7 +47,7 @@ export async function draftQuote(a: Actor, q: { clientId: string; enquiryId?: st
   await gate(a, 'sales');
   const [client] = await a.dal.find<{ name: string; type: string }>('counterparties', { id: q.clientId });
   if (client?.type !== 'client') throw new AccountError('no such client');
-  const problems: string[] = [], warnings: string[] = [];
+  const problems: string[] = [], warnings: string[] = [], endedUsed: string[] = [];
   const lines: Record<string, unknown>[] = [];
   const currencies = new Set<string>();
   const today = now.toISOString().slice(0, 10);
@@ -58,7 +58,11 @@ export async function draftQuote(a: Actor, q: { clientId: string; enquiryId?: st
     if (!p || !Number.isFinite(cost)) { problems.push(`No price on file for ${l.item}.`); continue; }
     if (!Number.isFinite(sell) || sell <= 0) { problems.push(`${l.item} needs a quoted price or a markup.`); continue; }
     if (day(p.valid_from) && day(p.valid_from)! > today) { problems.push(`The price for ${l.item} is not valid until ${day(p.valid_from)}.`); continue; }
-    if (day(p.valid_to) && day(p.valid_to)! < today) warnings.push(`The price for ${l.item} ended on ${day(p.valid_to)}.`);
+    if (day(p.valid_to) && day(p.valid_to)! < today) {
+      // An old rate feeding a quote is how quotes go wrong, so it stops here unless the quoter says on purpose to use it. Then the card asks for an edit, not a tap.
+      if (!l.acceptEnded) { problems.push(`The price for ${l.item} ended on ${day(p.valid_to)}. Update the price, or say you accept the old one.`); continue; }
+      warnings.push(`The price for ${l.item} ended on ${day(p.valid_to)}, and the quoter chose to use it.`); endedUsed.push(l.item);
+    }
     currencies.add(p.currency);
     lines.push({
       item: l.item, price_id: p.id, cost, sell, quantity: l.quantity ?? 1, currency: p.currency, unit: p.unit,
@@ -95,10 +99,10 @@ export async function draftQuote(a: Actor, q: { clientId: string; enquiryId?: st
       before: null, after: { lines, margin },
       source: { type: 'quote', ref: `quote:${quoteId}`, link: `/quotes/${quoteId}` },
       confidence: { score: 'pending', reason: `Worked out from ${lines.length} price(s) on file; ${check.status === 'ok' ? 'margin is within the threshold' : verdict}` },
-      suggested_action: check.status === 'ok' ? 'approve' : check.status === 'below' ? 'reject' : 'edit',
+      suggested_action: endedUsed.length ? 'edit' : check.status === 'ok' ? 'approve' : check.status === 'below' ? 'reject' : 'edit',
     },
   });
-  await appendAudit(a.dal, { actor: 'agent:sales', action: 'quote.drafted', entity: `quote:${quoteId}`, after: { margin: check, warnings, threshold_set_by_quoter: q.threshold !== undefined }, source: `quote:${quoteId}` });
+  await appendAudit(a.dal, { actor: 'agent:sales', action: 'quote.drafted', entity: `quote:${quoteId}`, after: { margin: check, warnings, ended_prices_accepted: endedUsed, threshold_set_by_quoter: q.threshold !== undefined }, source: `quote:${quoteId}` });
   return { status: 'drafted', quoteId, approvalId: out.approvalId!, margin, check, warnings };
 }
 
@@ -109,4 +113,26 @@ export async function releaseQuote(a: Actor, quoteId: string) {
   if (ap?.status !== 'approved') throw new AccountError('this quote has not been approved');
   if (!(await a.dal.update('quotes', { status: 'approved' }, { id: quoteId, status: 'draft' }))) throw new AccountError('this quote is no longer a draft');
   await appendAudit(a.dal, { actor: a.profileId, action: 'quote.approved', entity: `quote:${quoteId}`, before: { status: 'draft' }, after: { status: 'approved' }, source: `approval:${out.approval_id}` });
+}
+
+// A message to the client (an order confirmation or a payment reminder), written from an approved quote with a fixed template: no model
+// writes it, so it can only say what the quote says. It is a draft with a card; nothing is sent from here.
+export async function draftClientMessage(a: Actor, m: { clientId: string; kind: 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply'; quoteId: string; text: string; note?: string }) {
+  await gate(a, 'sales');
+  const [client] = await a.dal.find<{ name: string; type: string }>('counterparties', { id: m.clientId });
+  if (client?.type !== 'client') throw new AccountError('no such client');
+  const id = randomUUID();
+  const what = m.kind === 'confirmation' ? 'order confirmation' : m.kind === 'update' ? 'status update' : m.kind === 'followup' ? 'follow-up on the quote' : m.kind === 'reply' ? 'reply to their email' : 'payment reminder';
+  const out = await emit(a, 'sales', {
+    id, kind: 'message_draft', outputType: 'message', v: NONE,
+    content: { client_id: m.clientId, kind: m.kind, quote_id: m.quoteId, text: m.text },
+    card: {
+      step: 'message_review', stepType: 'request_approval',
+      change: `Approve this ${what} for ${client.name}?${m.note ? ` ${m.note}` : ''}`, before: null, after: { text: m.text },
+      source: { type: 'message', ref: `message:${id}`, link: `/messages/${id}` },
+      confidence: { score: 'pending', reason: m.kind === 'update' || m.kind === 'reply' ? 'Written by a model from what the business has on record; a person must read it.' : `Written from the approved quote with a fixed template (quote:${m.quoteId}); no model wrote it.` },
+      suggested_action: 'approve',
+    },
+  });
+  return { messageId: id, approvalId: out.approvalId! };
 }

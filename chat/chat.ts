@@ -1,53 +1,111 @@
 import { randomUUID } from 'node:crypto';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { agentChat } from '../agents/chat.ts';
+import { startFromChat, type TeamDeps } from '../agents/team.ts';
 import { AGENTS, type Agent } from '../agents/core.ts';
 import type { Writer } from '../agents/writer.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { decide, type Jev, type JevQuestion } from '../decisions/jev.ts';
+import type { Assist } from '../extraction/extract.ts';
 import { chat as strategyChat } from '../strategy/strategy.ts';
-import { buildWorkflow, type Drafter } from '../workflows/builder.ts';
-import { viewVersion } from '../workflows/engine.ts';
+import { buildWorkflow, reviseWorkflow, type Drafter } from '../workflows/builder.ts';
+import { CutOffError } from '../agents/llm.ts';
+import { MAX_PARTS, MAX_PART_CHARS } from '../config/asks.ts';
+import { createClient, stageList, visibleClientIds } from './clients.ts';
+import { jobFromChat, listNotes, prepareBulkQuote, prepareMessage, prepareQuote, type QuoteParser } from './session.ts';
+import { changeSummary, type Definition } from '../workflows/definition.ts';
 
-// The Chat (spec 6.4, 7). Every agent can be reached here. A conversation is either pinned to one agent (the person
-// chose it) or on Auto, where Jev picks the agent for each message (a typed routing decision, CLAUDE.md). When Jev is
-// unsure or unavailable the person is asked once and their answer decides. A person can keep several conversations
-// going at once; messages with no thread are the main conversation. Nothing here sends anything to a third party.
+// The Chat (spec 6.4, 7). Every agent can be reached here, but nobody picks one: Jev routes each message (a typed
+// routing decision, CLAUDE.md), so one session can involve several agents. When Jev is unsure or unavailable nothing is
+// guessed: the person is asked to say a little more and their next message is routed again. A person can keep several
+// sessions going; every message belongs to a session (the old no-thread conversation was reset, 5 Nov 2026). Nothing here
+// sends anything to a third party.
 
 export type ChatAgent = Agent;
-export interface ChatDeps { jev: Jev; drafter: Drafter; writer: Writer }
-export type ChatResult = { status: 'handled'; agent: ChatAgent; routedBy: 'jev' | 'person' } | { status: 'choose'; reason: string };
+// assist: reads uploaded documents in the background. Left out, uploads are only stored (until processPending runs).
+// sender: sends an email when a mail server is set (the invitation link; the daily digest has its own). Left out, nothing is emailed.
+export type ClientReader = (text: string) => Promise<{ name?: string } | null>;
+export interface ChatDeps { jev: Jev; drafter: Drafter; writer: Writer; quoter?: QuoteParser; clientReader?: ClientReader; team?: TeamDeps; assist?: Assist; sender?: { send(m: { to: string; subject: string; text: string }): Promise<void> } }
+export type ChatResult = { status: 'handled'; agent: ChatAgent; routedBy: 'jev' | 'person' } | { status: 'unsure'; reason: string };
 
 export const ROUTE_QUESTION: JevQuestion = {
   type: 'choice',
   instructions: 'Which helper should take this request?',
   criteria: {
-    builder: 'Create or change an automatic workflow: the steps, checks or approvals for how a piece of work is handled',
+    builder: 'Create or change an automatic workflow, check or run one, or the day-to-day work of orders, order confirmations and order status',
     strategy: 'Look at, plan or brainstorm the business, or ask about prices, margins, ideas or the business diagram',
-    research: 'Look into a topic in the background and report back with sources',
-    ops: 'Orders, order confirmations and order status',
-    sales: 'Client enquiries and quotes',
-    admin: 'Documents, deadlines, reminders and filing',
-    customer_service: 'Messages from clients: sorting them and drafting replies',
+    research: 'Look into a topic on the internet or in other data and report back with sources',
+    sales: 'Client enquiries, quotes, messages from clients and replies to them, and deliveries',
+    admin: 'Documents, deadlines, reminders and filing, or a question from the team about how things work here',
     marketing: 'Marketing briefs and content drafts',
   },
 };
-export const CHOOSE_TEXT = 'I am not sure which helper should take this. Which one do you want?';
+// The Builder both builds workflows and does the day-to-day work (the old Ops agent). Which one a message is, is a typed decision, so Jev makes it.
+export const BUILDER_KIND: JevQuestion = {
+  type: 'choice', instructions: 'Is this a request about building a workflow, or about the day-to-day work?',
+  criteria: { build: 'Create, change, check or run an automatic workflow', work: 'Day-to-day work: orders, order confirmations, order status, or a question about what the business has on record' },
+};
+// In a client's chat: what is the person asking for? A typed decision, so Jev makes it. Unsure means the message is routed as usual.
+export const ACTION_QUESTION: JevQuestion = {
+  type: 'choice', instructions: 'What is the person asking to be done for this client?',
+  criteria: {
+    quote: 'Prepare a quote for this client: what to quote, how many, at what price or markup',
+    confirm: 'Write the order confirmation for this client',
+    remind: 'Write a payment reminder for this client',
+    job: 'Add a small job or to-do to this client\'s list',
+    other: 'Anything else: a question, a note, a workflow, a message from the client',
+  },
+};
+// Sales, Marketing and Admin can be told to go and do a piece of work on their own (founder, 8 Nov 2026), in a client's chat or any other. A typed
+// decision, so Jev makes it: unsure means it is answered in the chat as before and nothing is started.
+export const JOB_QUESTION: JevQuestion = {
+  type: 'choice', instructions: 'Is the person asking the helper to go and do a piece of work on its own and come back with a result?',
+  criteria: {
+    job: 'They ask the helper to go and do something and report back: find, gather, prepare, draft, check, compare, work out',
+    chat: 'A question, a short request for an answer now, or conversation',
+  },
+};
+// In a chat that is not about one client: is the person asking for quotes for several clients at once? Jev decides; unsure means the message is routed as usual.
+export const BULK_QUESTION: JevQuestion = {
+  type: 'choice', instructions: 'Is the person asking to prepare quotes for several clients at once?',
+  criteria: {
+    quote_many: 'Prepare quotes for several clients at once, for example everyone who has not been quoted yet',
+    other: 'Anything else: a question, one client, a workflow, a job, conversation',
+  },
+};
+// In a chat that has no client yet: is it about one particular client? Jev decides (unsure means it is routed as usual). If it is, the helper finds
+// out what it needs to open the client's session: a name and an email address (founder, 10 Nov 2026: no form, it all happens in the chat).
+export const NEW_CLIENT_QUESTION: JevQuestion = {
+  type: 'choice', instructions: 'Is this message about one particular client or customer of the business?',
+  criteria: {
+    client: 'It is about one particular client or customer: introducing a new one, an enquiry from or for them, what they want, or work for them',
+    other: 'Anything else: a general question, the business as a whole, a workflow, research, marketing, documents, or several clients at once',
+  },
+};
+const EMAIL = /[^\s@<>,;()"']+@[^\s@<>,;()"']+\.[^\s@<>,;()"'.]+/;
+const JOBBERS: ChatAgent[] = ['sales', 'marketing', 'admin'];
+export const UNSURE_TEXT = 'I am not sure who should take this yet. Could you tell me a little more about what you need?';
 
-interface Msg { id: string; seq: number | string; role: 'user' | 'agent'; content: string; label: string | null; agent: ChatAgent | null; thread_id: string | null }
-export interface Thread { id: string; title: string; agent: ChatAgent | null; created_by: string }
+interface Msg { id: string; seq: number | string; created_at: Date | string; role: 'user' | 'agent'; content: string; label: string | null; agent: ChatAgent | null; thread_id: string | null; approval_id: string | null }
+export interface Thread { id: string; title: string; agent: ChatAgent | null; client_id: string | null; workflow_id: string | null; created_by: string; created_at: Date | string }
 const fail = (m: string): never => { throw new AccountError(m); };
 const isAgent = (x: string): x is ChatAgent => (AGENTS as readonly string[]).includes(x);
 
 // threadId null is the main conversation.
 export const messages = async (a: Actor, threadId: string | null = null) =>
   (await a.dal.find<Msg>('chat_messages')).filter((m) => (m.thread_id ?? null) === threadId).sort((x, y) => Number(x.seq) - Number(y.seq));
-const say = (a: Actor, threadId: string | null, role: Msg['role'], content: string, agent: ChatAgent | null, label: 'question' | null = null) =>
+const say = (a: Actor, threadId: string | null, role: Msg['role'], content: string, agent: ChatAgent | null, label: 'question' | 'complete' | null = null) =>
   a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label, agent, thread_id: threadId });
 
-export const threads = async (a: Actor) => (await a.dal.find<Thread>('chat_threads')).sort((x, y) => x.title.localeCompare(y.title) || x.id.localeCompare(y.id));
+// A client's chat is seen only by those who may see that client (admins see all; see clients.ts).
+export const threads = async (a: Actor) => {
+  const seen = await visibleClientIds(a);
+  return (await a.dal.find<Thread>('chat_threads')).filter((x) => (!x.client_id || seen.has(x.client_id))).sort((x, y) => x.title.localeCompare(y.title) || x.id.localeCompare(y.id));
+};
 export async function thread(a: Actor, id: string): Promise<Thread> {
-  return (await a.dal.find<Thread>('chat_threads', { id }))[0] ?? fail('That conversation does not exist.');
+  const t = (await a.dal.find<Thread>('chat_threads', { id }))[0];
+  if (!t || (t.client_id && !(await visibleClientIds(a)).has(t.client_id))) fail('That conversation does not exist.');
+  return t;
 }
 // agent null means Auto. A conversation pinned to a paused agent can still be created; the agent answers once it is turned back on.
 export async function newThread(a: Actor, o: { title: string; agent: string | null }): Promise<string> {
@@ -60,13 +118,7 @@ export async function newThread(a: Actor, o: { title: string; agent: string | nu
   return id;
 }
 
-// What the page should offer next: the choice buttons, or nothing (an answer to the Builder's question is just a message).
-export async function pending(a: Actor, threadId: string | null = null): Promise<'choose' | null> {
-  const last = (await messages(a, threadId)).at(-1);
-  return last?.role === 'agent' && last.label === 'question' && last.agent === null ? 'choose' : null;
-}
-
-async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, recorded: boolean, threadId: string | null, answerTo?: string) {
+async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, recorded: boolean, threadId: string | null, work = false) {
   // Earlier turns of this conversation, without the message being answered. Every agent gets them.
   // Strategy saves the message itself; the others are saved just below.
   const turns = async (saved: boolean) => (await messages(a, threadId)).slice(0, saved ? (recorded ? -2 : -1) : undefined);
@@ -77,60 +129,182 @@ async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, r
   }
   if (!recorded) await say(a, threadId, 'user', text, agent);
   const history = await turns(true);
-  if (agent !== 'builder') return void await say(a, threadId, 'agent', await agentChat(a, agent, text, d.writer, history), agent);
-  let r;
-  try { r = await buildWorkflow(a, d.drafter, { request: answerTo ?? text, answer: answerTo === undefined ? undefined : text, history }); }
-  catch (e) { if (e instanceof AccountError) throw e; throw new AccountError('The Builder could not be reached. Nothing was changed. Try again in a moment.'); }
-  if (r.status === 'question') return void await say(a, threadId, 'agent', r.question, 'builder', 'question');
-  if (r.status === 'unclear') return void await say(a, threadId, 'agent', r.message, 'builder');
-  if (r.status === 'rejected') return void await say(a, threadId, 'agent', `I could not build that as asked. ${r.problems.join(' ')}`, 'builder');
-  const v = await viewVersion(a.dal, r.versionId);
-  await say(a, threadId, 'agent', `I drafted "${v.name}" (version ${v.version}). It ran once on made-up data and nothing was changed. Open Business to read the plan and the steps, and to ask for it to be turned on.`, 'builder');
+  if (d.team && threadId && JOBBERS.includes(agent)) {
+    const k = await decide(a, d.jev, 'routing', JOB_QUESTION, { request: text });
+    if (k.ok && k.label === 'job') {
+      const th = await thread(a, threadId);
+      const notes = th.client_id ? (await listNotes(a, threadId)).map((n) => `- ${String(n.value)}`).join('\n') : '';
+      const context = th.client_id ? `This is for the client "${th.title}".${notes ? `\nNotes in this client session:\n${notes}` : ''}` : undefined;
+      await startFromChat(a, d.team, agent, text, threadId, context);
+      return void await say(a, threadId, 'agent', `I have started on it. I will post what I find here when I am done, with the sources I really read.`, agent);
+    }
+  }
+  if (agent !== 'builder' || work || !threadId) return void await say(a, threadId, 'agent', await agentChat(a, agent, text, d.writer, history, d.team, threadId ?? undefined), agent);
+  await buildInThread(a, d, threadId, text);
 }
+
+export const CUT_OFF = 'That was too much for the Builder to read in one go, and it came back with nothing. Nothing was changed. Send it in smaller parts, one topic at a time.';
 
 const audit = (a: Actor, agent: ChatAgent, by: 'jev' | 'person', threadId: string | null, jevReason?: string) =>
   appendAudit(a.dal, { actor: by === 'person' ? a.profileId : 'system', action: 'chat.routed', entity: `profile:${a.profileId}`, after: { agent, by, ...(threadId ? { thread: threadId } : {}), ...(jevReason ? { jev: jevReason } : {}) } });
 
-export async function send(a: Actor, d: ChatDeps, text: string, threadId: string | null = null): Promise<ChatResult> {
+export async function send(a: Actor, d: ChatDeps, text: string, threadId: string): Promise<ChatResult> {
   text = text.trim();
   if (!text) fail('Write a message first.');
   if (text.length > 4000) fail('That message is too long. Please shorten it.');
-  const pinned = threadId ? (await thread(a, threadId)).agent : null;
+  const open = await thread(a, threadId);
   const all = await messages(a, threadId);
   const last = all.at(-1);
-  // The Builder asked its one question: this message is the answer, so it stays with the Builder.
-  if (last?.role === 'agent' && last.label === 'question' && last.agent === 'builder') {
-    const request = all.slice(0, -1).reverse().find((m) => m.role === 'user')?.content ?? fail('I lost the request this answers. Please ask again.');
-    await say(a, threadId, 'user', text, 'builder');
-    await dispatch(a, d, 'builder', text, true, threadId, request);
-    return { status: 'handled', agent: 'builder', routedBy: 'person' };
+  // In a client's chat, "quote him ..." or "write the confirmation" makes a preview with one button, not a reply (founder, 8 Nov 2026).
+  if (open.client_id) {
+    const q = await decide(a, d.jev, 'routing', ACTION_QUESTION, { request: text });
+    if (q.ok && q.label !== 'other') {
+      await say(a, threadId, 'user', text, 'sales');
+      await audit(a, 'sales', 'jev', threadId);
+      if (q.label === 'quote') { if (d.quoter) await prepareQuote(a, d.quoter, threadId, text); else await say(a, threadId, 'agent', 'Quotes are not connected here, so nothing was prepared.', 'sales'); }
+      else if (q.label === 'job') await jobFromChat(a, threadId, text);
+      else await prepareMessage(a, threadId, q.label === 'confirm' ? 'confirmation' : 'reminder');
+      return { status: 'handled', agent: 'sales', routedBy: 'jev' };
+    }
   }
-  if (last?.role === 'agent' && last.label === 'question' && last.agent === null) fail('Choose an agent for your last message first.');
-  // A conversation pinned to an agent skips routing: the person already chose.
-  if (pinned) {
-    await audit(a, pinned, 'person', threadId);
-    await dispatch(a, d, pinned, text, false, threadId);
-    return { status: 'handled', agent: pinned, routedBy: 'person' };
+  if (!open.client_id && !open.workflow_id && open.agent === null && d.quoter) {
+    const b = await decide(a, d.jev, 'routing', BULK_QUESTION, { request: text });
+    if (b.ok && b.label === 'quote_many') {
+      await say(a, threadId, 'user', text, 'sales');
+      await audit(a, 'sales', 'jev', threadId);
+      await prepareBulkQuote(a, d.quoter, threadId, text);
+      return { status: 'handled', agent: 'sales', routedBy: 'jev' };
+    }
   }
-  const r = await decide(a, d.jev, 'routing', ROUTE_QUESTION, { request: text });
+  // A chat with no client yet that is about one: find out who they are and how to reach them, then it becomes their session.
+  if (!open.client_id && !open.workflow_id && open.agent === null && d.clientReader) {
+    const asking = last?.role === 'agent' && last.label === 'question' && last.agent === 'sales';
+    const c = asking ? null : await decide(a, d.jev, 'routing', NEW_CLIENT_QUESTION, { request: text });
+    if (asking || (c?.ok && c.label === 'client')) {
+      await say(a, threadId, 'user', text, 'sales');
+      await audit(a, 'sales', 'jev', threadId);
+      await openClientFromChat(a, d.clientReader, threadId);
+      return { status: 'handled', agent: 'sales', routedBy: 'jev' };
+    }
+  }
+  // After "tell me more", Jev sees the earlier message too, so a short answer can still be routed.
+  const earlier = last?.role === 'agent' && last.label === 'question' && last.agent === null ? all.slice(0, -1).reverse().find((m) => m.role === 'user')?.content : undefined;
+  const r = await decide(a, d.jev, 'routing', ROUTE_QUESTION, earlier ? { request: text, earlier } : { request: text });
   if (!r.ok) {
     await say(a, threadId, 'user', text, null);
-    await say(a, threadId, 'agent', CHOOSE_TEXT, null, 'question');
-    return { status: 'choose', reason: r.reason };
+    await say(a, threadId, 'agent', UNSURE_TEXT, null, 'question');
+    return { status: 'unsure', reason: r.reason };
   }
   const agent = r.label as ChatAgent;
+  let work = false;
+  if (agent === 'builder') {
+    const k = await decide(a, d.jev, 'routing', BUILDER_KIND, { request: text });
+    if (!k.ok) { await say(a, threadId, 'user', text, null); await say(a, threadId, 'agent', UNSURE_TEXT, null, 'question'); return { status: 'unsure', reason: k.reason }; }
+    work = k.label === 'work';
+  }
   await audit(a, agent, 'jev', threadId);
-  await dispatch(a, d, agent, text, false, threadId);
+  await dispatch(a, d, agent, text, false, threadId, work);
   return { status: 'handled', agent, routedBy: 'jev' };
 }
 
-// The person's answer to "which one?". The saved request goes to that agent; the question is not asked again.
-export async function choose(a: Actor, d: ChatDeps, agent: string, threadId: string | null = null): Promise<ChatResult> {
-  if (!isAgent(agent)) fail('Choose an agent from the list.');
-  if ((await pending(a, threadId)) !== 'choose') fail('There is nothing waiting for you to choose.');
-  const all = await messages(a, threadId);
-  const request = all.slice(0, -1).reverse().find((m) => m.role === 'user')?.content ?? fail('I lost the request. Please ask again.');
-  await audit(a, agent as ChatAgent, 'person', threadId);
-  await dispatch(a, d, agent as ChatAgent, request, true, threadId);
-  return { status: 'handled', agent: agent as ChatAgent, routedBy: 'person' };
+// Reads the whole chat so far for a name and an address. Missing either: ask for just that. Both: the chat becomes the client's session.
+async function openClientFromChat(a: Actor, read: ClientReader, threadId: string): Promise<void> {
+  const mine = (await messages(a, threadId)).filter((m) => m.role === 'user').map((m) => m.content).join('\n');
+  const email = mine.match(EMAIL)?.[0].toLowerCase();
+  let name: string | undefined;
+  try { name = (await read(mine))?.name?.trim() || undefined; } catch { name = undefined; }
+  const ask = (m: string) => say(a, threadId, 'agent', m, 'sales', 'question');
+  if (!name || !email) return void await ask(`This looks like a chat about a client. To open their session I need ${!name && !email ? 'their name and an email address' : !name ? 'their name' : 'an email address for them'}${name ? ` (I have the name ${name})` : email ? ` (I have the address ${email})` : ''}. ${!name && !email ? 'What are they?' : 'What is it?'}`);
+  const same = (await a.dal.find<{ name: string; email: string | null }>('counterparties', { type: 'client' })).find((c) => c.name.toLowerCase() === name.toLowerCase() || c.email?.toLowerCase() === email);
+  if (same) return void await say(a, threadId, 'agent', `${same.name} is already a client, so I have not made a second one. Open their session from the client list.`, 'sales');
+  try {
+    await createClient(a, name, { email, threadId });
+    await say(a, threadId, 'agent', `Done: this is now ${name}'s session, and I have ${email} as the way to reach them. Tell me what you need for them, for example a quote.`, 'sales');
+  } catch (e) {
+    if (!(e instanceof AccountError)) throw e;
+    await ask(`${e.message} Tell me another ${/address/.test(e.message) ? 'email address' : 'name'}.`);
+  }
+}
+
+// --- Sessions -------------------------------------------------------------------------------
+// What the Chat tab lists: every session with something in it, newest activity first, and the agents that took part.
+// client is set for a client's chat: the stage the client is at. A client's chat is listed even before anything is said in it.
+export interface Session { id: string; title: string; last: Date | string; agents: ChatAgent[]; client?: { id: string; stage: string } }
+export async function sessions(a: Actor): Promise<Session[]> {
+  const all = await a.dal.find<Msg>('chat_messages');
+  const stages = new Map((await a.dal.find<{ id: string; stage: string | null }>('counterparties')).map((c) => [c.id, c.stage]));
+  const first = (await stageList(a))[0];
+  const out: Session[] = [];
+  for (const th of await threads(a)) {
+    const mine = all.filter((m) => m.thread_id === th.id);
+    if (!mine.length && !th.client_id) continue;
+    const seen = new Set(mine.map((m) => m.agent));
+    const client = th.client_id ? { id: th.client_id, stage: stages.get(th.client_id) ?? first } : undefined;
+    out.push({ id: th.id, title: th.title, last: mine.reduce((x, m) => (new Date(m.created_at) > new Date(x) ? m.created_at : x), mine[0]?.created_at ?? th.created_at), agents: AGENTS.filter((g) => seen.has(g)), ...(client && { client }) });
+  }
+  return out.sort((x, y) => +new Date(y.last) - +new Date(x.last));
+}
+
+// The box on the Chat landing page: the first message opens a new session, named after it, and is routed like any other.
+export async function startSession(a: Actor, d: ChatDeps, text: string): Promise<string> {
+  const t = text.trim();
+  if (!t) fail('Write a message first.');
+  if (t.length > 4000) fail('That message is too long. Please shorten it.');
+  const id = await newThread(a, { title: t.replace(/\s+/g, ' ').slice(0, 60), agent: null });
+  await send(a, d, t, id);
+  return id;
+}
+
+// Splits at blank lines, packing paragraphs into parts of about MAX_PART_CHARS (a single huge paragraph is cut at a sentence). At most MAX_PARTS.
+export function splitParts(text: string): string[] {
+  if (text.length <= MAX_PART_CHARS) return [text];
+  const out: string[] = [];
+  for (const para of text.split(/\n\s*\n/).flatMap((p) => p.length <= MAX_PART_CHARS ? [p] : p.match(/[^.!?]+[.!?]*\s*/g) ?? [p])) {
+    if (out.length && (out.at(-1)! + '\n\n' + para).length <= MAX_PART_CHARS) out[out.length - 1] += '\n\n' + para.trim();
+    else out.push(para.trim());
+  }
+  if (out.length > MAX_PARTS) fail(`That message is too long to read in one go (it would need ${out.length} parts; the most is ${MAX_PARTS}). Please send it in two or three messages.`);
+  return out.filter(Boolean);
+}
+
+// A Builder chat builds a workflow one message at a time (founder, 4 Nov 2026, now per chat, 8 Nov 2026): the first message starts a
+// workflow, each later one in the same chat adds to it. Nothing ends it: it is a draft until someone asks for it to be turned on in
+// Business, and then the normal approval applies. A long message (a pasted procedure) is read in parts, each built on what the earlier
+// parts added. A part that fails stops the rest, and the reply says which parts are in and which are not: nothing is reported as built
+// that was not.
+export async function buildInThread(a: Actor, d: Pick<ChatDeps, 'drafter' | 'jev'>, threadId: string, text: string): Promise<void> {
+  const history = (await messages(a, threadId)).slice(0, -1);
+  let parts: string[];
+  try { parts = splitParts(text); } catch (e) { if (e instanceof AccountError) return void await say(a, threadId, 'agent', e.message, 'builder'); throw e; }
+  const added: string[] = []; let started = false, stop = '', stoppedAt = 0;
+  for (const [i, part] of parts.entries()) {
+    const wf = (await thread(a, threadId)).workflow_id;
+    const prior = wf ? (await a.dal.find<{ version: number; definition: Definition }>('workflow_versions', { workflow_id: wf })).sort((x, y) => y.version - x.version)[0]?.definition : undefined;
+    let r;
+    try {
+      const req = { request: part, history, jev: d.jev };
+      r = wf ? await reviseWorkflow(a, d.drafter, wf, req, true) : await buildWorkflow(a, d.drafter, req, true);
+    } catch (e) {
+      if (e instanceof AccountError) throw e;
+      stop = e instanceof CutOffError ? CUT_OFF : 'The Builder could not be reached. Nothing was changed. Try again in a moment.'; stoppedAt = i + 1; break;
+    }
+    if (r.status === 'unclear') stop = r.message;
+    else if (r.status === 'rejected') stop = `I could not add that as asked. ${r.problems.join(' ')}`;
+    else if (r.status !== 'drafted') stop = 'I could not add that. Please say it again in a little more detail.';
+    if (stop) { stoppedAt = i + 1; break; }
+    if (r.status === 'drafted' && !wf) await a.dal.update('chat_threads', { workflow_id: r.workflowId }, { id: threadId });
+    const [now] = await a.dal.find<{ definition: Definition }>('workflow_versions', { id: (r as { versionId: string }).versionId });
+    const known = new Set(prior?.steps.map((s) => s.id));
+    const fresh = now.definition.steps.filter((s) => !known.has(s.id)).map((s) => s.label);
+    if (!prior) started = true;
+    if (fresh.length) added.push(...fresh);
+    else if (prior) { const ch = changeSummary(prior, now.definition).slice(0, 3).join('; '); if (ch) added.push(ch); }
+  }
+  const said = (!added.length && !started ? '' : `${started ? 'Started the workflow. ' : ''}${added.length ? `Added: ${added.join('; ')}.` : ''}`.trim());
+  const next = 'Keep going in this chat, or open Business to read the plan and ask for it to be turned on. It runs once on made-up data first, which does not show it is right for your real work, and nothing is live until it is approved.';
+  if (parts.length === 1) return void await say(a, threadId, 'agent', stop ? stop : `${said || 'Changed: nothing new.'} ${next}`, 'builder');
+  const outcome = stop
+    ? `Your message was long, so I read it in ${parts.length} parts. ${stoppedAt === 1 ? 'Nothing from it is in yet' : stoppedAt === 2 ? 'Part 1 is in' : `Parts 1 to ${stoppedAt - 1} are in`}${said ? `. ${said}` : ''}. Part ${stoppedAt} was not added, and neither were the parts after it. ${stop} Send the rest again, in smaller pieces.`
+    : `Your message was long, so I read it in ${parts.length} parts. ${said || 'Nothing new was added.'} Check the plan in Business: anything in your message that is not there was not added. ${next}`;
+  await say(a, threadId, 'agent', outcome, 'builder');
 }

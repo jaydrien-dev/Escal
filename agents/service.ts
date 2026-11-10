@@ -1,6 +1,6 @@
 import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { decide, type Jev } from '../decisions/jev.ts';
-import { listItems } from '../memory/memory.ts';
+import { listCurrent } from '../memory/memory.ts';
 import { emit, gate, NONE, type Card } from './core.ts';
 import type { Writer } from './writer.ts';
 
@@ -21,10 +21,10 @@ const source = (m: Message) => ({ type: 'message', ref: m.sourceRef, link: link(
 
 // Jev tags the message (internal tag, no approval). If Jev cannot decide, a person does, through a card.
 export async function triage(a: Actor, jev: Jev, m: Message) {
-  await gate(a, 'customer_service');
+  await gate(a, 'sales');
   if (!m.sourceRef.trim()) throw new AccountError('a message needs a source');
   const d = await decide(a, jev, 'routing', { type: 'choice', instructions: 'What is this client message about?', criteria: TRIAGE_LABELS }, { text: m.text.slice(0, 1500) });
-  const out = await emit(a, 'customer_service', {
+  const out = await emit(a, 'sales', {
     kind: 'triage', v: NONE, content: { from: m.from, source: m.sourceRef, category: d.ok ? d.label : null, reason: d.ok ? null : d.reason },
     card: d.ok ? undefined : {
       step: 'triage', stepType: 'route', change: `What is the message from ${m.from} about? ${d.reason}`, before: null, after: d.label ?? null, source: source(m),
@@ -42,10 +42,10 @@ export const NOT_IN_KB = 'I could not find the answer to this in our knowledge b
 // and has the writer answer from those entries only. No entry, or a writer that cannot answer from them: the draft
 // says so. The draft always goes to a person's card, with the entries it came from.
 export async function draftReply(a: Actor, jev: Jev, writer: Writer, m: Message) {
-  await gate(a, 'customer_service');
+  await gate(a, 'sales');
   if (!m.sourceRef.trim()) throw new AccountError('a message needs a source');
   const q = words(m.text);
-  const kb = (await listItems(a, { type: 'fact', status: 'current' })).filter((i) => !i.restricted && i.entity_key?.startsWith('kb/'));
+  const kb = (await listCurrent(a, { type: 'fact' })).filter((i) => !i.restricted && i.entity_key?.startsWith('kb/'));
   const shortlist = kb
     .map((i) => ({ i, n: [...words(`${i.field} ${String(i.value)}`)].filter((w) => q.has(w)).length }))
     .filter((x) => x.n > 0).sort((x, y) => y.n - x.n).slice(0, MAX_CANDIDATES);
@@ -59,7 +59,7 @@ export async function draftReply(a: Actor, jev: Jev, writer: Writer, m: Message)
   let reply = NOT_IN_KB, used = hits, v = NONE;
   if (down) {
     // Jev is down: no draft is made from a guess. A person handles the message.
-    const out = await emit(a, 'customer_service', {
+    const out = await emit(a, 'sales', {
       kind: 'reply_draft', v: NONE, content: { source: m.sourceRef, found: false, reply: null, citations: [], reason: down },
       card: {
         step: 'reply_review', stepType: 'route', change: `A reply to ${m.from} could not be prepared. ${down}`, before: null, after: null, source: source(m),
@@ -86,7 +86,7 @@ export async function draftReply(a: Actor, jev: Jev, writer: Writer, m: Message)
       : `Reply to ${m.from}. The answer is not in the knowledge base, so the draft says so.`,
     confidence: { score: 'pending', reason: found ? `Each entry was judged relevant by Jev; the wording was written by a model from those entries only.` : 'No knowledge-base entry answers this.' },
   };
-  const out = await emit(a, 'customer_service', {
+  const out = await emit(a, 'sales', {
     kind: 'reply_draft', v, memoryItemIds: used.map((h) => h.id), card,
     content: { source: m.sourceRef, found, reply, citations },
   });

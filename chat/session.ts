@@ -1,0 +1,387 @@
+import { randomUUID } from 'node:crypto';
+import { AccountError, type Actor } from '../accounts/accounts.ts';
+import { approve, edit, getApproval, reject } from '../approvals/approvals.ts';
+import { draftClientMessage, draftQuote, releaseQuote, type QuoteLine } from '../agents/sales.ts';
+import { appendAudit } from '../audit/audit.ts';
+import type { Jev } from '../decisions/jev.ts';
+import { addItem, listItems, type Item } from '../memory/memory.ts';
+import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
+import { requireAdmin } from '../accounts/accounts.ts';
+import { isEnabled, setFlag } from '../config/flags.ts';
+import { PRICE_STALE_DAYS } from '../config/asks.ts';
+import { listMailboxes } from '../integrations/mailbox.ts';
+import { writeClientReply } from '../agents/chat.ts';
+import { checkLine } from '../agents/checks.ts';
+import type { Writer } from '../agents/writer.ts';
+import { LOST, canSeeClient, getClient, stageList, visibleClientIds } from './clients.ts';
+import { attach, moveClient } from './jobs.ts';
+
+// Inside a client session (founder, 8 Nov 2026): small jobs, notes only this session reads, and the one-step way to act. The employee
+// says what they want in the chat ("quote him 500 of widget-a at 12% over cost"); the helper shows a preview of exactly what it would do;
+// one button, "Do it", does it. The person who handles the client decides; an admin can see and decide everything.
+const fail = (m: string): never => { throw new AccountError(m); };
+
+// A client's chat the person may see; anything else reads as missing.
+interface ThreadRow { id: string; title: string; client_id: string }
+async function sessionThread(a: Actor, threadId: string): Promise<ThreadRow> {
+  const th = (await a.dal.find<{ id: string; title: string; client_id: string | null }>('chat_threads', { id: threadId }))[0];
+  if (!th?.client_id || !(await canSeeClient(a, th.client_id))) return fail('That conversation does not exist.');
+  return th as ThreadRow;
+}
+
+const post = (a: Actor, threadId: string, role: 'user' | 'agent', content: string, approvalId?: string) =>
+  a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, agent: 'sales', thread_id: threadId, approval_id: approvalId ?? null });
+
+// --- Small jobs and notes inside a session ------------------------------------------------------------------------------------
+export interface SessionJob { id: string; title: string; status: 'open' | 'done' }
+export async function listJobs(a: Actor, threadId: string): Promise<SessionJob[]> {
+  await sessionThread(a, threadId);
+  return (await a.dal.find<SessionJob & { created_at: string }>('session_jobs', { thread_id: threadId })).sort((x, y) => +new Date(x.created_at) - +new Date(y.created_at));
+}
+export async function addJob(a: Actor, threadId: string, title: string): Promise<void> {
+  await sessionThread(a, threadId);
+  const t = title.trim().replace(/\s+/g, ' ').slice(0, 120);
+  if (!t) fail('Say what the job is.');
+  const id = randomUUID();
+  await a.dal.insert('session_jobs', { id, thread_id: threadId, title: t, created_by: a.profileId });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'session_job.added', entity: `chat_thread:${threadId}`, after: { job: id } });
+}
+export async function finishJob(a: Actor, threadId: string, jobId: string): Promise<void> {
+  await sessionThread(a, threadId);
+  const n = await a.dal.update('session_jobs', { status: 'done', done_by: a.profileId, done_at: new Date().toISOString() }, { id: jobId, thread_id: threadId, status: 'open' });
+  if (!n) fail('That job is not open.');
+  await appendAudit(a.dal, { actor: a.profileId, action: 'session_job.done', entity: `chat_thread:${threadId}`, after: { job: jobId } });
+}
+
+// A note for this session only. It is memory (a source, a trust label, the privacy check, Jev's tier), but only this session reads it.
+export async function addNote(a: Actor, jev: Jev, threadId: string, text: string): Promise<{ status: string }> {
+  const th = await sessionThread(a, threadId);
+  const t = text.trim().slice(0, 1000);
+  if (!t) fail('Write the note first.');
+  const r = await addItem(a, jev, { type: 'observation', entityKey: th.title, field: 'note', value: t, sourceReference: `chat_thread:${threadId}` }, { sessionId: threadId });
+  return { status: r.status };
+}
+// Shares a session note with the whole business. It is a new proposal in the usual memory pipeline (Jev's tier, the privacy check, the
+// Inbox approval), with this session as its source; the note itself stays where it is.
+export async function promoteNote(a: Actor, jev: Jev, threadId: string, itemId: string): Promise<{ status: string }> {
+  const th = await sessionThread(a, threadId);
+  const note = (await listNotes(a, threadId)).find((n) => n.id === itemId) ?? fail('That note is not in this session.');
+  const r = await addItem(a, jev, { type: 'observation', entityKey: th.title, field: 'note', value: note.value, sourceReference: `memory_item:${note.id}` });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'session_note.shared', entity: `chat_thread:${threadId}`, after: { note: note.id, proposed: r.id } });
+  return { status: r.status };
+}
+export async function listNotes(a: Actor, threadId: string): Promise<Item[]> {
+  await sessionThread(a, threadId);
+  return (await listItems(a, { type: 'observation' }, threadId)).filter((i) => i.thread_id === threadId && i.status !== 'rejected' && i.status !== 'superseded');
+}
+
+// --- Say it, preview it, do it --------------------------------------------------------------------------------------------------
+// The model only reads the request into a few typed fields (which item, how many, what markup or price). It never picks a price: every
+// line must match a price on record, and anything unclear stops with a plain reason instead of a guess.
+export type QuoteParser = (text: string, items: string[]) => Promise<{ lines: { item: string; quantity?: number; markup?: number; sell?: number }[] } | null>;
+
+interface PriceRow { id: string; item: string; value: string | number; currency: string; unit: string | null; valid_from: Date | string | null; valid_to: Date | string | null; counterparty_id: string; confirmed_at?: Date | string }
+const day = (d: Date | string | null) => (d ? new Date(d).toISOString().slice(0, 10) : null);
+const money = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+export async function prepareQuote(a: Actor, parse: QuoteParser, threadId: string, text: string, now = new Date()): Promise<void> {
+  const th = await sessionThread(a, threadId);
+  const client = await getClient(a, th.client_id);
+  const say = (m: string, approvalId?: string) => post(a, threadId, 'agent', m, approvalId);
+  const prices = await a.dal.find<PriceRow>('prices');
+  const known = [...new Set(prices.map((p) => p.item))];
+  const suppliers = new Map((await a.dal.find<{ id: string; name: string }>('counterparties')).map((c) => [c.id, c.name]));
+  const parsed = known.length ? await parse(text, known) : null;
+  if (!parsed?.lines.length) return void await say(known.length
+    ? `I could not tell what to quote. I can only quote items that have a price on record, and nothing here matched one. On record: ${known.slice(0, 8).join(', ')}${known.length > 8 ? ' and more' : ''}. Say which item, how many, and either the price or how much over cost, for example "500 of ${known[0]} at 12% over cost". If this job has no price on record yet, add its rate in Memory first, then ask again.`
+    : 'There are no prices on record yet, so I cannot quote anything. Add them in Memory first.');
+  const today = now.toISOString().slice(0, 10);
+  const lines: QuoteLine[] = [], problems: string[] = [], old: string[] = [];
+  for (const l of parsed.lines) {
+    const rows = prices.filter((p) => p.item.toLowerCase() === l.item.toLowerCase() && (!day(p.valid_from) || day(p.valid_from)! <= today) && (!day(p.valid_to) || day(p.valid_to)! >= today));
+    if (!rows.length) { problems.push(`There is no price on record for ${l.item} that is valid today.`); continue; }
+    let use = rows;
+    if (rows.length > 1) { // naming the supplier ("from Mill") picks one; otherwise it is asked, never guessed
+      const named = rows.filter((p) => suppliers.get(p.counterparty_id) && text.toLowerCase().includes(suppliers.get(p.counterparty_id)!.toLowerCase()));
+      if (named.length === 1) use = named;
+      else { problems.push(`There is more than one price on record for ${l.item}, from ${[...new Set(rows.map((p) => suppliers.get(p.counterparty_id) ?? 'a supplier'))].join(' and ')}. Say which supplier, for example "from ${suppliers.get(rows[0].counterparty_id) ?? 'the supplier'}".`); continue; }
+    }
+    if (l.sell === undefined && l.markup === undefined) { problems.push(`For ${l.item}, say the price to quote or how much over cost.`); continue; }
+    if (use[0].confirmed_at && now.getTime() - new Date(use[0].confirmed_at).getTime() > PRICE_STALE_DAYS * 86_400_000) old.push(l.item);
+    lines.push({ item: l.item, priceId: use[0].id, quantity: l.quantity, ...(l.sell !== undefined ? { sell: l.sell } : { markup: l.markup }) });
+  }
+  if (problems.length) return void await say(`I did not make a quote. ${problems.join(' ')}`);
+  const r = await draftQuote(a, { clientId: th.client_id, lines }, now);
+  if (r.status === 'incomplete') return void await say(`I did not make a quote. ${r.problems.join(' ')}`);
+  await attach(a, th.client_id, 'quote', r.quoteId, `quote:${r.quoteId}`);
+  const [q] = await a.dal.find<{ items: { item: string; sell: number; quantity: number; currency: string; unit: string | null }[] }>('quotes', { id: r.quoteId });
+  const verdict = r.check.status === 'below' ? ' This is BELOW your margin threshold.' : r.check.status === 'threshold_not_set' ? ' No margin threshold is set, so it is yours to judge.' : '';
+  const pct = r.margin === null ? 'unknown' : `${(r.margin * 100).toFixed(1)}%`;
+  await say(`Here is the quote for ${client.name}, not done yet:\n${describe(q)}\nTotal ${totalOf(q)}. Margin ${pct} over cost.${verdict}${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}${old.length ? ` The price for ${old.join(', ')} was last confirmed over ${PRICE_STALE_DAYS} days ago: check it is still right.` : ''}\n"Do it" approves this quote and moves ${client.name} to Quoted. ${await sendNote(a)}`, r.approvalId);
+}
+
+// The card for this client, still waiting: a quote or a message to them. Anything else reads as missing.
+async function pending(a: Actor, threadId: string, approvalId: string) {
+  const th = await sessionThread(a, threadId);
+  const ap = await getApproval(a.dal, approvalId).catch(() => undefined);
+  const ref = ap?.proposal.source.ref ?? '';
+  let clientId: string | undefined, kind: 'quote' | 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' = 'quote', quoteId = '', text = '';
+  if (ref.startsWith('quote:')) { quoteId = ref.slice(6); clientId = (await a.dal.find<{ client_id: string }>('quotes', { id: quoteId }))[0]?.client_id; }
+  else if (ref.startsWith('message:')) {
+    const c = (await a.dal.find<{ content: { client_id: string; kind: 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply'; quote_id: string; text: string } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content;
+    clientId = c?.client_id; kind = c?.kind ?? 'confirmation'; quoteId = c?.quote_id ?? ''; text = c?.text ?? '';
+  }
+  if (!ap || clientId !== th.client_id) return fail('That is not for this client.');
+  if (ap.status !== 'pending' && ap.status !== 'escalated') return fail('That has already been dealt with.');
+  return { kind, quoteId, text, client: await getClient(a, th.client_id) };
+}
+
+const describe = (q: { items: { item: string; sell: number; quantity: number; currency: string; unit: string | null }[] }) =>
+  q.items.map((l) => `- ${l.quantity} × ${l.item} at ${money(l.sell)} ${l.currency}${l.unit ? ` per ${l.unit}` : ''}`).join('\n');
+const totalOf = (q: { items: { sell: number; quantity: number; currency: string }[] }) => `${money(q.items.reduce((s, l) => s + l.sell * l.quantity, 0))} ${q.items[0].currency}`;
+
+// An order confirmation or a payment reminder, from the latest approved quote of this client. Fixed wording; no model writes it.
+export async function prepareMessage(a: Actor, threadId: string, kind: 'confirmation' | 'reminder'): Promise<void> {
+  const th = await sessionThread(a, threadId);
+  const client = await getClient(a, th.client_id);
+  const say = (m: string, approvalId?: string) => post(a, threadId, 'agent', m, approvalId);
+  const quotes = (await a.dal.find<{ id: string; client_id: string; status: string; items: Parameters<typeof describe>[0]['items'] }>('quotes')).filter((q) => q.client_id === th.client_id && q.status === 'approved');
+  const order = (await a.dal.find<{ action: string; entity: string }>('audit_log')).filter((e) => e.action === 'quote.approved').map((e) => e.entity.slice(6));
+  const q = [...quotes].sort((x, y) => order.indexOf(y.id) - order.indexOf(x.id))[0];
+  if (!q) return void await say(`There is no approved quote for ${client.name} yet, so I cannot write that. Ask for the quote first.`);
+  const text = kind === 'confirmation'
+    ? `Dear ${client.name},\n\nThank you for your order. This confirms:\n${describe(q)}\nTotal: ${totalOf(q)}.\n\nPlease tell us if anything here is not right.`
+    : `Dear ${client.name},\n\nA friendly reminder that payment of ${totalOf(q)} for this order is still outstanding:\n${describe(q)}\n\nIf you have already paid, please ignore this note and tell us the date so we can update our records.`;
+  const r = await draftClientMessage(a, { clientId: th.client_id, kind, quoteId: q.id, text });
+  await say(`Here is the ${kind === 'confirmation' ? 'order confirmation' : 'payment reminder'} for ${client.name}, not done yet:\n\n${text}\n\n"Do it" approves this text${kind === 'confirmation' ? ` and moves ${client.name} to Confirmed` : ''}. ${await sendNote(a)}`, r.approvalId);
+}
+
+// A quiet quote (Phase 1): fixed wording from the approved quote, no model. It is a draft with a card and one button like every other message.
+export async function prepareFollowUp(a: Actor, threadId: string, quoteId: string): Promise<{ approvalId: string }> {
+  const th = await sessionThread(a, threadId);
+  const client = await getClient(a, th.client_id);
+  const [q] = await a.dal.find<Parameters<typeof describe>[0]>('quotes', { id: quoteId, client_id: th.client_id, status: 'approved' });
+  if (!q) return fail('There is no approved quote to follow up.');
+  const text = `Dear ${client.name},
+
+We sent you this quote and have not heard back yet:
+${describe(q)}
+Total: ${totalOf(q)}.
+
+Please tell us if you would like to go ahead, or if you would like anything changed.`;
+  const r = await draftClientMessage(a, { clientId: th.client_id, kind: 'followup', quoteId, text });
+  await appendAudit(a.dal, { actor: 'agent:sales', action: 'client.followup_drafted', entity: `counterparty:${th.client_id}`, source: `quote:${quoteId}`, after: { quote: quoteId, approval: r.approvalId } });
+  await post(a, threadId, 'agent', `${client.name} has not replied to the quote. Here is a follow-up, not done yet:
+
+${text}
+
+"Do it" approves this text. ${await sendNote(a)}`, r.approvalId);
+  return r;
+}
+
+// A reply to an email from the client (Phase 2): written by the Sales helper from what the business has on record and this session's notes,
+// shown as a draft with one button. The model only writes text; it sends nothing.
+export async function prepareReply(a: Actor, threadId: string, mail: string, w: Writer): Promise<void> {
+  const th = await sessionThread(a, threadId);
+  const client = await getClient(a, th.client_id);
+  const { text, issues, calls } = await writeClientReply(a, w, client.name, mail, threadId);
+  const r = await draftClientMessage(a, { clientId: th.client_id, kind: 'reply', quoteId: '', text, note: checkLine(issues) || undefined });
+  await appendAudit(a.dal, { actor: 'agent:sales', action: 'client.reply_drafted', entity: `counterparty:${th.client_id}`, after: { approval: r.approvalId, calls, unchecked: issues.length } });
+  await post(a, threadId, 'agent', `${client.name} wrote in. Here is a reply, not done yet:
+
+${text}
+
+${issues.length ? `${checkLine(issues)}
+
+` : ''}"Do it" approves this text. ${await sendNote(a)}`, r.approvalId);
+}
+
+// A small job from the chat: "add a job to book the truck". No preview: it only adds a line to the list, which anyone can tick off.
+export async function jobFromChat(a: Actor, threadId: string, text: string): Promise<void> {
+  const title = text.replace(/^\s*(ok[, ]+)?(please[, ]+)?(add|create|make|note)( a| the)?( small| new)? (job|task|to-?do)( to| for| to do)?[:,\s]*/i, '').trim() || text.trim();
+  await addJob(a, threadId, title);
+  await post(a, threadId, 'agent', `Added the job: ${title.slice(0, 120)}. You will find it under Small jobs.`);
+}
+
+// --- Sending (founder, 9 Nov 2026) ----------------------------------------------------------------------------------------------
+// "Do it" is still the approval. When an admin has switched sending on, a mail server is set and the client has an address on record, the
+// approved text is also emailed to the client, from the business's mail server. Every other case says plainly that nothing was sent.
+type Outbox = { send(m: { to: string; subject: string; text: string; replyTo?: string }): Promise<void> };
+export const sendingOn = (a: Actor) => isEnabled(a.dal, 'third_party_send');
+export async function setSending(a: Actor, on: boolean): Promise<void> { await requireAdmin(a); await setFlag(a.dal, 'third_party_send', on, a.profileId); }
+const sendNote = async (a: Actor) => (await sendingOn(a)) ? 'Sending is on: "Do it" also emails it to the client, if they have an address on record.' : 'Sending is off, so you send it yourself.';
+
+async function deliver(a: Actor, client: { id: string; name: string }, kind: string, approvalId: string, subject: string, body: string, sender?: Outbox): Promise<{ sent: boolean; line: string }> {
+  if (!(await sendingOn(a))) return { sent: false, line: `Sending is off, so nothing was sent to ${client.name}: send it yourself.` };
+  const to = (await a.dal.find<{ email: string | null }>('counterparties', { id: client.id }))[0]?.email;
+  if (!to) return { sent: false, line: `${client.name} has no email address on record, so nothing was sent. Add one on the client details page, or send it yourself.` };
+  if (!sender) return { sent: false, line: `No mail server is set up, so nothing was sent to ${client.name}: send it yourself.` };
+  try {
+    // Replies go to the connected business mailbox, where the team reads them (founder, 10 Nov 2026).
+    const replyTo = (await listMailboxes(a.dal)).find((m) => m.status === 'connected')?.username;
+    await sender.send({ to, subject, text: body, ...(replyTo && { replyTo }) });
+    await appendAudit(a.dal, { actor: a.profileId, action: 'client.message_sent', entity: `counterparty:${client.id}`, after: { kind, approval: approvalId, to_domain: to.split('@')[1] ?? '' } });
+    return { sent: true, line: `Sent to ${to}.` };
+  } catch (e) {
+    await appendAudit(a.dal, { actor: a.profileId, action: 'client.message_send_failed', entity: `counterparty:${client.id}`, after: { kind, approval: approvalId, error: String(e instanceof Error ? e.message : e).slice(0, 200) } });
+    return { sent: false, line: `Sending to ${to} failed, so nothing was sent. Try again, or send it yourself.` };
+  }
+}
+
+// The text of a message that is waiting, for the "change it first" box. A quote has no text to change here.
+export async function draftText(a: Actor, threadId: string, approvalId: string): Promise<string | null> {
+  const p = await pending(a, threadId, approvalId).catch(() => undefined);
+  return p && p.kind !== 'quote' && p.text ? p.text : null;
+}
+
+// "Do it", or "do it with my changes" for a message: the person's version is what is approved and sent, the original is kept, and the difference is
+// what the helpers later learn from (agents/lessons.ts).
+export async function doIt(a: Actor, threadId: string, approvalId: string, sender?: Outbox, changed?: { text: string; reason?: string }): Promise<void> {
+  const p = await pending(a, threadId, approvalId);
+  const { kind, quoteId, client } = p;
+  let text = p.text;
+  const mine = changed?.text.replace(/\r\n/g, '\n').trim();
+  if (mine && kind !== 'quote' && mine !== text.trim()) { await edit(a, approvalId, { text: mine }, changed?.reason?.trim().slice(0, 300) || undefined); text = mine; }
+  else await approve(a, approvalId);
+  const stages = await stageList(a);
+  const toStage = kind === 'quote' ? 'Quoted' : kind === 'confirmation' ? 'Confirmed' : null;
+  let body = text, subject = kind === 'confirmation' ? 'Your order confirmation' : kind === 'update' ? 'An update on your order' : kind === 'followup' ? 'Following up on your quote' : kind === 'reply' ? 'Re: your message' : 'A reminder about your payment';
+  if (kind === 'quote') {
+    await releaseQuote(a, quoteId);
+    const [q] = await a.dal.find<Parameters<typeof describe>[0]>('quotes', { id: quoteId });
+    body = `Dear ${client.name},\n\nHere is our quote:\n${describe(q)}\nTotal: ${totalOf(q)}.\n\nPlease tell us if you would like to go ahead.`; // no cost, no margin
+    subject = 'Your quote';
+  }
+  // A person may move a client either way, so a new quote brings a client back from Waiting or Confirmed. A finished client stays where it is.
+  const finished = client.stage === 'Paid' || client.stage === stages[stages.length - 1] || client.stage === LOST;
+  let moved = '';
+  if (toStage && stages.includes(toStage) && !finished && client.stage !== toStage) {
+    // The move rests on what the platform recorded: the approved quote, or the approved confirmation.
+    await moveClient(a, client.id, toStage, kind === 'quote' ? { kind: 'quote', ref: quoteId } : { kind: 'approval', ref: approvalId }); moved = ` ${client.name} is now at ${toStage}.`; }
+  const out = await deliver(a, client, kind, approvalId, subject, body, sender);
+  await post(a, threadId, 'agent', `Done. ${kind === 'quote' ? 'The quote is approved.' : 'Approved.'}${moved} ${out.line}${out.sent ? '' : `\n\nHere is the text to send yourself:\n\n${body}`}`);
+}
+export async function notThis(a: Actor, threadId: string, approvalId: string, reason?: string): Promise<void> {
+  await pending(a, threadId, approvalId);
+  await reject(a, approvalId, reason?.trim().slice(0, 300) || undefined);
+  await post(a, threadId, 'agent', 'Left it. Nothing was changed.');
+}
+
+// Whether a message waiting for "Do it" still waits, for the buttons on the page.
+export async function waitingApprovals(a: Actor, threadId: string): Promise<Set<string>> {
+  await sessionThread(a, threadId);
+  const ids = (await a.dal.find<{ approval_id: string | null; thread_id: string | null }>('chat_messages')).filter((m) => m.thread_id === threadId && m.approval_id).map((m) => m.approval_id!);
+  const open = new Set<string>();
+  for (const id of ids) { const ap = await getApproval(a.dal, id).catch(() => undefined); if (ap && (ap.status === 'pending' || ap.status === 'escalated')) open.add(id); }
+  return open;
+}
+
+// --- Payments, marked by hand --------------------------------------------------------------------------------------------------
+// No payment service is connected (founder, 8 Nov 2026), so the team says whether a payment came. The platform records who said it and
+// never claims money arrived on its own. An admin may switch on a check: then a marked payment waits for an admin to confirm it before the
+// client moves to Paid.
+export interface PaymentRow { id: string; amount: string | number | null; currency: string | null; note: string | null; status: 'received' | 'awaiting_check' | 'confirmed' | 'not_received'; marked_by: string }
+const needCheck = async (a: Actor) => (((await getOrganisation(a))?.settings ?? {}) as { payments_need_check?: boolean }).payments_need_check === true;
+export const paymentsNeedCheck = needCheck;
+export async function setPaymentsNeedCheck(a: Actor, on: boolean): Promise<void> {
+  await requireAdmin(a);
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
+  await updateOrganisation(a, { settings: { ...settings, payments_need_check: on } });
+}
+const nameOf = async (a: Actor, id: string) => (await a.dal.find<{ id: string; name: string }>('profiles', { id }))[0]?.name ?? 'Someone';
+
+async function moveToPaid(a: Actor, clientId: string): Promise<string> {
+  const stages = await stageList(a);
+  const c = await getClient(a, clientId);
+  if (!stages.includes('Paid') || c.stage === 'Paid' || c.stage === stages[stages.length - 1] || c.stage === LOST) return ''; // a payment can come at any point
+  await moveClient(a, clientId, 'Paid'); // the team's word, so a person's move
+  return ` ${c.name} is now at Paid.`;
+}
+
+export async function markPayment(a: Actor, threadId: string, o: { received: boolean; amount?: number; currency?: string; note?: string }): Promise<void> {
+  const th = await sessionThread(a, threadId);
+  const amount = o.amount !== undefined && Number.isFinite(o.amount) && o.amount > 0 ? o.amount : null;
+  const status = !o.received ? 'not_received' as const : (await needCheck(a)) ? 'awaiting_check' as const : 'received' as const;
+  const id = randomUUID();
+  await a.dal.insert('client_payments', { id, counterparty_id: th.client_id, amount, currency: o.currency?.trim().toUpperCase().slice(0, 3) || null, note: o.note?.trim().slice(0, 300) || null, status, marked_by: a.profileId });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'payment.marked', entity: `counterparty:${th.client_id}`, after: { payment: id, status, amount } });
+  const who = await nameOf(a, a.profileId);
+  const how = amount === null ? '' : ` of ${money(amount)}${o.currency ? ` ${o.currency.trim().toUpperCase().slice(0, 3)}` : ''}`;
+  const tail = status === 'not_received' ? ' Nothing was changed.' : status === 'awaiting_check' ? ' It waits for an admin to confirm before the client moves to Paid.' : await moveToPaid(a, th.client_id);
+  await post(a, threadId, 'agent', status === 'not_received' ? `${who} marked that payment${how} has not come yet.${tail}` : `${who} marked payment${how} as received. This is the team's word: no payment service is connected, so the platform did not see it.${tail}`);
+}
+
+// An admin confirms or does not confirm a payment that waits for a check.
+export async function checkPayment(a: Actor, threadId: string, paymentId: string, ok: boolean): Promise<void> {
+  await requireAdmin(a);
+  const th = await sessionThread(a, threadId);
+  const n = await a.dal.update('client_payments', { status: ok ? 'confirmed' : 'not_received', checked_by: a.profileId, checked_at: new Date().toISOString() }, { id: paymentId, counterparty_id: th.client_id, status: 'awaiting_check' });
+  if (!n) fail('That payment is not waiting for a check.');
+  await appendAudit(a.dal, { actor: a.profileId, action: ok ? 'payment.confirmed' : 'payment.not_confirmed', entity: `counterparty:${th.client_id}`, after: { payment: paymentId } });
+  const tail = ok ? await moveToPaid(a, th.client_id) : '';
+  await post(a, threadId, 'agent', ok ? `${await nameOf(a, a.profileId)} confirmed the payment.${tail}` : `${await nameOf(a, a.profileId)} did not confirm the payment, so the client stays where they are.`);
+}
+
+export async function listPayments(a: Actor, threadId: string): Promise<PaymentRow[]> {
+  const th = await sessionThread(a, threadId);
+  return (await a.dal.find<PaymentRow & { counterparty_id: string; marked_at: string }>('client_payments', { counterparty_id: th.client_id })).sort((x, y) => +new Date(x.marked_at) - +new Date(y.marked_at)).slice(-5);
+}
+
+// A job started by a helper from this chat posts its result back here, as what the platform recorded (sources it really read), or why it stopped.
+export async function postTaskResult(a: Actor, threadId: string, agent: string, text: string): Promise<void> {
+  await a.dal.insert('chat_messages', { id: randomUUID(), role: 'agent', author: null, content: text, agent, thread_id: threadId });
+}
+
+// --- Quote several clients at once (founder, 9 Nov 2026) ---------------------------------------------------------------------------
+// "Quote everyone who has not been quoted yet, 500 of widget-a at 12%": each client at the first stage that this person may see gets its own
+// preview in its own chat, by the same rules as one quote (a price on record for every line, otherwise skipped with the reason). Nothing is
+// approved until a person presses the button: one for all of them here, or "Do it" in a client's own chat.
+const MAX_BULK = 50;
+const lastIn = async (a: Actor, threadId: string) => (await a.dal.find<{ seq: number | string; content: string; approval_id: string | null; thread_id: string | null }>('chat_messages')).filter((m) => m.thread_id === threadId).sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
+
+export async function prepareBulkQuote(a: Actor, parse: QuoteParser, originId: string, text: string, now = new Date()): Promise<void> {
+  const first = (await stageList(a))[0];
+  const seen = await visibleClientIds(a);
+  const all = (await a.dal.find<{ id: string; name: string; stage: string | null }>('counterparties', { type: 'client' })).filter((c) => seen.has(c.id) && (c.stage ?? first) === first).sort((x, y) => x.name.localeCompare(y.name));
+  const chosen = all.slice(0, MAX_BULK);
+  if (!chosen.length) return void await post(a, originId, 'agent', `Nobody you can see is at ${first}, so there is nobody to quote.`);
+  const threads = await a.dal.find<{ id: string; client_id: string | null }>('chat_threads');
+  const ready: { name: string; approval: string }[] = [], skipped: string[] = [];
+  for (const c of chosen) {
+    const th = threads.find((x) => x.client_id === c.id);
+    if (!th) { skipped.push(`${c.name}: no chat`); continue; }
+    try {
+      await prepareQuote(a, parse, th.id, text, now);
+      const m = await lastIn(a, th.id);
+      if (m?.approval_id) ready.push({ name: c.name, approval: m.approval_id }); else skipped.push(`${c.name}: ${(m?.content ?? '').slice(0, 200)}`);
+    } catch (e) { skipped.push(`${c.name}: ${e instanceof Error ? e.message : 'could not be prepared'}`); }
+  }
+  const head = ready.length ? `I prepared ${ready.length} quote${ready.length === 1 ? '' : 's'}, each in its own client's chat, not done yet (clients at ${first}):\n${ready.map((r) => `- ${r.name}`).join('\n')}` : `I did not prepare any quote (clients at ${first}).`;
+  const tail = (skipped.length ? `\n\nSkipped:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '') + (all.length > MAX_BULK ? `\n\nOnly the first ${MAX_BULK} were tried; ask again for the rest.` : '');
+  await post(a, originId, 'agent', ready.length ? `${head}${tail}\n\n"Do it for all" approves every one of them. ${await sendNote(a)}` : `${head}${tail}`, ready[0]?.approval);
+  if (ready.length) await appendAudit(a.dal, { actor: a.profileId, action: 'quote.bulk_prepared', entity: `chat_thread:${originId}`, after: { anchor: ready[0].approval, approvals: ready.map((r) => r.approval) } });
+}
+
+async function bulkOf(a: Actor, originId: string, anchor: string) {
+  return (await a.dal.find<{ action: string; entity: string; after: { anchor?: string; approvals?: string[] } | null }>('audit_log')).find((e) => e.action === 'quote.bulk_prepared' && e.entity === `chat_thread:${originId}` && e.after?.anchor === anchor)?.after?.approvals ?? null;
+}
+// Which "Do it for all" buttons still have something to do, in a chat that is not a client's.
+export async function bulkWaiting(a: Actor, originId: string): Promise<Set<string>> {
+  const open = new Set<string>();
+  for (const m of (await a.dal.find<{ approval_id: string | null; thread_id: string | null }>('chat_messages')).filter((x) => x.thread_id === originId && x.approval_id)) {
+    for (const id of (await bulkOf(a, originId, m.approval_id!)) ?? []) { const ap = await getApproval(a.dal, id).catch(() => undefined); if (ap && (ap.status === 'pending' || ap.status === 'escalated')) { open.add(m.approval_id!); break; } }
+  }
+  return open;
+}
+export async function doAll(a: Actor, originId: string, anchor: string, sender?: Outbox): Promise<void> {
+  const th = (await a.dal.find<{ id: string; client_id: string | null }>('chat_threads', { id: originId }))[0];
+  const ids = th && !th.client_id ? await bulkOf(a, originId, anchor) : null;
+  if (!ids) return fail('Those quotes are not waiting here.');
+  const msgs = await a.dal.find<{ approval_id: string | null; thread_id: string | null }>('chat_messages');
+  let done = 0, left = 0;
+  for (const id of ids) {
+    const tid = msgs.find((m) => m.approval_id === id && m.thread_id !== originId)?.thread_id;
+    try { if (!tid) throw new Error('missing'); await doIt(a, tid, id, sender); done++; } catch { left++; }
+  }
+  await post(a, originId, 'agent', `Approved ${done} quote${done === 1 ? '' : 's'}.${left ? ` ${left} could not be done: already dealt with, or not yours to decide.` : ''}`);
+}

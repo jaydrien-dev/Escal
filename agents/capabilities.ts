@@ -1,0 +1,52 @@
+import type { STEP_TYPES } from '../accounts/accounts.ts';
+
+// Who can do what (founder, 6 Nov 2026). Every step of a workflow is handled by at least one helper, or several working together, and
+// the Builder coordinates them all. A step is only drawn up if it is within what the platform can really do: either a helper does it by
+// itself, or a helper prepares it and a person finishes it (assisted), or a person does it with a helper keeping track (manual).
+// This file holds no logic about the world outside; it is the one list to change when a helper learns something new (a social media
+// account, an advertising account, a phone or message service, a browser).
+export const AGENTS = ['builder', 'sales', 'admin', 'marketing', 'research', 'strategy'] as const;
+export type Agent = (typeof AGENTS)[number];
+export const AGENT_NAME: Record<Agent, string> = {
+  builder: 'Builder agent', sales: 'Sales and service agent', admin: 'Admin agent', marketing: 'Marketing agent', research: 'Research agent', strategy: 'Strategy agent',
+};
+
+type StepKind = (typeof STEP_TYPES)[number];
+export interface Capability { does: string; steps: readonly StepKind[]; connectors: readonly string[] }
+
+export const CAPABILITIES: Record<Agent, Capability> = {
+  builder: {
+    does: 'Builds and runs workflows, coordinates the other helpers, and does the day-to-day work (orders, order status). Has a browser for public pages. Can take on any kind of step.',
+    steps: ['extract', 'lookup', 'compare', 'compute', 'draft', 'route', 'request_approval', 'send', 'update_record', 'notify', 'log', 'decision', 'wait', 'repeat', 'subprocess', 'end', 'note'], connectors: ['*'],
+  },
+  sales: {
+    does: 'Enquiries, quotes, client messages and replies, deliveries. Will speak to the outside world through message and phone services when they are connected.',
+    steps: ['extract', 'lookup', 'compare', 'compute', 'draft', 'route', 'notify', 'send', 'decision', 'wait', 'repeat', 'end', 'note'], connectors: ['mailbox', 'email'],
+  },
+  marketing: {
+    does: 'Anything marketing: briefs, content, campaigns. Will use social media and advertising accounts when they are connected.',
+    steps: ['lookup', 'compare', 'compute', 'draft', 'notify'], connectors: ['google_drive'],
+  },
+  admin: {
+    does: 'Documents, deadlines, filing and reminders, and questions from the team about how things work here.',
+    steps: ['extract', 'lookup', 'draft', 'update_record', 'notify', 'log', 'decision', 'wait', 'repeat', 'end', 'note'], connectors: ['google_drive', 'mailbox', 'email'],
+  },
+  research: {
+    does: 'Looks anything up on the public internet and in other data, with sources. Has a browser for public pages.',
+    steps: ['extract', 'lookup', 'compare', 'compute', 'draft'], connectors: ['web_page'],
+  },
+  strategy: {
+    does: 'Plans and thinks through the business: prices, margins, options, the business diagram.',
+    steps: ['lookup', 'compare', 'compute', 'draft'], connectors: [],
+  },
+};
+
+// The kinds of step the platform runs by itself today (an executor exists). Everything else is finished by a person with a helper's help.
+export const PLATFORM_DOES: readonly StepKind[] = ['extract', 'lookup', 'compare', 'compute', 'draft', 'request_approval', 'log', 'decision', 'wait', 'repeat', 'subprocess', 'end', 'note'];
+
+export const isAgent = (x: unknown): x is Agent => typeof x === 'string' && (AGENTS as readonly string[]).includes(x);
+
+// The helpers that could take this step: they handle its kind of step and, if it uses a connection, that one.
+export function agentsFor(step: { type: StepKind; connector?: string }): Agent[] {
+  return AGENTS.filter((a) => CAPABILITIES[a].steps.includes(step.type) && (!step.connector || CAPABILITIES[a].connectors.includes('*') || CAPABILITIES[a].connectors.includes(step.connector)));
+}

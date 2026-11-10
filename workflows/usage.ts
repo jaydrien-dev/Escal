@@ -1,0 +1,44 @@
+import { appendAudit } from '../audit/audit.ts';
+import { DAILY_AUTOMATIC_MODEL_CALLS } from '../config/asks.ts';
+import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts';
+import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
+import type { TenantDal } from '../tenancy/dal.ts';
+
+// What automatic work costs, in plain sight, and a ceiling so it can never run away (lessons from customer reviews of a competitor,
+// 6 Nov 2026). Model calls made by real and beside-the-people runs are counted per day. Calls on runs that stopped are listed
+// separately, so work that failed is never mixed in with work that delivered.
+export interface Usage { calls: number; stopped: number; limit: number; paused: boolean }
+
+const today = (d: Date) => d.toISOString().slice(0, 10);
+
+export async function dailyLimit(dal: TenantDal): Promise<number> {
+  const [org] = await dal.find<{ settings: { daily_model_calls?: number } | null }>('organisations');
+  return org?.settings?.daily_model_calls ?? DAILY_AUTOMATIC_MODEL_CALLS;
+}
+
+export async function usageToday(dal: TenantDal, now = new Date()): Promise<Usage> {
+  const runs = (await dal.find<{ sandbox: boolean; status: string; model_calls: number; created_at: Date | string }>('runs')).filter((r) => !r.sandbox && today(new Date(r.created_at)) === today(now));
+  const tasks = (await dal.find<{ status: string; model_calls: number; created_at: Date | string }>('agent_tasks')).filter((t) => today(new Date(t.created_at)) === today(now));
+  // Mail read into a draft (a reply or a quote) is automatic work too: one model call each.
+  const drafted = (await dal.find<{ action: string; at: Date | string; after: { calls?: number } | null }>('audit_log')).filter((e) => (e.action === 'client.reply_drafted' || e.action === 'client.quote_read') && today(new Date(e.at)) === today(now)).reduce((n, e) => n + (e.after?.calls ?? 1), 0);
+  const calls = runs.reduce((n, r) => n + Number(r.model_calls), 0) + tasks.reduce((n, t) => n + Number(t.model_calls), 0) + drafted;
+  const limit = await dailyLimit(dal);
+  return { calls, stopped: runs.filter((r) => r.status === 'escalated' || r.status === 'rejected').reduce((n, r) => n + Number(r.model_calls), 0) + tasks.filter((t) => t.status === 'failed' || t.status === 'stopped').reduce((n, t) => n + Number(t.model_calls), 0), limit, paused: calls >= limit };
+}
+
+// Called before automatic work starts. At the limit nothing starts, and that is written down once a day.
+export async function mayRunAutomatically(dal: TenantDal, now = new Date()): Promise<boolean> {
+  const u = await usageToday(dal, now);
+  if (!u.paused) return true;
+  const seen = (await dal.find<{ action: string; at: Date | string }>('audit_log', { action: 'usage.limit_reached' })).some((e) => today(new Date(e.at)) === today(now));
+  if (!seen) await appendAudit(dal, { actor: 'system:usage', action: 'usage.limit_reached', entity: 'usage:daily', after: { calls: u.calls, limit: u.limit } });
+  return false;
+}
+
+// Admin only, audited. A whole number of calls, at least 1.
+export async function setDailyLimit(a: Actor, n: number): Promise<void> {
+  await requireAdmin(a);
+  if (!Number.isInteger(n) || n < 1 || n > 100000) throw new AccountError('Enter a whole number of 1 or more.');
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
+  await updateOrganisation(a, { settings: { ...settings, daily_model_calls: n } });
+}

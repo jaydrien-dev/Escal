@@ -3,9 +3,11 @@ import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts'
 import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { AGENT_NAME, AGENTS, emit, gate, NONE, pausedAgents } from '../agents/core.ts';
 import { earlier, type Turn, type Writer } from '../agents/writer.ts';
+import { brief } from '../agents/brief.ts';
 import { workflowAccuracy } from '../approvals/approvals.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { isEnabled } from '../config/flags.ts';
+import { listCurrent } from '../memory/memory.ts';
 import { startResearch } from '../agents/research.ts';
 import { startRun, type Executors } from '../workflows/engine.ts';
 
@@ -276,7 +278,9 @@ export async function chat(a: Actor, text: string, w: Writer, recorded = false, 
   if (!recorded) await say(a, 'user', text, { threadId });
   const { nodes } = await workspace(a);
   const past = earlier(history);
-  const reply = await w.write(RULES, `Diagram: ${nodes.map((n) => `${n.label} (${n.status})`).join('; ') || '(empty)'}\n${past ? `Earlier:\n${past}\n` : ''}Message: ${text}`);
+  // Notes written in this client session, and no other session's (memory/memory.ts scope).
+  const notes = threadId ? (await listCurrent(a, { type: 'observation' }, threadId)).filter((i) => i.thread_id === threadId) : [];
+  const reply = await w.write(`${RULES}\n${await brief(a, threadId)}`, `Diagram: ${nodes.map((n) => `${n.label} (${n.status})`).join('; ') || '(empty)'}\n${notes.length ? `Notes in this client session:\n${notes.map((i) => `- ${JSON.stringify(i.value)}`).join('\n')}\n` : ''}${past ? `Earlier:\n${past}\n` : ''}Message: ${text}`);
   await say(a, 'agent', reply || 'I have nothing to add yet.', { threadId });
   return reply;
 }

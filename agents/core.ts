@@ -9,13 +9,12 @@ import { recordUsage } from '../memory/memory.ts';
 // It has no way to send: this folder imports no connector, no sender and no `markOutputSent`.
 // Anything that would change a record or reach a person becomes an approval card, never an action.
 
-export const AGENTS = ['ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy', 'research', 'builder'] as const;
-export type Agent = (typeof AGENTS)[number];
+// The roster and what each helper can do live in capabilities.ts. Six helpers (founder, 6 Nov 2026): the Builder also does the Ops work, sales and
+// service are one helper, the old observer is gone, and every helper reads the whole business memory.
+export { AGENTS, AGENT_NAME, type Agent } from './capabilities.ts';
+import { AGENTS, AGENT_NAME, type Agent } from './capabilities.ts';
 export class AgentPausedError extends AccountError {}
 
-export const AGENT_NAME: Record<Agent, string> = {
-  ops: 'Ops agent', sales: 'Sales agent', admin: 'Admin agent', customer_service: 'Customer service agent', marketing: 'Marketing agent', strategy: 'Strategy agent', research: 'Research agent', builder: 'Builder agent',
-};
 
 // Model and prompt an output was made with; 'none' when no model was involved.
 export interface Versions { model: string; prompt: string }
@@ -23,15 +22,14 @@ export const NONE: Versions = { model: 'none', prompt: 'none' };
 
 // --- Pausing (spec 6.2): an admin (with MFA) can pause any agent at any time ---------------------
 
-// The builder observer can be paused too; it owns no workflow, so it is not in AGENTS.
-export type Pausable = Agent | 'observer';
+export type Pausable = Agent;
 export async function pausedAgents(a: Actor): Promise<Pausable[]> {
   const s = ((await getOrganisation(a))?.settings ?? {}) as { paused_agents?: Pausable[] };
   return s.paused_agents ?? [];
 }
 
 export async function setAgentPaused(a: Actor, agent: Pausable, paused: boolean): Promise<void> {
-  if (agent !== 'observer' && !AGENTS.includes(agent)) throw new AccountError('unknown agent');
+  if (!AGENTS.includes(agent)) throw new AccountError('unknown agent');
   const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
   const rest = (await pausedAgents(a)).filter((x) => x !== agent);
   await updateOrganisation(a, { settings: { ...settings, paused_agents: paused ? [...rest, agent] : rest } });

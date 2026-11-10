@@ -18,7 +18,7 @@ export const JEV_CONFIG = {
   confidenceThreshold: 0.7 as number | null,
   timeoutMs: 10_000,
   model: process.env.JEV_MODEL ?? 'jev-latest', // alias; the answering model is stored with each call
-  baseUrl: 'https://api.typesafe.ai',
+  baseUrl: process.env.JEV_BASE_URL ?? 'https://api.typesafe.ai', // portability guard: an on-prem Jev would be set here
 };
 export const SDK_VERSION = 'rest/v1/systemone (docs.typesafe.ai/api, read 2026-11-02; JS SDK @typesafe-ai/sdk 0.7.0 not used)';
 
@@ -46,7 +46,7 @@ export function restClient(apiKey = process.env.TYPESAFE_API_KEY, c = JEV_CONFIG
 }
 export const defaultJev = (): Jev => ({ client: restClient(), threshold: JEV_CONFIG.confidenceThreshold });
 
-export type Kind = 'routing' | 'risk_tier' | 'confidence';
+export type Kind = 'routing' | 'risk_tier' | 'confidence' | 'classification';
 export type Decision =
   | { ok: true; label: string; confidence: number; predictionId: string }
   | { ok: false; reason: string; unavailable?: boolean; predictionId?: string; confidence?: number; label?: string };
@@ -54,9 +54,10 @@ export type Decision =
 // One typed decision. For a choice, confidence is Jev's confidence in the chosen option; for a
 // yes/no it is the probability of yes. The state is whatever the caller passes, so callers keep it
 // minimal; it is logged as given. Every outcome is audited, including outages.
-export async function decide(a: Actor, jev: Jev, kind: Kind, q: JevQuestion, state: unknown): Promise<Decision> {
+// `logState`: what the audit trail and Jev's record keep instead of the state, for when the state must not be kept (privacy screening).
+export async function decide(a: Actor, jev: Jev, kind: Kind, q: JevQuestion, state: unknown, logState: unknown = state): Promise<Decision> {
   const audit = (action: string, after: Record<string, unknown>, model = JEV_CONFIG.model) =>
-    appendAudit(a.dal, { actor: 'system', action, entity: `jev:${kind}`, after: { question: q.instructions, state, ...after }, model_version: `${model} / ${SDK_VERSION}` });
+    appendAudit(a.dal, { actor: 'system', action, entity: `jev:${kind}`, after: { question: q.instructions, state: logState, ...after }, model_version: `${model} / ${SDK_VERSION}` });
   const { threshold } = jev;
   if (threshold === null) {
     const reason = 'The confidence threshold is not set, so a person decides.';
@@ -80,7 +81,7 @@ export async function decide(a: Actor, jev: Jev, kind: Kind, q: JevQuestion, sta
     return { ok: false, reason, unavailable: true };
   }
   const predictionId = randomUUID();
-  await a.dal.insert('jev_predictions', { id: predictionId, kind, question: q.instructions, state, label, confidence, answer, model, sdk_version: SDK_VERSION });
+  await a.dal.insert('jev_predictions', { id: predictionId, kind, question: q.instructions, state: logState, label, confidence, answer, model, sdk_version: SDK_VERSION });
   const low = confidence < threshold;
   await audit(low ? 'jev.low_confidence' : 'jev.decision', { answer, label, confidence, threshold, predictionId }, model);
   if (low) return { ok: false, reason: `Jev was not sure enough (${confidence.toFixed(2)} for "${label}", needs ${threshold}), so a person decides.`, predictionId, confidence, label };

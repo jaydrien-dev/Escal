@@ -1,5 +1,5 @@
 import { AccountError, type Actor } from '../accounts/accounts.ts';
-import { listItems } from '../memory/memory.ts';
+import { listCurrent } from '../memory/memory.ts';
 import { emit, gate } from './core.ts';
 import type { Writer } from './writer.ts';
 
@@ -7,7 +7,7 @@ import type { Writer } from './writer.ts';
 // Brand and tone facts are current, unrestricted facts whose key starts with `brand/`; they are used and recorded.
 
 async function brand(a: Actor) {
-  return (await listItems(a, { type: 'fact', status: 'current' })).filter((i) => !i.restricted && i.entity_key?.startsWith('brand/'));
+  return (await listCurrent(a, { type: 'fact' })).filter((i) => !i.restricted && i.entity_key?.startsWith('brand/'));
 }
 const guide = (b: Awaited<ReturnType<typeof brand>>) => (b.length ? b.map((i) => `${i.field}: ${String(i.value)}`).join('\n') : 'None on file. Keep the tone neutral.');
 
