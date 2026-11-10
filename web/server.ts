@@ -25,6 +25,7 @@ import { llmDrafter } from '../workflows/builder.ts';
 import { isLang, t, type Lang } from './i18n.ts';
 import { LIVE_CSP_HASH, LIVE_SCRIPT } from './operations.ts';
 import { COMPOSER_CSP_HASH, COMPOSER_SCRIPT } from './composer.ts';
+import { connect as liveConnect, PUSH_CSP_HASH, PUSH_SCRIPT, startLive, stopLive } from './live.ts';
 import { openLink, smtpSender, startDigests, useLink } from './digest.ts';
 import { MAX_AUDIO, transcribe } from '../chat/transcribe.ts';
 import { approveRoutineAct, approveSelectedAct, memoryAct, taskAct, memoryInbox, openOffer, tabRoute, tidyAllAct, workAct } from './tabs.ts';
@@ -72,7 +73,7 @@ async function report(a: Actor | undefined, e: unknown): Promise<string> {
 
 // A page that carries one of the two known scripts may run exactly that script (by hash) and talk to this server; nothing else may.
 const pageHeaders = (html: string, base: Record<string, string | string[]>) => {
-  const hashes = [[LIVE_SCRIPT, LIVE_CSP_HASH], [COMPOSER_SCRIPT, COMPOSER_CSP_HASH]].filter(([s]) => html.includes(s)).map(([, h]) => h);
+  const hashes = [[LIVE_SCRIPT, LIVE_CSP_HASH], [COMPOSER_SCRIPT, COMPOSER_CSP_HASH], [PUSH_SCRIPT, PUSH_CSP_HASH]].filter(([s]) => html.includes(s)).map(([, h]) => h);
   return hashes.length ? { ...base, 'content-security-policy': `${HEADERS['content-security-policy']}; script-src ${hashes.join(' ')}; connect-src 'self'` } : base;
 };
 
@@ -83,7 +84,8 @@ const realDeps = (storage: Storage): ChatDeps => {
   return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, clientReader: llmClientReader, ask: llmAsk, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }) } };
 };
 export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = realDeps(storage)) {
-  const send = (res: ServerResponse, status: number, html: string, extra: Record<string, string | string[]> = {}) => { res.writeHead(status, { ...HEADERS, ...extra }); res.end(html); };
+  // Every page that carries one of the known scripts gets exactly that script allowed by its hash, whichever route sent it (an error page keeps the live updates too).
+  const send = (res: ServerResponse, status: number, html: string, extra: Record<string, string | string[]> = {}) => { res.writeHead(status, { ...pageHeaders(html, HEADERS), ...extra }); res.end(html); };
   const redirect = (res: ServerResponse, to: string, extra: Record<string, string | string[]> = {}) => { res.writeHead(303, { location: to, ...extra }); res.end(); };
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
 
@@ -190,6 +192,8 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
       return redirect(res, '/login', { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Max-Age=0` });
     }
     if (url.pathname === '/') return redirect(res, '/inbox');
+    // The live channel: topic names only, no data. The page then asks for itself as this person, so every permission check still applies.
+    if (!post && url.pathname === '/events') { startLive(); return liveConnect(res, a.dal.tenantId, a.profileId, (f) => req.on('close', f)); }
 
     const tab = url.pathname.slice(1);
     try {
@@ -328,6 +332,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
 export const listen = (db: Queryable, storage: Storage, port = 0, deps?: ChatDeps): Promise<Server> =>
   new Promise((ok) => {
     const s = createServer(createApp(db, storage, deps));
+    s.on('close', stopLive);
     // Scheduled mailbox pulls run only when MAIL_POLL_SECONDS is set (the interval is TBD, so there is no default).
     const secs = pollSeconds(), assist = deps?.assist;
     if (secs && assist) s.on('close', startPolling(db, { st: storage, assist, router: pendingRouter, jev: deps.jev, drafter: deps.drafter, writer: deps.writer, quoter: deps.quoter }, secs));

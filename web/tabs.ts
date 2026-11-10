@@ -134,6 +134,7 @@ async function businessView(a: Actor, c: Ctx): Promise<BusinessView> {
 }
 
 // Business > Memory: every current item the person may see, narrowed by what they typed. Search is plain matching on the key, field and value.
+const MEMORY_PAGE = 200;
 async function memoryView(a: Actor, url: URL): Promise<MemoryView> {
   const get = (k: string) => url.searchParams.get(k) ?? '';
   const filter = { q: get('q').trim().slice(0, 200), type: get('type'), trust: get('trust'), tier: get('tier') };
@@ -150,7 +151,8 @@ async function memoryView(a: Actor, url: URL): Promise<MemoryView> {
   const org = await getOrganisation(a), access = ((org?.settings ?? {}) as { memory_approval?: MemoryAccess }).memory_approval ?? 'any_employee';
   const admin = a.role === 'admin';
   const privacy = admin ? { off: await switchedOff(a), rules: (await listRules(a)).filter((x) => x.active).map((x) => ({ id: x.id, rule: x.rule })) } : null;
-  return { admin, filter, conflicts, items: items.map(itemView), archived, tidyDays: await tidyAfterDays(a), memoryAccess: access, privacy };
+  // The page shows the newest MEMORY_PAGE items; a search or a filter narrows the rest (a library of thousands is not one page).
+  return { admin, filter, conflicts, items: items.slice(0, MEMORY_PAGE).map(itemView), more: Math.max(0, items.length - MEMORY_PAGE), archived, tidyDays: await tidyAfterDays(a), memoryAccess: access, privacy };
 }
 
 async function settingsView(a: Actor, mfaSecret?: string, choosing?: { id: string; folders: string[] }, picking?: SettingsView['picking']): Promise<SettingsView> {

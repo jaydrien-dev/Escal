@@ -21,7 +21,7 @@ const seqOf = (m: { seq: number | string }) => Number(m.seq);
 export async function latestSummary(a: Actor, threadId: string): Promise<Summary | undefined> {
   return (await a.dal.find<Summary>('chat_summaries', { thread_id: threadId })).sort((x, y) => seqOf({ seq: y.upto_seq }) - seqOf({ seq: x.upto_seq }))[0];
 }
-const threadMessages = async (a: Actor, threadId: string) => (await a.dal.find<Msg>('chat_messages')).filter((m) => m.thread_id === threadId).sort((x, y) => seqOf(x) - seqOf(y));
+const threadMessages = async (a: Actor, threadId: string) => (await a.dal.find<Msg>('chat_messages', { thread_id: threadId })).sort((x, y) => seqOf(x) - seqOf(y));
 const SUMMARY_LABEL = 'summary';
 
 // What a helper reads of this chat: the latest summary (if the chat was compacted) and every message after it. The compaction marker itself is not

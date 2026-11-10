@@ -1,0 +1,106 @@
+import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import { expect, test } from 'vitest';
+import { totpNow } from '../accounts/crypto.ts';
+import { createClient } from '../chat/clients.ts';
+import { onWrite, TenantDal } from '../tenancy/dal.ts';
+import { listen } from '../web/server.ts';
+import { PUSH_CSP_HASH, PUSH_SCRIPT } from '../web/live.ts';
+import { storage } from './fixtures.ts';
+import { allowPrivacy, appDb, org, PW } from './helpers.ts';
+
+// Live updates: a write by anyone tells the open pages of that organisation to look again. Only topic names travel, never data, and another
+// organisation hears nothing.
+
+test('the data layer tells a subscriber the tenant and the table after every write, a throwing subscriber never stops a write, and unsubscribing works', async () => {
+  const db = await appDb();
+  const { actor: a } = await org(db);
+  const seen: string[] = [];
+  const off = onWrite((tenant, table) => { seen.push(`${tenant === a.dal.tenantId}:${table}`); });
+  const bad = onWrite(() => { throw new Error('boom'); });
+  const th = await createClient(a, 'Acme', { email: 'a@acme.test' });
+  await a.dal.insert('chat_messages', { id: randomUUID(), role: 'user', author: null, content: 'hi', thread_id: th.threadId, agent: null });
+  await a.dal.update('chat_threads', { title: 'Acme Ltd' }, { id: th.threadId });
+  expect(seen).toEqual(expect.arrayContaining(['true:counterparties', 'true:chat_threads', 'true:chat_messages']));
+  const n = seen.length;
+  expect(await a.dal.update('chat_threads', { title: 'x' }, { id: randomUUID() })).toBe(0); // nothing changed: no notice
+  expect(seen.length).toBe(n);
+  off(); bad();
+  await a.dal.insert('chat_messages', { id: randomUUID(), role: 'user', author: null, content: 'again', thread_id: th.threadId, agent: null });
+  expect(seen.length).toBe(n);
+});
+
+async function boot() {
+  const db = await appDb();
+  const o = await org(db);
+  const other = await org(db, 'other@x.test');
+  const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
+  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const jar: Record<string, string> = {};
+  const cookie = () => Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
+  const go = async (path: string, body?: Record<string, string>) => {
+    const res = await fetch(base + path, { method: body ? 'POST' : 'GET', redirect: 'manual', body: body && new URLSearchParams(body), headers: { cookie: cookie() } });
+    for (const c of res.headers.getSetCookie()) { const [kv] = c.split(';'); const i = kv.indexOf('='); jar[kv.slice(0, i)] = kv.slice(i + 1); }
+    return { res, text: await res.text() };
+  };
+  await go('/login', { email: 'a@x.test', password: PW, code: totpNow(o.secret) });
+  // Reads events from the stream until `stop` says so or the time is up.
+  const listenFor = async (stop: (all: string) => boolean, ms = 3000, act?: () => Promise<void>) => {
+    const ac = new AbortController();
+    const res = await fetch(`${base}/events`, { headers: { cookie: cookie() }, signal: ac.signal });
+    const reader = res.body!.getReader(); let all = '';
+    const timer = setTimeout(() => ac.abort(), ms);
+    if (act) setTimeout(() => void act(), 100);
+    try { for (;;) { const { value, done } = await reader.read(); if (done) break; all += new TextDecoder().decode(value); if (stop(all)) break; } } catch { /* aborted */ }
+    clearTimeout(timer); ac.abort();
+    return { all, res };
+  };
+  return { db, o, other, server, go, listenFor, cookie };
+}
+
+test('an open page hears of a change in its own organisation within a moment, only as topic names, and never of another organisation', async () => {
+  const s = await boot();
+  try {
+    const th = await createClient(s.o.actor, 'Acme', { email: 'a@acme.test' });
+    const mine = await s.listenFor((all) => /event: change/.test(all), 3000, async () => {
+      await s.o.actor.dal.insert('chat_messages', { id: randomUUID(), role: 'user', author: null, content: 'SECRET-WORDS-IN-A-MESSAGE', thread_id: th.threadId, agent: null });
+    });
+    expect(mine.res.headers.get('content-type')).toContain('text/event-stream');
+    expect(mine.all).toContain('retry:');
+    expect(mine.all).toMatch(/event: change\ndata: \["chat"\]/);
+    expect(mine.all).not.toContain('SECRET-WORDS'); // names only, never data
+    // a write by another organisation reaches nobody here
+    const theirs = new TenantDal(s.db, s.other.tenantId);
+    const quiet = await s.listenFor((all) => /event: change/.test(all), 700, async () => {
+      await theirs.insert('counterparties', { id: randomUUID(), type: 'client', name: 'Theirs', terms: {} });
+    });
+    expect(quiet.all).not.toContain('event: change');
+    // several writes at once are one push
+    const burst = await s.listenFor((all) => (all.match(/event: change/g) ?? []).length >= 1, 1500, async () => {
+      for (let i = 0; i < 5; i++) await s.o.actor.dal.insert('chat_messages', { id: randomUUID(), role: 'user', author: null, content: `m${i}`, thread_id: th.threadId, agent: null });
+    });
+    expect((burst.all.match(/event: change/g) ?? []).length).toBeLessThanOrEqual(2);
+  } finally { s.server.close(); }
+});
+
+test('the live channel needs a signed-in person, and the pages carry the zones and the one script, allowed by its hash', async () => {
+  const s = await boot();
+  try {
+    const anon = await fetch(`http://127.0.0.1:${(s.server.address() as AddressInfo).port}/events`, { redirect: 'manual' });
+    expect(anon.status).toBe(303);
+    expect(anon.headers.get('location')).toBe('/login');
+    const inbox = await s.go('/inbox');
+    expect(inbox.text).toContain('data-live-zone="inbox"');
+    expect(inbox.text).toContain(PUSH_SCRIPT);
+    expect(inbox.res.headers.get('content-security-policy')).toContain(PUSH_CSP_HASH);
+    const home = await s.go('/chat');
+    expect(home.text).toContain('data-live-zone="side"');
+    const th = await createClient(s.o.actor, 'Acme', { email: 'a@acme.test' });
+    const chat = await s.go(`/chat/t/${th.threadId}`);
+    for (const z of ['data-live-zone="chat"', 'data-live-zone="side"', 'data-live-zone="ctx"', 'data-typing=', 'data-offline=']) expect(chat.text).toContain(z);
+    expect(chat.res.headers.get('content-security-policy')).toContain(PUSH_CSP_HASH);
+    expect(chat.res.headers.get('content-security-policy')).toContain("connect-src 'self'");
+    expect(chat.text).not.toMatch(/\{"|undefined|\[object/);
+  } finally { s.server.close(); }
+});

@@ -90,6 +90,13 @@ type Row = Record<string, unknown>;
 // Objects and arrays go in as jsonb; dates and primitives pass through.
 const param = (v: unknown) => (v !== null && typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v);
 
+// Anything that wants to know a table changed (the live updates of the web server) subscribes here. It is told the tenant and the table, never the row,
+// and a listener that throws never stops a write.
+type WriteListener = (tenantId: string, table: string) => void;
+const writeListeners = new Set<WriteListener>();
+export const onWrite = (f: WriteListener) => { writeListeners.add(f); return () => { writeListeners.delete(f); }; };
+const wrote = (tenantId: string, table: string) => { for (const f of writeListeners) { try { f(tenantId, table); } catch { /* never stops a write */ } } };
+
 export class TenantDal {
   constructor(readonly db: Queryable, readonly tenantId: string) {
     if (!UUID.test(tenantId)) throw new Error('tenant_id required');
@@ -127,6 +134,14 @@ export class TenantDal {
       `INSERT INTO ${table} (tenant_id, ${keys.join(', ')}) VALUES ($1, ${keys.map((_, i) => `$${i + 2}`).join(', ')})`,
       [this.tenantId, ...vals],
     );
+    wrote(this.tenantId, table);
+  }
+
+  // The chat list in one query: for each chat, when it last changed and which helpers took part (not every message of every chat).
+  async threadActivity(): Promise<{ thread_id: string; last: Date; agents: string[] }[]> {
+    const r = await this.db.query<{ thread_id: string; last: Date; agents: string[] | null }>(
+      'SELECT thread_id, max(created_at) AS last, array_agg(DISTINCT agent) FILTER (WHERE agent IS NOT NULL) AS agents FROM chat_messages WHERE tenant_id = $1 AND thread_id IS NOT NULL GROUP BY thread_id', [this.tenantId]);
+    return r.rows.map((x) => ({ thread_id: x.thread_id, last: x.last, agents: x.agents ?? [] }));
   }
 
   async update(table: string, set: Row, where: Row): Promise<number> {
@@ -142,6 +157,7 @@ export class TenantDal {
         .join(' AND ')} RETURNING 1`,
       [this.tenantId, ...sk.map((k) => param(set[k])), ...vals.map((k) => where[k])],
     );
+    if (r.rows.length) wrote(this.tenantId, table);
     return r.rows.length;
   }
 }

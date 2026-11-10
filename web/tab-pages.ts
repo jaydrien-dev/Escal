@@ -1,6 +1,7 @@
 import { ALWAYS, SWITCHABLE } from '../memory/privacy.ts';
 import { icon } from './icons.ts';
 import { COMPOSER_SCRIPT } from './composer.ts';
+import { PUSH_SCRIPT } from './live.ts';
 import { operationsBody, type OpsView } from './operations.ts';
 import { t } from './i18n.ts';
 import { esc, page, when, type Ctx } from './pages.ts';
@@ -42,8 +43,8 @@ export function chatPage(c: Ctx, v: ChatView, n?: Notice): string {
   if (v.mode === 'home') {
     return page(c, title, `<div class="chat-home">${banner(n)}<h1>${esc(t(c.lang, 'chat.homeTitle'))}</h1><p class="muted">${esc(t(c.lang, 'chat.homeHint'))}</p>`
       + `<form method="post" action="/chat/start"><p><label>${esc(t(c.lang, 'chat.message'))}<textarea name="text" required maxlength="4000" rows="4"></textarea></label></p><button class="primary">${esc(t(c.lang, 'chat.start'))}</button></form>`
-      + groups(c, v.sessions, (x) => sessionRow(c, x))
-      + (v.hasMore ? `<p><a class="btn" href="/chat/all">${esc(t(c.lang, 'chat.viewAll'))}</a></p>` : '') + '</div>', 'chat');
+      + `<div data-live-zone="side" data-live-topics="chat">${groups(c, v.sessions, (x) => sessionRow(c, x))}</div>`
+      + (v.hasMore ? `<p><a class="btn" href="/chat/all">${esc(t(c.lang, 'chat.viewAll'))}</a></p>` : '') + `<script>${PUSH_SCRIPT}</script></div>`, 'chat');
   }
   if (v.mode === 'all') {
     return page(c, title, `${banner(n)}<p><a href="/chat">${esc(t(c.lang, 'chat.back'))}</a></p><h1>${esc(t(c.lang, 'chat.allTitle'))}</h1>`
@@ -64,22 +65,22 @@ export function chatPage(c: Ctx, v: ChatView, n?: Notice): string {
       ? `<li class="b user"><div class="bubble"><p class="msg-text">${esc(m.content)}</p></div>${k ? `<p class="sent">${esc(t(c.lang, 'chat.handledBy', { agent: agentName(c, k) }))}</p>` : ''}</li>`
       : `<li class="b agent">${avatar(k)}<div class="bubble"><p class="msg-meta">${esc(t(c.lang, 'inbox.from', { agent: k ? agentName(c, k) : t(c.lang, 'chat.helper') }))}${m.label === 'unverified' ? ` · <strong>${esc(t(c.lang, 'chat.unverified'))}</strong>` : ''}</p>${richText(m.content, `${base}/send`, t(c.lang, 'chat.send'))}${m.waiting ? `<div class="actions">${btn(c, m.bulk ? 'client.doAll' : 'client.doIt', `${base}/${m.bulk ? 'doall' : 'do'}`, 'primary', `<input type="hidden" name="approval" value="${esc(m.waiting)}">`)}${m.bulk ? '' : btn(c, 'client.notThis', `${base}/no`, '', `<input type="hidden" name="approval" value="${esc(m.waiting)}">`)}</div>${m.editText ? `<details class="fold"><summary>${esc(t(c.lang, 'client.editFirst'))}</summary><form method="post" action="${base}/do"><input type="hidden" name="approval" value="${esc(m.waiting)}"><p><textarea name="edited" rows="8" maxlength="4000" required>${esc(m.editText)}</textarea></p><p><label>${esc(t(c.lang, 'client.editReason'))}<input name="reason" maxlength="300"></label></p><button class="primary">${esc(t(c.lang, 'client.editSave'))}</button></form></details>` : ''}` : ''}</div></li>`;
   };
-  const side = `<aside class="chat-side" aria-label="${esc(t(c.lang, 'chat.allTitle'))}"><a class="btn" href="/chat">${esc(t(c.lang, 'chat.newChat'))}</a>`
-    + `<ul class="side-list">${v.sessions.map((x) => `<li>${x.id === v.current.id ? `<a href="/chat/t/${x.id}" aria-current="page">` : `<a href="/chat/t/${x.id}">`}<span class="side-title">${esc(x.title)}</span>${x.client ? `<span class="stage">${esc(x.client.stage)}</span>` : ''}`
+  const side = `<aside class="chat-side" data-live-zone="side" data-live-topics="chat" aria-label="${esc(t(c.lang, 'chat.allTitle'))}"><a class="btn" href="/chat">${esc(t(c.lang, 'chat.newChat'))}</a>`
+    + `<ul class="side-list">${v.sessions.filter((x, i) => i < 40 || x.id === v.current.id).map((x) => `<li>${x.id === v.current.id ? `<a href="/chat/t/${x.id}" aria-current="page">` : `<a href="/chat/t/${x.id}">`}<span class="side-title">${esc(x.title)}</span>${x.client ? `<span class="stage">${esc(x.client.stage)}</span>` : ''}`
       + `<span class="adots">${x.agents.map((k) => dot(c, k)).join('')}</span></a></li>`).join('')}</ul></aside>`;
   const stage = v.current.client?.stage ?? '';
   const next = ['Quoted', 'Waiting'].includes(stage) ? 'confirmation' : ['Confirmed', 'Prepared', 'Delivered'].includes(stage) ? 'reminder' : null;
   const suggest = next ? `<div class="actions suggest">${btn(c, next === 'confirmation' ? 'client.suggestConfirm' : 'client.suggestRemind', `${base}/prepare`, '', `<input type="hidden" name="kind" value="${next}">`)}</div>` : '';
-  const composer = `<form class="composer" method="post" action="${base}/send" enctype="multipart/form-data" data-rec="${esc(t(c.lang, 'chat.voiceRec'))}" data-busy="${esc(t(c.lang, 'chat.voiceBusy'))}" data-fail="${esc(t(c.lang, 'chat.voiceFail'))}" data-denied="${esc(t(c.lang, 'chat.voiceDenied'))}">`
+  const composer = `<form class="composer" method="post" action="${base}/send" enctype="multipart/form-data" data-typing="${esc(t(c.lang, 'chat.typing'))}" data-offline="${esc(t(c.lang, 'chat.offline'))}" data-rec="${esc(t(c.lang, 'chat.voiceRec'))}" data-busy="${esc(t(c.lang, 'chat.voiceBusy'))}" data-fail="${esc(t(c.lang, 'chat.voiceFail'))}" data-denied="${esc(t(c.lang, 'chat.voiceDenied'))}">`
     + `<label class="sr" for="msg">${esc(t(c.lang, 'chat.message'))}</label><textarea id="msg" name="text" rows="2" maxlength="4000" placeholder="${esc(t(c.lang, 'chat.placeholder'))}"></textarea>`
     + `<div class="composer-bar"><label class="iconbtn attach" title="${esc(t(c.lang, 'chat.attach'))}">${icon('attach')}<span class="sr">${esc(t(c.lang, 'chat.attach'))}</span><input type="file" name="file" class="sr"></label><span class="filename" aria-live="polite"></span>`
     + (v.voice
       ? `<button type="button" class="iconbtn mic" aria-pressed="false" title="${esc(t(c.lang, 'chat.mic'))}" aria-label="${esc(t(c.lang, 'chat.mic'))}">${icon('mic')}</button>`
       : `<button type="button" class="iconbtn mic" disabled aria-disabled="true" title="${esc(t(c.lang, 'chat.micSoon'))}" aria-label="${esc(t(c.lang, 'chat.micSoon'))}">${icon('mic')}</button>`)
     + `<button class="primary send" aria-label="${esc(t(c.lang, 'chat.send'))}">${icon('send')}<span class="send-text">${esc(t(c.lang, 'chat.send'))}</span></button></div>`
-    + `<p id="voice-status" class="muted voice-status" role="status" aria-live="polite"></p></form><script>${COMPOSER_SCRIPT}</script>`;
-  return page(c, title, `<div class="chat-shell">${side}<section class="chat-main"><header class="chat-head"><a class="chat-back" href="/chat/all">${esc(t(c.lang, 'chat.chats'))}</a><h1>${esc(v.current.title ?? '')}${v.current.client ? ` <span class="stage">${esc(v.current.client.stage)}</span>` : ''}</h1>${v.current.client ? `<a class="btn" href="${base}/client">${esc(t(c.lang, 'client.details'))}</a>` : ''}</header>${v.current.context ? `<form method="post" action="${base}/send" class="inline ctx"><span class="muted" role="status">${esc(t(c.lang, 'ctx.used', { pct: String(v.current.context.percent), used: String(v.current.context.used), limit: String(v.current.context.limit) }))}</span> <input type="hidden" name="text" value="/compact"><button>${esc(t(c.lang, 'ctx.compact'))}</button></form>` : ''}`
-    + `<div class="chat-scroll" tabindex="0" aria-label="${esc(t(c.lang, 'chat.history'))}"><div class="chat-inner">${banner(n)}`
+    + `<p id="voice-status" class="muted voice-status" role="status" aria-live="polite"></p></form><script>${COMPOSER_SCRIPT}</script><script>${PUSH_SCRIPT}</script>`;
+  return page(c, title, `<div class="chat-shell">${side}<section class="chat-main"><header class="chat-head"><a class="chat-back" href="/chat/all">${esc(t(c.lang, 'chat.chats'))}</a><h1>${esc(v.current.title ?? '')}${v.current.client ? ` <span class="stage">${esc(v.current.client.stage)}</span>` : ''}</h1>${v.current.client ? `<a class="btn" href="${base}/client">${esc(t(c.lang, 'client.details'))}</a>` : ''}</header>${v.current.context ? `<form method="post" action="${base}/send" class="inline ctx" data-live-zone="ctx" data-live-topics="chat"><span class="muted" role="status">${esc(t(c.lang, 'ctx.used', { pct: String(v.current.context.percent), used: String(v.current.context.used), limit: String(v.current.context.limit) }))}</span> <input type="hidden" name="text" value="/compact"><button>${esc(t(c.lang, 'ctx.compact'))}</button></form>` : ''}`
+    + `<div class="chat-scroll" tabindex="0" aria-label="${esc(t(c.lang, 'chat.history'))}"><div class="chat-inner" data-live-zone="chat">${banner(n)}`
     + (v.messages.length ? `<ol class="bubbles">${v.messages.map(bubble).join('')}</ol>` : `<p class="muted">${esc(t(c.lang, 'chat.empty'))}</p>`) + `${suggest}</div></div>${composer}</section></div>`, 'chat');
 }
 
@@ -184,7 +185,7 @@ export function businessPage(c: Ctx, v: BusinessView, ops: OpsView, n?: Notice):
 
 export interface MemoryView {
   admin: boolean; filter: { q: string; type: string; trust: string; tier: string };
-  conflicts: { id: string; items: ItemView[] }[]; items: ItemView[]; archived: boolean; tidyDays: number | null; memoryAccess: string;
+  conflicts: { id: string; items: ItemView[] }[]; items: ItemView[]; more?: number; archived: boolean; tidyDays: number | null; memoryAccess: string;
   privacy: { off: string[]; rules: { id: string; rule: string }[] } | null; // admins only
 }
 const REASONS = ['wrong_value', 'wrong_source', 'outdated', 'wrong_entity', 'other'];
@@ -228,6 +229,7 @@ export function memoryPage(c: Ctx, v: MemoryView, n?: Notice): string {
     + `<p class="muted">${esc(t(c.lang, 'lib.intro'))} ${esc(t(c.lang, 'mem.fixHint'))}</p>${privacy}${rules}<p class="muted">${esc(t(c.lang, 'mem.builtHint'))}</p><h2>${esc(t(c.lang, 'mem.libraryTitle'))}</h2>${search}`
     + (v.admin ? `<h3>${esc(t(c.lang, 'mem.tidyTitle'))}</h3><p class="muted">${esc(t(c.lang, 'mem.tidyHint'))}</p><form method="post" action="/memory/tidy">${field(c, 'mem.tidyDays', `<input name="days" type="number" min="1" max="3650" step="1" value="${v.tidyDays ?? ''}">`)}<button>${esc(t(c.lang, 'mem.tidyButton'))}</button></form>` : '')
     + section(t(c.lang, 'lib.conflicts'), v.conflicts.map((x) => `<li><strong>${esc(t(c.lang, 'lib.conflictHint'))}</strong><ul class="list">${x.items.map((i) => itemRow(c, i)).join('')}</ul></li>`), 'lib.noConflicts')
+    + (v.more ? `<p class="muted" role="status">${esc(t(c.lang, 'mem.more', { n: String(v.more) }))}</p>` : '')
     + section(t(c.lang, 'lib.documents'), of('document'), 'mem.none') + section(t(c.lang, 'lib.facts'), of('fact'), 'mem.none') + section(t(c.lang, 'mem.observations'), of('observation'), 'mem.none'), 'memory');
 }
 

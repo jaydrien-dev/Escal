@@ -1,3 +1,4 @@
+import { PUSH_SCRIPT } from './live.ts';
 import type { ApprovalRow } from '../approvals/approvals.ts';
 import { LANGS, LANG_NAMES, t, type Lang } from './i18n.ts';
 import { agentKey, bulkSafe, confidenceBand, groupInbox, moneyAtRisk, summaryLine } from './inbox.ts';
@@ -204,7 +205,7 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
     ? `<p class="muted" role="status">${esc(t(c.lang, 'inbox.position', { i: at + 1, n: cards.length }))}</p>${cards[at]}`
       + `<p class="actions"><a class="btn" href="/inbox?at=${at + 1}">${esc(t(c.lang, 'inbox.notNow'))}</a><a href="/inbox?all=1">${esc(t(c.lang, 'inbox.showEvery', { n: cards.length }))}</a></p>`
     : cards.join('') + (cards.length > 1 && !(flash && 'error' in flash) ? `<p><a href="/inbox">${esc(t(c.lang, 'inbox.oneByOne'))}</a></p>` : '');
-  return page(c, t(c.lang, 'inbox.title'), `<h1>${esc(t(c.lang, 'inbox.title'))}</h1>${banner}${waiting ? `<p class="muted" role="status">${esc(t(c.lang, 'inbox.waiting', { n: waiting }))}</p>` : ''}${extra.ownerHtml ? extra.ownerHtml(c) : ''}${next}${list}`, 'inbox');
+  return page(c, t(c.lang, 'inbox.title'), `<div data-live-zone="inbox" data-live-topics="inbox,chat"><h1>${esc(t(c.lang, 'inbox.title'))}</h1>${banner}${waiting ? `<p class="muted" role="status">${esc(t(c.lang, 'inbox.waiting', { n: waiting }))}</p>` : ''}${extra.ownerHtml ? extra.ownerHtml(c) : ''}${next}${list}</div><script>${PUSH_SCRIPT}</script>`, 'inbox');
 }
 
 export interface TrailEntry { action: string; actor: string; at: Date | string; after: Record<string, unknown> | null }

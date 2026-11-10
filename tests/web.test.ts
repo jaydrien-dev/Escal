@@ -1,3 +1,4 @@
+import { PUSH_SCRIPT } from '../web/live.ts';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
@@ -147,7 +148,7 @@ test('a tester approves an order confirmation mismatch from the Inbox and opens 
     expect(inbox).toContain('Not scored yet');
     expect(inbox).toContain(`href="/sources/${m.docId}"`);
     for (const label of ['Approve', 'Edit', 'Reject', 'Details']) expect(inbox).toContain(label);
-    expect(inbox).not.toMatch(/<script|\{"|undefined|\[object/);
+    expect(inbox.split(PUSH_SCRIPT).join('')).not.toMatch(/<script>(?!<\/script>)|\{"|undefined|\[object/); // the one live-update script is allowed, nothing else
 
     const source = (await s.go(`/sources/${m.docId}`)).text;
     expect(source).toContain('order-confirmation.eml');

@@ -270,7 +270,7 @@ export async function notThis(a: Actor, threadId: string, approvalId: string, re
 // Whether a message waiting for "Do it" still waits, for the buttons on the page.
 export async function waitingApprovals(a: Actor, threadId: string): Promise<Set<string>> {
   await sessionThread(a, threadId);
-  const ids = (await a.dal.find<{ approval_id: string | null; thread_id: string | null }>('chat_messages')).filter((m) => m.thread_id === threadId && m.approval_id).map((m) => m.approval_id!);
+  const ids = (await a.dal.find<{ approval_id: string | null; thread_id: string | null }>('chat_messages', { thread_id: threadId })).filter((m) => m.approval_id).map((m) => m.approval_id!);
   const open = new Set<string>();
   for (const id of ids) { const ap = await getApproval(a.dal, id).catch(() => undefined); if (ap && (ap.status === 'pending' || ap.status === 'escalated')) open.add(id); }
   return open;
@@ -337,7 +337,7 @@ export async function postTaskResult(a: Actor, threadId: string, agent: string, 
 // preview in its own chat, by the same rules as one quote (a price on record for every line, otherwise skipped with the reason). Nothing is
 // approved until a person presses the button: one for all of them here, or "Do it" in a client's own chat.
 const MAX_BULK = 50;
-const lastIn = async (a: Actor, threadId: string) => (await a.dal.find<{ seq: number | string; content: string; approval_id: string | null; thread_id: string | null }>('chat_messages')).filter((m) => m.thread_id === threadId).sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
+const lastIn = async (a: Actor, threadId: string) => (await a.dal.find<{ seq: number | string; content: string; approval_id: string | null; thread_id: string | null }>('chat_messages', { thread_id: threadId })).sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
 
 export async function prepareBulkQuote(a: Actor, parse: QuoteParser, originId: string, text: string, now = new Date()): Promise<void> {
   const first = (await stageList(a))[0];
@@ -368,7 +368,7 @@ async function bulkOf(a: Actor, originId: string, anchor: string) {
 // Which "Do it for all" buttons still have something to do, in a chat that is not a client's.
 export async function bulkWaiting(a: Actor, originId: string): Promise<Set<string>> {
   const open = new Set<string>();
-  for (const m of (await a.dal.find<{ approval_id: string | null; thread_id: string | null }>('chat_messages')).filter((x) => x.thread_id === originId && x.approval_id)) {
+  for (const m of (await a.dal.find<{ approval_id: string | null; thread_id: string | null }>('chat_messages', { thread_id: originId })).filter((x) => x.approval_id)) {
     for (const id of (await bulkOf(a, originId, m.approval_id!)) ?? []) { const ap = await getApproval(a.dal, id).catch(() => undefined); if (ap && (ap.status === 'pending' || ap.status === 'escalated')) { open.add(m.approval_id!); break; } }
   }
   return open;

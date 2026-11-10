@@ -94,8 +94,9 @@ const fail = (m: string): never => { throw new AccountError(m); };
 const isAgent = (x: string): x is ChatAgent => (AGENTS as readonly string[]).includes(x);
 
 // threadId null is the main conversation.
+// A chat's own messages are asked for by chat (indexed), not by loading every message of every chat.
 export const messages = async (a: Actor, threadId: string | null = null) =>
-  (await a.dal.find<Msg>('chat_messages')).filter((m) => (m.thread_id ?? null) === threadId).sort((x, y) => Number(x.seq) - Number(y.seq));
+  (threadId ? await a.dal.find<Msg>('chat_messages', { thread_id: threadId }) : (await a.dal.find<Msg>('chat_messages')).filter((m) => !m.thread_id)).sort((x, y) => Number(x.seq) - Number(y.seq));
 const say = (a: Actor, threadId: string | null, role: Msg['role'], content: string, agent: ChatAgent | null, label: 'question' | 'complete' | null = null) =>
   a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label, agent, thread_id: threadId });
 
@@ -241,16 +242,16 @@ async function openClientFromChat(a: Actor, read: ClientReader, threadId: string
 // client is set for a client's chat: the stage the client is at. A client's chat is listed even before anything is said in it.
 export interface Session { id: string; title: string; last: Date | string; agents: ChatAgent[]; client?: { id: string; stage: string } }
 export async function sessions(a: Actor): Promise<Session[]> {
-  const all = await a.dal.find<Msg>('chat_messages');
+  const activity = new Map((await a.dal.threadActivity()).map((x) => [x.thread_id, x]));
   const stages = new Map((await a.dal.find<{ id: string; stage: string | null }>('counterparties')).map((c) => [c.id, c.stage]));
   const first = (await stageList(a))[0];
   const out: Session[] = [];
   for (const th of await threads(a)) {
-    const mine = all.filter((m) => m.thread_id === th.id);
-    if (!mine.length && !th.client_id) continue;
-    const seen = new Set(mine.map((m) => m.agent));
+    const act = activity.get(th.id);
+    if (!act && !th.client_id) continue;
+    const seen = new Set(act?.agents ?? []);
     const client = th.client_id ? { id: th.client_id, stage: stages.get(th.client_id) ?? first } : undefined;
-    out.push({ id: th.id, title: th.title, last: mine.reduce((x, m) => (new Date(m.created_at) > new Date(x) ? m.created_at : x), mine[0]?.created_at ?? th.created_at), agents: AGENTS.filter((g) => seen.has(g)), ...(client && { client }) });
+    out.push({ id: th.id, title: th.title, last: act?.last ?? th.created_at, agents: AGENTS.filter((g) => seen.has(g)), ...(client && { client }) });
   }
   return out.sort((x, y) => +new Date(y.last) - +new Date(x.last));
 }

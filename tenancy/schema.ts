@@ -996,6 +996,7 @@ CREATE TABLE meeting_actions (
 );
 GRANT SELECT, INSERT ON meeting_actions TO escal_app;
 GRANT UPDATE (owner_profile_id, due_on, status, done_at, done_by) ON meeting_actions TO escal_app;
+CREATE INDEX chat_messages_by_thread ON chat_messages (tenant_id, thread_id, seq);
 GRANT SELECT, INSERT ON chat_messages, chat_threads, chat_summaries TO escal_app;
 GRANT UPDATE (tokens_after) ON chat_summaries TO escal_app;
 GRANT UPDATE (workflow_id, client_id, title) ON chat_threads TO escal_app;

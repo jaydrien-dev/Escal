@@ -324,6 +324,10 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       GRANT SELECT, INSERT ON meeting_actions TO escal_app;
       GRANT UPDATE (owner_profile_id, due_on, status, done_at, done_by) ON meeting_actions TO escal_app;`,
   },
+  {
+    name: 'an index for the messages of one chat, 11 Nov 2026',
+    sql: `CREATE INDEX IF NOT EXISTS chat_messages_by_thread ON chat_messages (tenant_id, thread_id, seq);`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

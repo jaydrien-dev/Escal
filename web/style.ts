@@ -153,6 +153,7 @@ ol.bubbles{list-style:none;margin:0;padding:0}
 .bubble{max-width:100%;min-width:0;border:0.0625rem solid var(--border-subtle);border-radius:var(--radius-lg);background:var(--surface-0);padding:var(--space-2) var(--space-4)}
 .b.user .bubble{max-width:85%;background:var(--surface-0);border-color:var(--border-control)}
 .b.agent .bubble{flex:1 1 auto;box-shadow:var(--shadow-card)}
+.b.typing .bubble{font-style:italic;opacity:.75}.b.typing .bubble::after{content:'.';animation:typing 1.2s steps(1,end) infinite}@keyframes typing{0%{content:'.'}33%{content:'..'}66%{content:'...'}}form.composer.sending .send{opacity:.6}@media (prefers-reduced-motion:reduce){.b.typing .bubble::after{animation:none;content:'...'}}
 .sent{margin:var(--space-1) 0 0;color:var(--muted);font-size:var(--label-size)}
 .avatar{flex:none;display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;border-radius:50%;background:var(--dot);color:var(--glyph,var(--surface-0));box-shadow:0 0 0 0.0625rem var(--border-control)}
 .avatar svg{width:1.125rem;height:1.125rem}

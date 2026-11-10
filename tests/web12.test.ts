@@ -598,7 +598,8 @@ test('Business: running workflows are listed, and the page updates itself under 
     expect(res.text.match(/<script>/g)).toHaveLength(1);
     expect(res.text).toContain(LIVE_SCRIPT);
     expect(res.res.headers.get('content-security-policy')).toContain(`script-src ${LIVE_CSP_HASH}; connect-src 'self'`);
-    for (const other of ['/chat', '/memory', '/settings', '/inbox']) expect((await s.go(other)).res.headers.get('content-security-policy')).not.toContain('script-src'); // every other page stays script-free
+    for (const other of ['/memory', '/settings']) expect((await s.go(other)).res.headers.get('content-security-policy')).not.toContain('script-src'); // these pages stay script-free
+    for (const live of ['/chat', '/inbox']) expect((await s.go(live)).res.headers.get('content-security-policy')).toMatch(/script-src 'sha256-[^;]+'; connect-src 'self'$/); // the live-update script only, by its hash
   } finally { s.server.close(); }
 });
 
@@ -674,11 +675,12 @@ test('a session looks like a chat: chats on the left, bubbles in the middle with
     expect(page).toContain('name="file"');
     expect(page).toContain('name="text"');
     expect(page).toMatch(/<button type="button" class="iconbtn mic" disabled aria-disabled="true" title="Voice input is not available yet"/); // no key set: honestly off
-    expect(page.match(/<script/g)).toHaveLength(1); // only the message box's own script
+    expect(page.match(/<script/g)).toHaveLength(2); // the message box's own script and the live-update script, nothing else
     const { COMPOSER_SCRIPT, COMPOSER_CSP_HASH } = await import('../web/composer.ts');
     expect(page).toContain(COMPOSER_SCRIPT);
-    expect((await s.go(path)).res.headers.get('content-security-policy')).toContain(`script-src ${COMPOSER_CSP_HASH}; connect-src 'self'`);
-    expect((await s.go('/chat')).res.headers.get('content-security-policy')).not.toContain('script-src'); // the landing page stays script-free
+    const { PUSH_CSP_HASH } = await import('../web/live.ts');
+    expect((await s.go(path)).res.headers.get('content-security-policy')).toContain(`script-src ${COMPOSER_CSP_HASH} ${PUSH_CSP_HASH}; connect-src 'self'`);
+    expect((await s.go('/chat')).res.headers.get('content-security-policy')).toContain(`script-src ${PUSH_CSP_HASH}; connect-src 'self'`); // the landing page: the live-update script only
     expect(page).not.toMatch(/name="agent"|<select/);
 
     // The box sends a file with a message in one go.
