@@ -1080,6 +1080,8 @@ test('client pages: adding a client, the stage and job and note forms, a preview
     await s.go(`${path}/send`, { body: { text: 'their address is buyer@acme.example.test' } });
     let page = (await s.go(path)).text;
     expect(page).toContain('Acme Trading');
+    expect(page).toMatch(/Working memory: \d+% used/); // the context meter, with a way to compact
+    expect(page).toContain('value="/compact"');
     // the chat is only a chat window: the client's own things are on a page of their own, one link away
     expect(page).toContain('href="' + path + '/client"');
     for (const gone of ['/stage"', '/job"', '/note"', '/pay"', 'Small jobs', 'Notes for this client']) expect(page).not.toContain(gone);

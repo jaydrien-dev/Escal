@@ -533,7 +533,7 @@ CREATE TABLE chat_messages (
   role text NOT NULL CHECK (role IN ('user', 'agent')),
   author uuid,
   content text NOT NULL CHECK (content <> ''),
-  label text CHECK (label IN ('unverified', 'question', 'complete')),
+  label text CHECK (label IN ('unverified', 'question', 'complete', 'summary')),
   node_id uuid,
   thread_id uuid,
   approval_id uuid, -- a preview waiting for Do it (a quote for the client of this chat)
@@ -962,7 +962,22 @@ GRANT UPDATE (used_at) ON oauth_states TO escal_app;
 GRANT SELECT, INSERT ON workplace_accounts, workplace_files, workplace_events TO escal_app;
 GRANT UPDATE (files, calendars, cursors, last_sync_at, last_error) ON workplace_accounts TO escal_app;
 GRANT UPDATE (version, memory_item_id) ON workplace_events TO escal_app;
-GRANT SELECT, INSERT ON chat_messages, chat_threads TO escal_app;
+-- Compacting a chat (founder, 10 Nov 2026): the older messages are folded into a summary the helpers read instead. Messages are never deleted.
+CREATE TABLE chat_summaries (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  thread_id uuid NOT NULL,
+  upto_seq bigint NOT NULL, -- the summary stands for every message up to and including this one
+  content text NOT NULL CHECK (content <> ''),
+  tokens_before integer NOT NULL DEFAULT 0,
+  tokens_after integer NOT NULL DEFAULT 0,
+  auto boolean NOT NULL DEFAULT false,
+  calls integer NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, thread_id, upto_seq)
+);
+GRANT SELECT, INSERT ON chat_messages, chat_threads, chat_summaries TO escal_app;
+GRANT UPDATE (tokens_after) ON chat_summaries TO escal_app;
 GRANT UPDATE (workflow_id, client_id, title) ON chat_threads TO escal_app;
 GRANT SELECT, INSERT, UPDATE ON client_access, session_jobs, client_payments TO escal_app;
 GRANT SELECT, INSERT ON jobs, job_links TO escal_app;

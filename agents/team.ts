@@ -1,3 +1,5 @@
+import { compactJob, jobTokens } from './context.ts';
+import { AUTOCOMPACT_AT, CONTEXT_WINDOW_TOKENS } from '../config/asks.ts';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -22,7 +24,7 @@ import { guardClaims, HONEST } from './writer.ts';
 // The model is the one in LLM_MODEL for all of them (model routing by difficulty is still proposed, D26): what differs is the job, the tools and the context.
 // readPage is handed in by the server, so nothing in this folder imports a connector: a helper can read a public page only through it.
 export type PageReader = (a: Actor, site: string, path: string, open: boolean) => Promise<{ status: 'read'; documentId: string; text: string } | { status: 'needs_person'; reason: string }>;
-export interface TeamDeps { brain: Brain; st: Storage; jev: Jev; readPage?: PageReader }
+export interface TeamDeps { brain: Brain; st: Storage; jev: Jev; readPage?: PageReader; contextWindow?: number }
 interface TaskRow {
   id: string; thread_id: string | null; agent: string; goal: string; parent_id: string | null; status: 'queued' | 'running' | 'done' | 'failed' | 'stopped'; context: string | null;
   result: { summary: string; evidence: { ref: string; note: string }[]; notes?: string[] } | null; turns: number; model_calls: number; tools_used: Record<string, number>; node_id: string | null; created_by: string;
@@ -146,6 +148,13 @@ export async function runTask(a: Actor, deps: TeamDeps, id: string, depth = 0): 
 
   for (turns = 1; turns <= spec.maxTurns; turns++) {
     if (turns > 1 && !(await mayRunAutomatically(a.dal))) return end('stopped', why('The daily limit on automatic work was reached part-way, so this stopped before it finished.'));
+    // A long job keeps its own working memory: past AUTOCOMPACT_AT of the window, the middle is folded into a summary and the goal and the latest turns stay.
+    if (jobTokens(system, messages) > (deps.contextWindow ?? CONTEXT_WINDOW_TOKENS) * AUTOCOMPACT_AT) {
+      try {
+        const folded = await compactJob(messages, async (instructions, text) => (await deps.brain({ system: instructions, messages: [{ role: 'user', content: text }], tools: [], maxTokens: 2000 })).content);
+        if (folded) { calls++; messages.splice(0, messages.length, ...folded); await appendAudit(a.dal, { actor: 'system:context', action: 'agent_task.compacted', entity: `agent_task:${id}`, after: { turn: turns } }); }
+      } catch { /* a failed compaction never ends the job: it carries on with what it has */ }
+    }
     let r;
     try { r = await deps.brain({ system, messages, tools: tools.map((x) => x.spec), maxTokens: 4096 }); }
     catch (e) { return end('failed', why(e instanceof CutOffError ? 'The model ran out of room on this job, so it came back with nothing.' : 'The model could not be reached.')); }

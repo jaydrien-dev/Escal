@@ -90,3 +90,10 @@ export const MAX_NUDGES_PER_QUOTE = 2;
 export const LESSON_WINDOW_DAYS = 60;
 export const MAX_LESSONS_SHOWN = 8;
 export const REPEAT_EDITS_BEFORE_PROPOSING = 2;
+
+// A working memory for the helpers (founder, 10 Nov 2026), like a context window: how many tokens a chat or a job may hold before the older part is
+// compacted into a summary, when that happens by itself, and how many of the newest messages are always kept as they are. The window is a choice about
+// cost and focus, not the model's own limit (the model accepts far more). Starting values, easy to change.
+export const CONTEXT_WINDOW_TOKENS = 60_000;
+export const AUTOCOMPACT_AT = 0.8;
+export const KEEP_RECENT_MESSAGES = 6;

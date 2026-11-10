@@ -536,6 +536,8 @@
   "client.move": "Move",
   "client.broughtBy": "Brought in by {name}.",
   "client.byEmail": "Brought in by an email from the client.",
+  "ctx.used": "Working memory: {pct}% used ({used} of {limit} tokens).",
+  "ctx.compact": "Compact",
   "client.editFirst": "Change the text first",
   "client.editReason": "Why? (optional, it helps the helpers learn)",
   "client.editSave": "Do it with my changes",

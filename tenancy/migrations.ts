@@ -294,6 +294,19 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
     name: 'a chat becomes a client chat in place, 10 Nov 2026',
     sql: `GRANT UPDATE (workflow_id, client_id, title) ON chat_threads TO escal_app;`,
   },
+  {
+    name: 'compacting a chat, 10 Nov 2026',
+    sql: `
+      ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_label_check;
+      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_label_check CHECK (label IN ('unverified', 'question', 'complete', 'summary'));
+      CREATE TABLE IF NOT EXISTS chat_summaries (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), thread_id uuid NOT NULL, upto_seq bigint NOT NULL,
+        content text NOT NULL CHECK (content <> ''), tokens_before integer NOT NULL DEFAULT 0, tokens_after integer NOT NULL DEFAULT 0,
+        auto boolean NOT NULL DEFAULT false, calls integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (tenant_id, thread_id, upto_seq));
+      GRANT SELECT, INSERT ON chat_summaries TO escal_app;
+      GRANT UPDATE (tokens_after) ON chat_summaries TO escal_app;`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

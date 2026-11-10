@@ -10,7 +10,7 @@ import { listItems } from '../memory/memory.ts';
 const TABLES = [
   'counterparties', 'prices', 'price_changes', 'order_confirmations', 'quotes', 'correction_events', 'glossary_entries',
   'workflows', 'workflow_versions', 'runs', 'approvals', 'agent_outputs', 'workflow_tasks', 'strategy_nodes', 'strategy_recommendations',
-  'chat_threads', 'client_access', 'session_jobs', 'client_payments', 'chat_messages', 'agent_tasks', 'privacy_rules', 'web_sites', 'audit_log',
+  'chat_threads', 'client_access', 'session_jobs', 'client_payments', 'chat_messages', 'chat_summaries', 'agent_tasks', 'privacy_rules', 'web_sites', 'audit_log',
 ];
 
 export async function exportAll(a: Actor, now = new Date()): Promise<{ filename: string; json: string }> {

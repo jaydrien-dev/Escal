@@ -15,7 +15,7 @@ export const guardClaims = (text: string) => (CLAIM.test(text) ? `${text.trim()}
 
 // The earlier turns of a chat, oldest first, as text for a prompt. Every chat agent gets the same last six.
 export type Turn = { role: 'user' | 'agent'; content: string };
-export const earlier = (history: Turn[] = []) => history.slice(-6).map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.content}`).join('\n');
+export const earlier = (history: Turn[] = []) => history.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.content}`).join('\n');
 
 // ponytail: not exercised against the live API in this build (needs a key); tests use a stub.
 export const CUT_NOTE = 'The model ran out of room before it finished, so nothing is shown. Ask again, or ask for less at a time.';

@@ -1,3 +1,4 @@
+import { contextUsage } from '../agents/context.ts';
 import type { IncomingMessage } from 'node:http';
 import { basename } from 'node:path';
 import { Readable } from 'node:stream';
@@ -73,7 +74,7 @@ async function chatView(a: Actor, threadId: string | null, all = false, detail =
     const waiting = th.client_id ? await waitingApprovals(a, threadId) : await bulkWaiting(a, threadId);
     const stages = await stageList(a);
     const client = th.client_id ? { requests: (await clientJobs(a, th.client_id)).map((j) => ({ id: j.id, reference: j.reference, title: j.title, stage: j.stage, status: j.status })), jobs: await listJobs(a, threadId), notes: (await listNotes(a, threadId)).map((n) => ({ id: n.id, text: String(n.value) })), access: a.role === 'admin' ? await peopleWithAccess(a, th.client_id) : [], payments: await listPayments(a, threadId), by: await broughtInBy(a, th.client_id), admin: a.role === 'admin', email: (await a.dal.find<{ email: string | null }>('counterparties', { id: th.client_id }))[0]?.email ?? null, stage: (await getClient(a, th.client_id)).stage ?? stages[0], stages: [...stages, LOST], people: a.role === 'admin' ? (await a.dal.find<{ id: string; name: string }>('profiles')).filter((p) => p.id !== a.profileId).map((p) => ({ id: p.id, name: p.name })) : [] } : undefined;
-    return { mode: detail ? 'client' : 'session', voice: sttEnabled(), sessions: list, hasMore: false, current: { id: threadId, title: th.title, client },
+    return { mode: detail ? 'client' : 'session', voice: sttEnabled(), sessions: list, hasMore: false, current: { id: threadId, title: th.title, client, context: await contextUsage(a, threadId) },
       messages: await Promise.all((await messages(a, threadId)).map(async (m) => ({ role: m.role, content: m.content, label: m.label, agent: m.agent, waiting: m.approval_id && waiting.has(m.approval_id) ? m.approval_id : null, editText: m.approval_id && waiting.has(m.approval_id) && th.client_id ? await draftText(a, threadId, m.approval_id) : null, bulk: !th.client_id }))) };
   }
   return { mode: all ? 'all' : 'home', voice: false, sessions: all ? list : list.slice(0, RECENT), hasMore: !all && list.length > RECENT, current: { id: null, title: null, client: undefined }, messages: [] };

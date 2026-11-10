@@ -11,6 +11,7 @@ import { chat as strategyChat } from '../strategy/strategy.ts';
 import { buildWorkflow, reviseWorkflow, type Drafter } from '../workflows/builder.ts';
 import { CutOffError } from '../agents/llm.ts';
 import { MAX_PARTS, MAX_PART_CHARS } from '../config/asks.ts';
+import { compactThread, contextFor } from '../agents/context.ts';
 import { createClient, stageList, visibleClientIds } from './clients.ts';
 import { jobFromChat, listNotes, prepareBulkQuote, prepareMessage, prepareQuote, type QuoteParser } from './session.ts';
 import { changeSummary, type Definition } from '../workflows/definition.ts';
@@ -25,7 +26,7 @@ export type ChatAgent = Agent;
 // assist: reads uploaded documents in the background. Left out, uploads are only stored (until processPending runs).
 // sender: sends an email when a mail server is set (the invitation link; the daily digest has its own). Left out, nothing is emailed.
 export type ClientReader = (text: string) => Promise<{ name?: string } | null>;
-export interface ChatDeps { jev: Jev; drafter: Drafter; writer: Writer; quoter?: QuoteParser; clientReader?: ClientReader; team?: TeamDeps; assist?: Assist; sender?: { send(m: { to: string; subject: string; text: string }): Promise<void> } }
+export interface ChatDeps { contextWindow?: number; jev: Jev; drafter: Drafter; writer: Writer; quoter?: QuoteParser; clientReader?: ClientReader; team?: TeamDeps; assist?: Assist; sender?: { send(m: { to: string; subject: string; text: string }): Promise<void> } }
 export type ChatResult = { status: 'handled'; agent: ChatAgent; routedBy: 'jev' | 'person' } | { status: 'unsure'; reason: string };
 
 export const ROUTE_QUESTION: JevQuestion = {
@@ -121,7 +122,8 @@ export async function newThread(a: Actor, o: { title: string; agent: string | nu
 async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, recorded: boolean, threadId: string | null, work = false) {
   // Earlier turns of this conversation, without the message being answered. Every agent gets them.
   // Strategy saves the message itself; the others are saved just below.
-  const turns = async (saved: boolean) => (await messages(a, threadId)).slice(0, saved ? (recorded ? -2 : -1) : undefined);
+  // What the helper reads of this chat is managed like a context window: everything so far, or the latest summary plus what came after (agents/context.ts).
+  const turns = async (saved: boolean) => { const all = threadId ? await contextFor(a, threadId, d.writer, d.contextWindow) : []; return all.slice(0, saved ? (recorded ? -2 : -1) : undefined); };
   if (agent === 'strategy') {
     const history = await turns(recorded);
     try { await strategyChat(a, text, d.writer, recorded, threadId, history); } catch (e) { if (e instanceof AccountError) throw e; throw new AccountError('The Strategy agent could not be reached. Nothing was changed. Try again in a moment.'); }
@@ -152,6 +154,13 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
   text = text.trim();
   if (!text) fail('Write a message first.');
   if (text.length > 4000) fail('That message is too long. Please shorten it.');
+  const cm = text.match(/^\/compact(?:\s+([\s\S]*))?$/i); // a person asks for the older part of the chat to be compacted (not routed, not a message to a helper)
+  if (cm) {
+    await thread(a, threadId);
+    const r = await compactThread(a, threadId, d.writer, { focus: cm[1]?.trim() || undefined });
+    if (!r) await say(a, threadId, 'agent', 'Nothing to compact yet: this chat is still short.', null);
+    return { status: 'handled', agent: 'admin', routedBy: 'person' };
+  }
   const open = await thread(a, threadId);
   const all = await messages(a, threadId);
   const last = all.at(-1);

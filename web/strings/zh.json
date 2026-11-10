@@ -536,6 +536,8 @@
   "client.move": "TODO-TRANSLATE: Move",
   "client.broughtBy": "TODO-TRANSLATE: Brought in by {name}.",
   "client.byEmail": "TODO-TRANSLATE: Brought in by an email from the client.",
+  "ctx.used": "TODO-TRANSLATE: Working memory: {pct}% used ({used} of {limit} tokens).",
+  "ctx.compact": "TODO-TRANSLATE: Compact",
   "client.editFirst": "TODO-TRANSLATE: Change the text first",
   "client.editReason": "TODO-TRANSLATE: Why? (optional, it helps the helpers learn)",
   "client.editSave": "TODO-TRANSLATE: Do it with my changes",
