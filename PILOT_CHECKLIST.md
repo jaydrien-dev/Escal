@@ -6,7 +6,7 @@ The build never ticks a box. Until then the product takes synthetic or anonymise
 | Gate | Done | Signed off by | Date | Evidence (link or file) |
 |---|---|---|---|---|
 | PDPA review by a Malaysian lawyer | [ ] | | | |
-| Data-processing terms with Anthropic, reviewed | [ ] | | | |
+| Data-processing terms with OpenRouter and the host of the chosen model, reviewed | [ ] | | | |
 | Data-processing terms with TypeSafe, reviewed | [ ] | | | |
 | Data-processing terms with ElevenLabs, reviewed | [ ] | | | |
 | Signed design-partner agreement (partner 1) | [ ] | | | |
@@ -18,7 +18,7 @@ The build never ticks a box. Until then the product takes synthetic or anonymise
 ## Gates as a plain list
 
 - [ ] PDPA review by a Malaysian lawyer
-- [ ] Data-processing terms with each model provider (Anthropic, TypeSafe, ElevenLabs), reviewed
+- [ ] Data-processing terms with each model provider (OpenRouter and the host of the chosen model, TypeSafe, ElevenLabs), reviewed
 - [ ] Signed design-partner agreement
 - [ ] Accuracy above the launch threshold on the labelled set
 - [ ] Approval, audit, and rollback verified in a rollback drill

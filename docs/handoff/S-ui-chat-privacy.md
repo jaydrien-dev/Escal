@@ -1,0 +1,6 @@
+# Handoff: four tabs, new Chat, privacy rules (5 Nov 2026)
+
+**Built:** four tabs (Inbox, Chat, Business, Memory and privacy; Settings is a link; Operations reached from Business). Chat landing with six recent sessions, last-active time, agent dots, View all page. No manual agent choice: Jev routes each message; if unsure the person is asked for more detail. Privacy rules (built-in + own), rescan, Memory-tab upload with approval. Old no-thread chat removed.
+**Tested:** 246 tests pass, typecheck and lint clean. New: `tests/privacy.test.ts` (7), web tests for chat landing/view-all, no agent picker, privacy page, upload parity.
+**Not tested:** real Jev behaviour on the privacy question (stubs only; it must pass labelled accuracy tests before use); layout in a browser; rescan at scale (one Jev call per item).
+**Questions for the founder:** (1) is "actual numbers" = the company's own confidential figures? (2) may admins switch off phone/address/bank/figures/ID categories? (3) merge Operations into Business? (4) values added before a rule stay in the audit log until the erasure path exists. (5) dot colour-to-agent mapping: Ops blue, Sales green, Admin indigo, Customer service pink, Marketing orange, Strategy yellow, Research brown, Builder red. (6) ms/zh strings are TODO-TRANSLATE.

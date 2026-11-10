@@ -11,3 +11,5 @@ Tests use in-process Postgres (PGlite), so no database install is needed. Produc
 
 ## Layout
 `tenancy/` data-access layer (the only place raw SQL is allowed), `audit/` append-only log, `config/` feature flags, `web/` placeholder page, `tests/`. Other folders are reserved for later sessions.
+
+- Ideas the founder wants kept for later: `docs/future-ideas.md` (nothing there is planned until it is moved into `master.md`).

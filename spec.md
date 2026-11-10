@@ -1,6 +1,6 @@
 # Master Spec: Escal, Asia Middleman Operating Platform (provisional name, see D25)
 
-**Status:** Draft v0.8, 1 Nov 2026
+**Status:** Draft v0.9, 6 Nov 2026
 **Owner:** Founder
 **Release approach:** Rough product, shipped early to design partners, with guardrails. See section 4.1.
 **Purpose:** One document covering the full product: vision, customers, principles, architecture, every agent, the builder, approvals, data, compliance, release gates, pricing, go-to-market, risks, and decisions.
@@ -101,7 +101,7 @@ Priority between customers is decided by the pains common to all middlemen: chan
 **Deferred (not in the current build):**
 - **Accounting:** invoice drafting, reconciliation, payment follow-up, and e-invoicing submission. Reason: tax consequences of errors; needs accountant validation first.
 - **HR:** leave, onboarding, and policy Q&A. Reason: sensitive personal data; needs a written data-handling policy first.
-- **Portal capture:** reading supplier portals directly. Reason: feasibility unknown **[VERIFY]**.
+- **Portal capture behind a login:** reading supplier portals that need a login. Reason: logins stay with a person (assisted manual, D30). Reading public pages without a login is in the build (D31).
 
 **Not targets:**
 - Technical companies and software teams.
@@ -144,7 +144,7 @@ Ingestion & extraction  →  Canonical data store (tenant-isolated)
         ↓                           ↑
 Decision layer (Jev, mandatory) ────┤
         ↓                           │
-Reasoning layer (claude-sonnet-5-5) ┤
+Reasoning layer (OpenRouter model, LLM_MODEL) ┤
         ↓                           │
 Agents (departmental + builder + strategy)
         ↓                           │
@@ -160,7 +160,7 @@ Observer (builder): watches all runs and proposes fixes
 - **Channels:** email (forwarding address first, mailbox connection later), WhatsApp Business (behind a flag until API terms and costs are checked **[VERIFY]**), file upload, voice (ElevenLabs), web app.
 - **Ingestion and extraction:** parses email, PDF, Excel, images, and screenshots. Normalises output to the canonical schema with a source reference.
 - **Decision layer (Jev, mandatory):** typed routing, classification, and confidence scoring. Jev is proprietary (TypeSafe AI, launched 15 Sep 2026) **[VERIFY current SDK and terms]**. Every decision is logged. Jev accuracy must be tested on our own data. If Jev fails those tests, the decision design is revised and re-approved (D9).
-- **Reasoning layer (`claude-sonnet-5-5`):** drafting quotes, replies, campaigns, and strategy notes; explanations; complex extraction; the builder. Routing generation to cheaper models by task difficulty is proposed (D26). Until D26 is decided, `claude-sonnet-5-5` is the only generation model.
+- **Reasoning layer (the OpenRouter model set in `LLM_MODEL`):** drafting quotes, replies, campaigns, and strategy notes; explanations; complex extraction; the builder. Routing generation to cheaper models by task difficulty is proposed (D26). Until D26 is decided, the one model set in `LLM_MODEL` is the only generation model.
 - **Agents:** departmental agents (section 6), the builder (section 7), and the strategy agent (section 6.1).
 - **Workflow engine:** executes only validated, active workflow versions. Deterministic steps and agent steps both allowed; agents act only inside an active workflow.
 - **Approval gate and audit log:** section 9.
@@ -175,6 +175,8 @@ Agents do not act freely. The builder generates workflow definitions. Those defi
 ---
 
 ## 6. Departmental agents
+
+> **Changed 6 Nov 2026 (D33).** There are six helpers: Builder (with the Ops work, and a browser for public pages), Sales and service (one helper), Marketing, Admin, Research (with a browser) and Strategy. The Ops, Customer service and Observer agents no longer exist, and every helper reads the whole business memory. Where this section or 7.6 says otherwise, this note wins. What each helper can do is kept in `agents/capabilities.ts`; every workflow step must be handled by at least one helper (or several together), with the Builder coordinating.
 
 Each agent has a defined scope, memory limited to its tenant, a list of allowed actions, and its own approval rules. All agents may read, extract, compare, and draft. Any write, send, or record change goes through the approval gate.
 
@@ -265,7 +267,7 @@ The builder has two roles: it **creates** workflows from plain-language requests
 
 ### 7.2 Guardrails
 
-- **Allowed step types only:** extract, lookup, compare, compute, draft, route, request_approval, send, update_record, notify, log. Customers cannot write arbitrary code.
+- **Allowed step types only:** extract, lookup, compare, compute, draft, route, request_approval, send, update_record, notify, log, and the flowchart shapes decision, wait, repeat, subprocess, end, note (7 Nov 2026, founder). Customers cannot write arbitrary code. A decision's path is picked by Jev; every repeat has a limit; every path passes an approval before it sends or changes anything; an approval is one admin's decision.
 - **Schema validation:** every generated workflow is validated before it can run.
 - **Sandbox testing:** no workflow goes live without a test run.
 - **Connector scope:** the builder can only use connectors the tenant has authorised, with the granted permissions.
@@ -305,6 +307,16 @@ The builder watches every run across all departments and reports:
 For each issue, the builder explains the problem in plain language and proposes a fix as a **new draft version** that needs approval. It never edits a live version directly. Its observations are logged in the audit trail.
 
 ---
+
+### 7.7 Learning the workflow, shadow mode and assisted steps
+
+Decided 6 Nov 2026 (D29 to D31). **The laziness rule: nobody types, opens or labels anything unless it matters, and the only recurring human act is one tap on something already finished.** The old way is the harder way: the work is waiting and the chores around it are done, so doing it by hand means doing extra. Three ideas, in the order they are built.
+
+- **Evidence first.** Do not interview employees. On connecting a mailbox the Builder reads the history and shows one page of at most seven cards, all preselected as "Looks right"; the admin touches only what is wrong. An unanswered card keeps the draft, marked Unconfirmed, and an Unconfirmed money, commitment or identity step never runs on its own. Questions are batched into a daily digest, capped per person, and about patterns not instances.
+- **Shadow mode.** A workflow can run beside the people on real triggers without sending or changing anything, then compare its proposal with what the person did. The measured match rate is the main input to the clone readiness test (thresholds are the founder's, not yet set). Same and equivalent outcomes resolve silently; only a repeated real difference becomes a question. Outside work is detected, not forbidden: an outcome with no run is logged silently, a repeated pattern produces one offer to take it over, and the admin sees a coverage number, never a list of people.
+- **Assisted and manual steps.** Every step has a home. A step is automatic, assisted (the agent prepares it, a person finishes it) or manual, with an owner, a due time and the evidence that proves it. A step that needs a login, moves money or touches very high-risk confidential data can never be automatic. The agent prepares the step to the last click, and the task closes itself when the platform sees the work done (a reply, a file, a changed record); a button is only the fallback. A task finishes only with evidence, so the workflow carries on and nothing happens off the books. Work reaches people through a daily digest of one-tap items, so no one has to remember to open the app (by email to the business's own staff, D32).
+
+**Page reader (D31).** The only browsing in the build is the cloud reading of public pages that need no login, from an allow-list, with every value tied to a stored snapshot. It holds no credentials and never fills a form. Anything behind a login is an assisted step.
 
 ## 8. Workflow model
 
@@ -385,7 +397,7 @@ For each issue, the builder explains the problem in plain language and proposes 
 ### 9A.5 Onboarding flow
 
 1. Founder or customer creates the organisation and becomes admin.
-2. Admin completes organisation settings: country, languages, approval rules, margin thresholds.
+2. Admin connects the work email (one click with Google or Microsoft). Country, languages, approval rules and margin thresholds are not asked up front: they are asked when first needed, or read from the mail.
 3. Admin invites employees and assigns roles and workflows.
 4. Each employee accepts the invitation, sets a language, and reads the early-version notice.
 5. Admin turns on the first workflow, which starts in approval mode.
@@ -511,12 +523,15 @@ Jev classifies items. It never decides on its own that a value is true. Truth co
 - Corrections can suggest glossary entries, but glossary changes still need review.
 - Corrections can become labelled test cases for M7, with the person's consent recorded.
 
-**Deletion**
-- Deleting a document removes the facts derived from it. The audit log records the deletion.
+**Archiving (founder, 5 Nov 2026)**
+- Nothing in memory is deleted. A document, and the facts taken from it, can be archived (status retired): the original and every row stay, the item is no longer used, and an admin can restore it.
+- A fact whose end date has passed is not used, but is not changed until an admin archives it.
+- The platform proposes what to archive (expired, a copy of an earlier document, or general-tier and unused for a number of days an admin sets) as Inbox cards. A person decides. It never archives money, commitments or identity items on its own.
+- Permanent erasure (for example a PDPA request) is a separate, audited, admin-only path **[OPEN: settle with counsel, section 15]**.
 
 ### 11A.5 Data
 
-- **Memory item:** id, tenant, type, entity key, field, value, unit, currency, valid from, valid to, trust level, risk tier, source reference, author, status (current, superseded, rejected, conflict), supersedes id, created at, approved by.
+- **Memory item:** id, tenant, type, entity key, field, value, unit, currency, valid from, valid to, trust level, risk tier, source reference, author, status (current, superseded, rejected, conflict, retired), retired reason, supersedes id, created at, approved by.
 - **Correction event:** id, memory item, old value, new value, reason code, actor, time, affected outputs.
 - **Training eligibility (section 11A.6):** on each memory item, `training_eligible` (yes, no, or unknown) and a consent reference. Default: unknown.
 - **Dataset snapshot:** id, tenant, item ids, built at, approvals relied on. Schema only until Stage C.
@@ -530,7 +545,7 @@ Jev classifies items. It never decides on its own that a value is true. Truth co
 1. **Opt-in per organisation.** An admin opts the organisation in. The opt-in records the notice version and date. It is off by default and can be revoked.
 2. **Per-item eligibility.** Restricted documents (pricing, HR) and identity items default to not eligible. Money and commitment items are eligible only in a de-identified, derived form. The exact rule needs a founder and counsel decision **[OPEN]**.
 3. **Derived snapshots, never raw.** Training reads only versioned dataset snapshots. A snapshot records its items, the build time, and the approvals it relied on. No training job reads memory directly.
-4. **Deletion and revocation cascade.** Deleting a document or revoking opt-in removes its items from future snapshots. Retraining on the remaining data follows on the next cycle. A trained model cannot be proven to have forgotten one item. This must be disclosed in the notice **[VERIFY with counsel]**.
+4. **Archiving, erasure and revocation cascade.** Archiving or erasing a document, or revoking opt-in removes its items from future snapshots. Retraining on the remaining data follows on the next cycle. A trained model cannot be proven to have forgotten one item. This must be disclosed in the notice **[VERIFY with counsel]**.
 5. **Model registry.** Every trained model records its base model and licence, the snapshots it used, its evaluation results, its approver, and its tenant. A tenant's model serves only that tenant unless the founder and counsel approve otherwise.
 6. **Evaluation gate.** A trained model replaces an API call for a task only after it passes the same labelled-set and rubric checks as the API path, for that task, on held-out data from that tenant. Failing models do not serve. Jev decisions are never delegated to a trained model. Jev stays mandatory (D8, D9).
 7. **Provider terms first.** Before any training run, confirm that the model provider's terms allow it. Using outputs from a hosted model to train another model may be restricted by the provider's terms **[VERIFY]**.
@@ -565,7 +580,7 @@ Jev classifies items. It never decides on its own that a value is true. Truth co
 - Accounting systems (candidates **[VERIFY]**: SQL Accounting, AutoCount, Xero, QuickBooks). Research which Malaysian SMEs use before building.
 - E-invoicing submission to the tax authority **[VERIFY requirements]**.
 - Bank feeds (read-only first).
-- Portal capture (feasibility unknown).
+- Portal capture behind a login (not planned: assisted manual instead, D30). Public login-free pages are in the build (D31).
 
 ### 13.4 Integration principles
 
@@ -581,7 +596,7 @@ Jev classifies items. It never decides on its own that a value is true. Truth co
 ### 14.1 Data protection
 
 - **PDPA:** Malaysia's Personal Data Protection Act. Obligations on consent, purpose, retention, security, and cross-border transfer apply. **[VERIFY with a Malaysian lawyer before real data enters the system]**
-- **Model providers:** check data-use terms, retention, and region for every provider (Anthropic, TypeSafe, ElevenLabs, and others). Confirm customer data is not used for training by default **[VERIFY]**.
+- **Model providers:** check data-use terms, retention, and region for every provider (OpenRouter and the model hosts it routes to, TypeSafe, ElevenLabs, and others). Confirm customer data is not used for training by default **[VERIFY]**.
 - **Tenant isolation:** each customer's data is logically separated, with tests proving it.
 - **Encryption:** in transit and at rest.
 - **Secrets:** managed securely; never in customer-visible definitions.
@@ -628,7 +643,7 @@ Jev classifies items. It never decides on its own that a value is true. Truth co
 
 ### 15.4 Cost drivers
 
-- LLM tokens (`claude-sonnet-5-5`, Jev calls). Proposed D26 would reduce this by routing easier tasks to cheaper models, after each tier passes the evaluation harness for its tasks.
+- LLM tokens (OpenRouter model, Jev calls). Proposed D26 would reduce this by routing easier tasks to cheaper models, after each tier passes the evaluation harness for its tasks.
 - Extraction and document processing
 - Voice minutes (ElevenLabs)
 - WhatsApp message fees
@@ -698,7 +713,7 @@ The build covers the whole product. Real data is gated separately from building.
 Real data from the two design partners may enter only after all of these are checked:
 
 - PDPA review by a Malaysian lawyer
-- Data-processing terms with each model provider (Anthropic, TypeSafe, ElevenLabs), reviewed
+- Data-processing terms with each model provider (OpenRouter and the model hosts it routes to, TypeSafe, ElevenLabs), reviewed
 - Signed design-partner agreement
 - Accuracy above the launch threshold on the labelled set
 - Approval, audit, and rollback verified in a rollback drill
@@ -738,7 +753,7 @@ Exit: both partners use it weekly for 30 days; measurable reduction in re-keying
 | M9 | Integrations: email, Google Drive and Sheets export; WhatsApp behind a flag |
 | M10 | Release readiness: onboarding flow, error reporting, runbook, rollback drill, PILOT_CHECKLIST.md (human sign-offs, none marked done by the build) |
 
-**Not in the build:** accounting, e-invoicing, HR, portal capture.
+**Not in the build:** accounting, e-invoicing, HR, portal capture behind a login.
 
 ---
 
@@ -802,7 +817,7 @@ Exit: both partners use it weekly for 30 days; measurable reduction in re-keying
 5. Pricing model: A, B, or C? Target margins?
 6. Launch accuracy thresholds for extraction and quoting?
 7. Which WhatsApp access route is viable (API terms, costs)?
-8. Is portal capture technically feasible for target suppliers' portals? **[DEFERRED]**
+8. Portal capture: decided 6 Nov 2026 (D31). Public login-free pages only, in the cloud. Anything needing a login is assisted manual. Per-site terms of use remain a **[VERIFY]**.
 9. Who signs off on labels for accuracy testing?
 10. Co-founder: yes or no, and for which role?
 11. Audit log retention period?
@@ -841,9 +856,14 @@ Exit: both partners use it weekly for 30 days; measurable reduction in re-keying
 | D23 | Corrections supersede facts, never overwrite them. Past outputs affected by a correction are listed in the Inbox for a human decision | Decided | 1 Nov 2026 |
 | D24 | Price watching is not a built-in Ops behaviour. It exists only when the builder creates it as a workflow through the normal plan, test, and approval path | Decided | 1 Nov 2026 |
 | D25 | Provisional product name: Escal. Trademark, company-register, and domain checks are still pending before any external use | Decided (provisional) | 1 Nov 2026 |
-| D26 | Route generation tasks to different models by difficulty to cut API cost. Difficulty is a Jev typed decision. A tier serves a task only after it passes the evaluation harness for that task. Until decided, `claude-sonnet-5-5` only (standing rule 4) | Proposed | 1 Nov 2026 |
+| D26 | Route generation tasks to different models by difficulty to cut API cost. Difficulty is a Jev typed decision. A tier serves a task only after it passes the evaluation harness for that task. Until decided, `LLM_MODEL` only (standing rule 4) | Proposed | 1 Nov 2026 |
 | D27 | Long-term goal: a per-organisation model trained from consented, approved memory, delivered to the customer after review. Built no earlier than Stage C; memory schema carries the training fields now (section 11A.6) | Proposed | 1 Nov 2026 |
 | D28 | The product is horizontal: no vertical-specific features, wording, fields, templates, fixtures, segment priorities, or sector rules anywhere (spec, master.md, code). Replaces the industry list and segment table that D19 referred to | Decided | 2 Nov 2026 |
+| D29 | Learn the workflow from evidence, not interviews: the Builder drafts from what the business already does and people react (Yes, Change, Not sure). Shadow mode runs a workflow beside the people, compares, and feeds the clone readiness test. Outside work is logged as done by hand; coverage is shown to admins, never per person | Decided | 6 Nov 2026 |
+| D30 | Every step is automatic, assisted or manual, with an owner and the evidence that proves it. Steps that need a login, move money or touch very high-risk confidential data are never automatic. A task finishes only with evidence | Decided | 6 Nov 2026 |
+| D31 | The browser runs in the cloud, for automatable tasks only, and only reads public pages that need no login, from an allow-list, with a stored snapshot behind every value. It holds no credentials and submits nothing. Replaces the deferred portal capture item | Decided | 6 Nov 2026 |
+| D33 | Six helpers: Builder (absorbs Ops, own browser), Sales and service (one), Marketing, Admin, Research (own browser, any public page), Strategy. No observer. Every helper reads the whole business memory. Every workflow step has at least one helper and is within what the platform can do, else it is a person's step | Decided | 6 Nov 2026 |
+| D32 | The daily digest of one-tap items goes out by email, to the business's own staff only. Each person is asked at most 3 questions a day | Decided | 6 Nov 2026 |
 
 ---
 

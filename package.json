@@ -9,17 +9,20 @@
     "demo": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings web/demo.ts",
     "drill": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings ops/rollback-drill.ts",
     "evals": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings evals/run.ts",
-    "check": "npm run lint && npm run typecheck && npm test"
+    "check": "npm run lint && npm run typecheck && npm test",
+    "evals:jev": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings evals/routing.ts"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.3.14",
     "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
     "eslint": "^9.0.0",
     "typescript": "^5.6.0",
     "typescript-eslint": "^8.0.0",
     "vitest": "^3.0.0"
   },
   "dependencies": {
+    "nodemailer": "^10.3.1",
     "unpdf": "^1.4.0"
   }
 }

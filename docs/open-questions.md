@@ -1,6 +1,6 @@
 # Open questions and decisions
 
-One list for the founder, collected from every session. Go through it after the build. Each handoff in `docs/handoff/` has the detail. Last updated 4 Nov 2026 (founder walk-through of section A).
+One list for the founder, collected from every session. Go through it after the build. Each handoff in `docs/handoff/` has the detail. Last updated 9 Nov 2026 (section E added from a read of every handoff).
 
 ## A. Still open, from session handoffs
 | # | Session | Question | Today |
@@ -64,3 +64,13 @@ One list for the founder, collected from every session. Go through it after the 
 - Real-data guard: keep the email-address screen only. No upload declaration for now.
 - Ops console (staff sign-in and screen): skipped for now. Support access stays the logged function `openSupportSession`.
 - Error wording and support contact: left as is.
+
+## E. Review of every handoff, 9 Nov 2026
+Closed since the handoffs were written (their "not built" lines are history): practice mode can be left from Business (`/business/.../real`, S13G); a live dispatcher with production executors runs (S13D, S13G); helpers other than research start jobs from chat (S-team, S-sessions); mail opens or joins a client session (S-clients); the stage-list editor and ending access exist; the join page exists (S12); the 500 path is tested (S14); the observer is gone (six-helpers rule).
+Fixed in this review: overdue approvals now escalate on the one-minute sweep (`escalateOverdue` had no caller outside tests, so nothing ever escalated).
+
+Decided by the founder, 10 Nov 2026 (see `docs/decisions.md`): 28 any employee confirms a Sales-proposed client (nothing proposes one yet), 30 starting values set, 31 every client shown to the organisation with who brought it in, plus Reply-To, 32 allowlist confirmed, 33 price age 90 days, 34 TOTP sealed, 35 limits raised and cut-offs handled, 36 version 0.6.
+
+Everything above is decided. 29 (exceptions, old = 5 days) and the two 13B questions were answered on 10 Nov 2026; see `docs/decisions.md`.
+
+Open, needs something outside the code: a real run of Jev, the live model, a real IMAP server, and Google and Microsoft consent (client IDs, secrets, `OAUTH_REDIRECT_BASE_URL`, `CREDENTIAL_KEY` in a secret store); legal review of reading work mailboxes (Stage B); the labelled document set (A7); staging and backups (A21, A22); a native speaker for ms and zh; the browser and phone-width checks that no test covers.
