@@ -1,0 +1,302 @@
+import type { Queryable } from './dal.ts';
+
+// Brings a database made from an older schema.ts up to date. A new database does not need it (schema.ts is already current).
+// Every statement is safe to run again, so run all of them, in order, as the database owner. New changes go on the end.
+export const MIGRATIONS: { name: string; sql: string }[] = [
+  {
+    name: 'main workflow, 4 Nov 2026',
+    sql: `
+      ALTER TABLE workflows ADD COLUMN IF NOT EXISTS is_main boolean NOT NULL DEFAULT false;
+      CREATE UNIQUE INDEX IF NOT EXISTS one_main_workflow ON workflows (tenant_id) WHERE is_main;
+      ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_label_check;
+      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_label_check CHECK (label IN ('unverified', 'question', 'complete'));`,
+  },
+  {
+    name: 'nothing is lost or deleted, 5 Nov 2026',
+    sql: `
+      ALTER TABLE source_documents DROP CONSTRAINT IF EXISTS source_documents_type_check;
+      ALTER TABLE source_documents ADD CONSTRAINT source_documents_type_check CHECK (type IN ('eml', 'pdf', 'xlsx', 'image', 'text', 'opaque'));
+      ALTER TABLE source_documents ADD COLUMN IF NOT EXISTS processing text NOT NULL DEFAULT 'stored';
+      ALTER TABLE source_documents DROP CONSTRAINT IF EXISTS source_documents_processing_check;
+      ALTER TABLE source_documents ADD CONSTRAINT source_documents_processing_check CHECK (processing IN ('stored', 'extracted', 'failed', 'unreadable', 'duplicate'));
+      ALTER TABLE source_documents ADD COLUMN IF NOT EXISTS text_hash text;
+      ALTER TABLE source_documents ADD COLUMN IF NOT EXISTS duplicate_of uuid;
+      -- Documents read before this existed were read: tell the retry queue so it does not read them again.
+      UPDATE source_documents SET processing = 'extracted' WHERE extracted_content IS NOT NULL AND processing = 'stored';
+      ALTER TABLE memory_items ADD COLUMN IF NOT EXISTS retired_reason text;
+      ALTER TABLE memory_items DROP CONSTRAINT IF EXISTS memory_items_status_check;
+      ALTER TABLE memory_items ADD CONSTRAINT memory_items_status_check CHECK (status IN ('proposed', 'current', 'superseded', 'rejected', 'conflict', 'retired'));
+      ALTER TABLE inbox_items DROP CONSTRAINT IF EXISTS inbox_items_kind_check;
+      ALTER TABLE inbox_items ADD CONSTRAINT inbox_items_kind_check CHECK (kind IN ('memory_approval', 'conflict', 'affected_by_correction', 'tidy_up'));
+      REVOKE DELETE ON memory_items, correction_events, source_documents FROM escal_app;
+      GRANT UPDATE (extracted_content, processing) ON source_documents TO escal_app;
+      GRANT UPDATE (status, approved_by, trust_level, risk_tier, retired_reason) ON memory_items TO escal_app;`,
+  },
+  {
+    name: 'mailbox connections, 5 Nov 2026',
+    sql: `
+      CREATE TABLE IF NOT EXISTS connection_secrets (
+        tenant_id uuid NOT NULL REFERENCES tenants(id), connection_id uuid NOT NULL, ciphertext text,
+        updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (tenant_id, connection_id));
+      CREATE TABLE IF NOT EXISTS mailboxes (
+        tenant_id uuid NOT NULL REFERENCES tenants(id), connection_id uuid NOT NULL,
+        auth text NOT NULL CHECK (auth IN ('password', 'google', 'microsoft')), host text NOT NULL, port integer NOT NULL DEFAULT 993,
+        username text NOT NULL, folders jsonb NOT NULL DEFAULT '[]', cursors jsonb NOT NULL DEFAULT '{}',
+        last_pull_at timestamptz, last_error text, PRIMARY KEY (tenant_id, connection_id));
+      CREATE TABLE IF NOT EXISTS mail_messages (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), connection_id uuid NOT NULL, provider text NOT NULL,
+        folder text NOT NULL, uid bigint NOT NULL, message_id text NOT NULL, document_id uuid NOT NULL,
+        UNIQUE (tenant_id, connection_id, message_id));
+      CREATE TABLE IF NOT EXISTS oauth_states (
+        tenant_id uuid NOT NULL REFERENCES tenants(id), state_hash text NOT NULL, profile_id uuid NOT NULL, provider text NOT NULL,
+        username text NOT NULL, verifier text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), used_at timestamptz,
+        PRIMARY KEY (tenant_id, state_hash));
+      GRANT SELECT, INSERT ON connection_secrets, mailboxes, mail_messages, oauth_states TO escal_app;
+      GRANT UPDATE (ciphertext, updated_at) ON connection_secrets TO escal_app;
+      GRANT UPDATE (folders, cursors, last_pull_at, last_error) ON mailboxes TO escal_app;
+      GRANT UPDATE (used_at) ON oauth_states TO escal_app;`,
+  },
+  {
+    name: 'privacy rules and withheld memory, 5 Nov 2026',
+    sql: `
+      ALTER TABLE memory_items DROP CONSTRAINT IF EXISTS memory_items_status_check;
+      ALTER TABLE memory_items ADD CONSTRAINT memory_items_status_check CHECK (status IN ('proposed', 'current', 'superseded', 'rejected', 'conflict', 'retired', 'withheld'));
+      CREATE TABLE IF NOT EXISTS privacy_rules (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), rule text NOT NULL CHECK (rule <> ''),
+        active boolean NOT NULL DEFAULT true, created_by uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+      ALTER TABLE jev_predictions DROP CONSTRAINT IF EXISTS jev_predictions_kind_check;
+      ALTER TABLE jev_predictions ADD CONSTRAINT jev_predictions_kind_check CHECK (kind IN ('routing', 'risk_tier', 'confidence', 'classification'));
+      GRANT SELECT, INSERT ON privacy_rules TO escal_app;
+      GRANT UPDATE (active) ON privacy_rules TO escal_app;`,
+  },
+  {
+    name: 'evidence-first drafting and shadow mode, 6 Nov 2026',
+    sql: `
+      ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS sent_folders jsonb NOT NULL DEFAULT '[]';
+      ALTER TABLE mail_messages ADD COLUMN IF NOT EXISTS sender text;
+      ALTER TABLE mail_messages ADD COLUMN IF NOT EXISTS thread_key text;
+      ALTER TABLE mail_messages ADD COLUMN IF NOT EXISTS sent_at timestamptz NOT NULL DEFAULT now();
+      ALTER TABLE inbox_items ALTER COLUMN memory_item_id DROP NOT NULL;
+      ALTER TABLE inbox_items ADD COLUMN IF NOT EXISTS ref_id uuid;
+      ALTER TABLE inbox_items DROP CONSTRAINT IF EXISTS inbox_items_kind_check;
+      ALTER TABLE inbox_items ADD CONSTRAINT inbox_items_kind_check CHECK (kind IN ('memory_approval', 'conflict', 'affected_by_correction', 'tidy_up', 'step_question', 'shadow_difference', 'done_by_hand'));
+      CREATE TABLE IF NOT EXISTS step_reviews (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), workflow_version_id uuid NOT NULL, step_id text NOT NULL,
+        evidence text, sources jsonb NOT NULL DEFAULT '[]', answer text CHECK (answer IN ('yes', 'change', 'not_sure')), answered_at timestamptz,
+        UNIQUE (tenant_id, workflow_version_id, step_id), FOREIGN KEY (tenant_id, workflow_version_id) REFERENCES workflow_versions(tenant_id, id));
+      CREATE TABLE IF NOT EXISTS shadow_runs (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), workflow_version_id uuid NOT NULL, run_id uuid NOT NULL,
+        thread_key text NOT NULL, proposal jsonb NOT NULL,
+        status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'same', 'different', 'undecided', 'none_seen')),
+        human_ref text, resolution text CHECK (resolution IN ('mine', 'theirs', 'both', 'same')),
+        created_at timestamptz NOT NULL DEFAULT now(), compared_at timestamptz,
+        FOREIGN KEY (tenant_id, workflow_version_id) REFERENCES workflow_versions(tenant_id, id), FOREIGN KEY (tenant_id, run_id) REFERENCES runs(tenant_id, id));
+      CREATE TABLE IF NOT EXISTS done_by_hand (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), source_ref text NOT NULL, thread_key text,
+        normal text CHECK (normal IN ('yes', 'no')), created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (tenant_id, source_ref));
+      GRANT UPDATE (folders, cursors, last_pull_at, last_error, sent_folders) ON mailboxes TO escal_app;
+      GRANT SELECT, INSERT ON step_reviews, shadow_runs, done_by_hand TO escal_app;
+      GRANT UPDATE (answer, answered_at) ON step_reviews TO escal_app;
+      GRANT UPDATE (status, human_ref, resolution, compared_at) ON shadow_runs TO escal_app;
+      GRANT UPDATE (normal) ON done_by_hand TO escal_app;`,
+  },
+  {
+    name: 'tasks for steps done by a person, 6 Nov 2026',
+    sql: `
+      CREATE TABLE IF NOT EXISTS workflow_tasks (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), run_id uuid NOT NULL, step_id text NOT NULL, label text NOT NULL,
+        mode text NOT NULL CHECK (mode IN ('assisted', 'manual')), owner text NOT NULL CHECK (owner IN ('admin', 'employee')),
+        due_at timestamptz NOT NULL, evidence_kinds jsonb NOT NULL, prepared text,
+        status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'skipped')),
+        evidence_ref text, candidate_ref text, override_reason text, closed_by text, closed_at timestamptz,
+        reminded_owner_at timestamptz, reminded_admin_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (tenant_id, run_id, step_id));
+      GRANT SELECT, INSERT ON workflow_tasks TO escal_app;
+      GRANT UPDATE (status, evidence_ref, candidate_ref, override_reason, closed_by, closed_at, reminded_owner_at, reminded_admin_at) ON workflow_tasks TO escal_app;`,
+  },
+  {
+    name: 'public pages the platform may read, 6 Nov 2026',
+    sql: `
+      CREATE TABLE IF NOT EXISTS web_sites (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), host text NOT NULL CHECK (host <> ''),
+        active boolean NOT NULL DEFAULT true, needs_person boolean NOT NULL DEFAULT false, added_by uuid NOT NULL,
+        last_read_at timestamptz, last_error text, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (tenant_id, host));
+      GRANT SELECT, INSERT ON web_sites TO escal_app;
+      GRANT UPDATE (active, needs_person, last_read_at, last_error) ON web_sites TO escal_app;`,
+  },
+  {
+    name: 'one-tap links, 6 Nov 2026',
+    sql: `
+      CREATE TABLE IF NOT EXISTS digest_links (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), token_hash text NOT NULL, profile_id uuid NOT NULL,
+        action text NOT NULL CHECK (action IN ('approve_routine', 'task_candidate')), target_id uuid, expires_at timestamptz NOT NULL,
+        used_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (tenant_id, token_hash));
+      GRANT SELECT, INSERT ON digest_links TO escal_app;
+      GRANT UPDATE (used_at) ON digest_links TO escal_app;`,
+  },
+  {
+    name: 'six helpers, 6 Nov 2026',
+    sql: `
+      ALTER TABLE chat_threads DROP CONSTRAINT IF EXISTS chat_threads_agent_check;
+      ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_agent_check;
+      ALTER TABLE agent_outputs DROP CONSTRAINT IF EXISTS agent_outputs_agent_check;
+      UPDATE chat_threads SET agent = 'builder' WHERE agent = 'ops';
+      UPDATE chat_threads SET agent = 'sales' WHERE agent = 'customer_service';
+      UPDATE chat_messages SET agent = 'builder' WHERE agent = 'ops';
+      UPDATE chat_messages SET agent = 'sales' WHERE agent = 'customer_service';
+      UPDATE agent_outputs SET agent = 'builder' WHERE agent = 'ops';
+      UPDATE agent_outputs SET agent = 'sales' WHERE agent = 'customer_service';
+      ALTER TABLE chat_threads ADD CONSTRAINT chat_threads_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy'));
+      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy'));
+      ALTER TABLE agent_outputs ADD CONSTRAINT agent_outputs_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy'));`,
+  },
+  {
+    name: 'helpers with their own work, 7 Nov 2026',
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_tasks (
+        id uuid PRIMARY KEY,
+        tenant_id uuid NOT NULL REFERENCES tenants(id),
+        agent text NOT NULL,
+        goal text NOT NULL CHECK (goal <> ''),
+        parent_id uuid, -- the task that handed this one over
+        status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed', 'stopped')),
+        context text, -- the only thing the parent handed over; nothing else is shared between agents
+        transcript jsonb NOT NULL DEFAULT '[]', -- this agent's own messages and tool calls
+        result jsonb, -- { summary, evidence } once done; the summary is the model's words, the rest is recorded by the platform
+        turns integer NOT NULL DEFAULT 0,
+        model_calls integer NOT NULL DEFAULT 0,
+        tools_used jsonb NOT NULL DEFAULT '{}',
+        node_id uuid,
+        created_by uuid NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        finished_at timestamptz
+      );
+      
+      GRANT SELECT, INSERT, UPDATE ON agent_tasks TO escal_app;`,
+  },
+  {
+    name: 'a chat for each client, 8 Nov 2026',
+    sql: `
+      ALTER TABLE counterparties ADD COLUMN IF NOT EXISTS stage text;
+      ALTER TABLE chat_threads ADD COLUMN IF NOT EXISTS client_id uuid;
+      ALTER TABLE chat_threads ADD COLUMN IF NOT EXISTS workflow_id uuid;
+      GRANT UPDATE (workflow_id) ON chat_threads TO escal_app;
+      -- There is no single main workflow any more (founder, 8 Nov 2026).
+      DROP INDEX IF EXISTS one_main_workflow;
+      ALTER TABLE workflows DROP COLUMN IF EXISTS is_main;
+      CREATE TABLE IF NOT EXISTS client_access (
+        id uuid PRIMARY KEY,
+        tenant_id uuid NOT NULL REFERENCES tenants(id),
+        counterparty_id uuid NOT NULL,
+        profile_id uuid NOT NULL,
+        granted_by uuid NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        revoked_at timestamptz,
+        FOREIGN KEY (tenant_id, counterparty_id) REFERENCES counterparties(tenant_id, id),
+        FOREIGN KEY (tenant_id, profile_id) REFERENCES profiles(tenant_id, id)
+      );
+      GRANT SELECT, INSERT, UPDATE ON client_access TO escal_app;
+      ALTER TABLE memory_items ADD COLUMN IF NOT EXISTS thread_id uuid;
+      CREATE TABLE IF NOT EXISTS session_jobs (
+        id uuid PRIMARY KEY,
+        tenant_id uuid NOT NULL REFERENCES tenants(id),
+        thread_id uuid NOT NULL,
+        title text NOT NULL CHECK (title <> ''),
+        status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
+        created_by uuid NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        done_by uuid,
+        done_at timestamptz
+      );
+      GRANT SELECT, INSERT, UPDATE ON session_jobs TO escal_app;
+      ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS approval_id uuid;
+      ALTER TABLE counterparties ADD COLUMN IF NOT EXISTS email text;
+      CREATE UNIQUE INDEX IF NOT EXISTS one_client_per_email ON counterparties (tenant_id, lower(email)) WHERE email IS NOT NULL;
+      ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS thread_id uuid;
+      CREATE TABLE IF NOT EXISTS client_payments (
+        id uuid PRIMARY KEY,
+        tenant_id uuid NOT NULL REFERENCES tenants(id),
+        counterparty_id uuid NOT NULL,
+        amount numeric,
+        currency text,
+        note text,
+        status text NOT NULL CHECK (status IN ('received', 'awaiting_check', 'confirmed', 'not_received')),
+        marked_by uuid NOT NULL,
+        marked_at timestamptz NOT NULL DEFAULT now(),
+        checked_by uuid,
+        checked_at timestamptz,
+        FOREIGN KEY (tenant_id, counterparty_id) REFERENCES counterparties(tenant_id, id)
+      );
+      GRANT SELECT, INSERT, UPDATE ON client_payments TO escal_app;
+      -- A version goes live only through an admin's approved activation (restores the strict rule).
+      CREATE OR REPLACE FUNCTION guard_version_status() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF TG_OP = 'INSERT' THEN
+          IF NEW.status <> 'draft' THEN RAISE EXCEPTION 'versions start as drafts'; END IF;
+        ELSIF NEW.status = 'active' AND OLD.status <> 'active' THEN
+          IF NEW.approved_by IS NULL THEN RAISE EXCEPTION 'a version needs an approver to go active'; END IF;
+          IF OLD.status = 'draft' AND NOT EXISTS (
+            SELECT 1 FROM approvals a JOIN memberships m ON m.tenant_id = a.tenant_id AND m.profile_id = a.decided_by
+            WHERE a.tenant_id = OLD.tenant_id AND a.workflow_id = OLD.workflow_id AND a.kind = 'activation'
+              AND a.status = 'approved' AND a.applied_at IS NULL
+              AND a.payload->>'version_id' = OLD.id::text AND m.role = 'admin'
+          ) THEN RAISE EXCEPTION 'activation needs an approved request by an admin'; END IF;
+          IF OLD.status NOT IN ('draft', 'retired') THEN RAISE EXCEPTION 'this version cannot go active'; END IF;
+        END IF;
+        RETURN NEW;
+      END $$;`,
+  },
+  {
+    name: 'workplace files and calendar, 9 Nov 2026',
+    sql: `
+      ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFAULT 'mail';
+      CREATE TABLE IF NOT EXISTS workplace_accounts (
+        tenant_id uuid NOT NULL REFERENCES tenants(id), connection_id uuid NOT NULL, auth text NOT NULL, username text NOT NULL,
+        files jsonb NOT NULL DEFAULT '[]', calendars jsonb NOT NULL DEFAULT '[]', cursors jsonb NOT NULL DEFAULT '{}',
+        last_sync_at timestamptz, last_error text, PRIMARY KEY (tenant_id, connection_id));
+      CREATE TABLE IF NOT EXISTS workplace_files (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), connection_id uuid NOT NULL, provider text NOT NULL,
+        file_id text NOT NULL, revision text NOT NULL, name text NOT NULL, document_id uuid NOT NULL, read_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (tenant_id, connection_id, file_id, revision));
+      CREATE TABLE IF NOT EXISTS workplace_events (
+        tenant_id uuid NOT NULL REFERENCES tenants(id), connection_id uuid NOT NULL, event_id text NOT NULL, version text NOT NULL,
+        memory_item_id uuid, PRIMARY KEY (tenant_id, connection_id, event_id));
+      GRANT SELECT, INSERT ON workplace_accounts, workplace_files, workplace_events TO escal_app;
+      GRANT UPDATE (files, calendars, cursors, last_sync_at, last_error) ON workplace_accounts TO escal_app;
+      GRANT UPDATE (version, memory_item_id) ON workplace_events TO escal_app;`,
+  },
+  {
+    name: 'one job record, 9 Nov 2026',
+    sql: `
+      CREATE TABLE IF NOT EXISTS jobs (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), counterparty_id uuid NOT NULL,
+        reference text NOT NULL CHECK (reference <> ''), title text NOT NULL DEFAULT '', stage text NOT NULL,
+        status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed', 'cancelled')),
+        opened_at timestamptz NOT NULL DEFAULT now(), closed_at timestamptz,
+        UNIQUE (tenant_id, id), UNIQUE (tenant_id, reference),
+        FOREIGN KEY (tenant_id, counterparty_id) REFERENCES counterparties(tenant_id, id));
+      CREATE TABLE IF NOT EXISTS job_links (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), job_id uuid NOT NULL,
+        kind text NOT NULL CHECK (kind IN ('enquiry', 'document', 'quote', 'approval', 'order_check', 'run', 'task')),
+        ref uuid NOT NULL, source text NOT NULL CHECK (source <> ''), created_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (tenant_id, job_id, kind, ref), FOREIGN KEY (tenant_id, job_id) REFERENCES jobs(tenant_id, id));
+      CREATE UNIQUE INDEX IF NOT EXISTS one_open_job_per_client ON jobs (tenant_id, counterparty_id) WHERE status = 'open';
+      GRANT SELECT, INSERT ON jobs, job_links TO escal_app;
+      GRANT UPDATE (stage, status, closed_at) ON jobs TO escal_app;
+      ALTER TABLE inbox_items DROP CONSTRAINT IF EXISTS inbox_items_kind_check;
+      ALTER TABLE inbox_items ADD CONSTRAINT inbox_items_kind_check CHECK (kind IN ('memory_approval', 'conflict', 'affected_by_correction', 'tidy_up', 'step_question', 'shadow_difference', 'done_by_hand', 'job_question'));`,
+  },
+  {
+    name: 'price age, 10 Nov 2026',
+    sql: `ALTER TABLE prices ADD COLUMN IF NOT EXISTS confirmed_at timestamptz NOT NULL DEFAULT now();`,
+  },
+  {
+    name: 'a chat becomes a client chat in place, 10 Nov 2026',
+    sql: `GRANT UPDATE (workflow_id, client_id, title) ON chat_threads TO escal_app;`,
+  },
+];
+
+export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {
+  for (const m of MIGRATIONS) await (db.exec ? db.exec(m.sql) : db.query(m.sql));
+  return MIGRATIONS.map((m) => m.name);
+}

@@ -18,13 +18,18 @@ const TABLES: Record<string, string[]> = {
   assignments: ['id', 'profile_id', 'kind', 'ref'],
   organisations: ['id', 'country', 'plan', 'languages', 'settings', 'approval_rules', 'dpa_status'],
   delegations: ['id', 'delegator_id', 'delegate_id', 'expires_at', 'revoked_at'],
-  counterparties: ['id', 'type', 'name', 'terms'],
-  prices: ['id', 'counterparty_id', 'item', 'value', 'currency', 'unit', 'valid_from', 'valid_to', 'source_reference'],
+  counterparties: ['id', 'type', 'name', 'terms', 'stage', 'email'],
+  jobs: ['id', 'counterparty_id', 'reference', 'title', 'stage', 'status', 'opened_at', 'closed_at'],
+  job_links: ['id', 'job_id', 'kind', 'ref', 'source'],
+  client_payments: ['id', 'counterparty_id', 'amount', 'currency', 'note', 'status', 'marked_by', 'checked_by', 'checked_at'],
+  session_jobs: ['id', 'thread_id', 'title', 'status', 'created_by', 'done_by', 'done_at'],
+  client_access: ['id', 'counterparty_id', 'profile_id', 'granted_by', 'revoked_at'],
+  prices: ['id', 'counterparty_id', 'item', 'value', 'currency', 'unit', 'valid_from', 'valid_to', 'source_reference', 'confirmed_at'],
   price_changes: ['id', 'price_id', 'previous_value', 'new_value', 'detected_at', 'source', 'status'],
   order_confirmations: ['id', 'order_reference', 'quote_reference', 'price_used', 'confirmed_price', 'unit', 'quantity', 'valid_from', 'valid_to', 'status', 'source'],
   quotes: ['id', 'client_id', 'items', 'margin', 'status'],
   glossary_entries: ['id', 'term', 'meaning', 'language', 'origin', 'status', 'proposed_by', 'reviewed_by', 'source_reference'],
-  source_documents: ['id', 'type', 'filename', 'parent_id', 'file_path', 'extracted_content', 'content_hash', 'received_at'],
+  source_documents: ['id', 'type', 'filename', 'parent_id', 'file_path', 'extracted_content', 'processing', 'text_hash', 'duplicate_of', 'content_hash', 'received_at'],
   workflows: ['id', 'name', 'active_version_id', 'approval_mode', 'dry_run'],
   workflow_versions: ['id', 'workflow_id', 'version', 'definition', 'created_by', 'approved_by', 'status'],
   runs: ['id', 'workflow_version_id', 'trigger', 'steps', 'status', 'outputs', 'sandbox', 'dry_run', 'model_calls', 'cost'],
@@ -36,20 +41,35 @@ const TABLES: Record<string, string[]> = {
   auto_approval_rules: ['id', 'workflow_id', 'step_type', 'counterparty_id', 'min_value', 'max_value', 'enabled'],
   strategy_recommendations: ['id', 'evidence', 'recommendation', 'approval_id', 'node_id', 'status'],
   strategy_nodes: ['id', 'kind', 'origin', 'label', 'status', 'workflow_id', 'evidence', 'grounding', 'links', 'draft'],
-  chat_messages: ['id', 'role', 'author', 'content', 'label', 'node_id', 'agent', 'thread_id'],
-  chat_threads: ['id', 'title', 'agent', 'created_by'],
+  chat_messages: ['id', 'role', 'author', 'content', 'label', 'node_id', 'agent', 'thread_id', 'approval_id'],
+  chat_threads: ['id', 'title', 'agent', 'client_id', 'workflow_id', 'created_by'],
+  agent_tasks: ['id', 'thread_id', 'agent', 'goal', 'parent_id', 'status', 'context', 'transcript', 'result', 'turns', 'model_calls', 'tools_used', 'node_id', 'created_by', 'finished_at'],
   research_jobs: ['id', 'topic', 'node_id', 'status', 'summary', 'created_by'],
   observations: ['id', 'workflow_id', 'workflow_version_id', 'issue_type', 'key', 'evidence', 'explanation', 'proposed_fix', 'status'],
   integration_connections: ['id', 'provider', 'scopes', 'secret_hash', 'status'],
+  connection_secrets: ['connection_id', 'ciphertext', 'updated_at'],
+  mailboxes: ['connection_id', 'auth', 'host', 'port', 'username', 'folders', 'cursors', 'last_pull_at', 'last_error', 'sent_folders'],
+  mail_messages: ['id', 'connection_id', 'provider', 'folder', 'uid', 'message_id', 'document_id', 'sender', 'thread_key', 'sent_at'],
+  oauth_states: ['state_hash', 'profile_id', 'provider', 'username', 'verifier', 'purpose', 'created_at', 'used_at'],
+  workplace_accounts: ['connection_id', 'auth', 'username', 'files', 'calendars', 'cursors', 'last_sync_at', 'last_error'],
+  workplace_files: ['id', 'connection_id', 'provider', 'file_id', 'revision', 'name', 'document_id', 'read_at'],
+  workplace_events: ['connection_id', 'event_id', 'version', 'memory_item_id'],
   memory_items: [
     'id', 'type', 'entity_key', 'field', 'value', 'unit', 'currency', 'valid_from', 'valid_to', 'trust_level',
     'risk_tier', 'source_reference', 'author', 'status', 'supersedes_id', 'document_id', 'restricted', 'auto_accepted',
-    'approved_by', 'training_eligible', 'consent_ref',
+    'approved_by', 'retired_reason', 'training_eligible', 'consent_ref', 'thread_id',
   ],
   correction_events: ['id', 'memory_item_id', 'old_value', 'new_value', 'reason_code', 'note', 'actor', 'affected_outputs'],
   memory_usage: ['id', 'item_id', 'output_type', 'output_id', 'trust_level', 'output_sent'],
+  privacy_rules: ['id', 'rule', 'active', 'created_by', 'created_at'],
+  web_sites: ['id', 'host', 'active', 'needs_person', 'added_by', 'last_read_at', 'last_error', 'created_at'],
+  digest_links: ['id', 'token_hash', 'profile_id', 'action', 'target_id', 'expires_at', 'used_at', 'created_at'],
+  workflow_tasks: ['id', 'run_id', 'step_id', 'label', 'mode', 'owner', 'due_at', 'evidence_kinds', 'prepared', 'status', 'evidence_ref', 'candidate_ref', 'override_reason', 'closed_by', 'closed_at', 'reminded_owner_at', 'reminded_admin_at', 'created_at'],
+  step_reviews: ['id', 'workflow_version_id', 'step_id', 'evidence', 'sources', 'answer', 'answered_at'],
+  shadow_runs: ['id', 'workflow_version_id', 'run_id', 'thread_key', 'proposal', 'status', 'human_ref', 'resolution', 'created_at', 'compared_at'],
+  done_by_hand: ['id', 'source_ref', 'thread_key', 'normal', 'created_at'],
   inbox_items: [
-    'id', 'kind', 'memory_item_id', 'other_item_id', 'detail', 'suggested_action', 'status', 'resolution', 'decided_by', 'decided_at',
+    'id', 'kind', 'memory_item_id', 'ref_id', 'other_item_id', 'detail', 'suggested_action', 'status', 'resolution', 'decided_by', 'decided_at',
   ],
   jev_predictions: ['id', 'kind', 'question', 'state', 'label', 'confidence', 'answer', 'model', 'sdk_version', 'human_label'],
   agent_outputs: [
@@ -90,6 +110,13 @@ export class TenantDal {
     return r.rows;
   }
 
+  // How often each of these actions was recorded since a time. For the "while you were away" lines.
+  async countActions(actions: string[], since: Date): Promise<Record<string, number>> {
+    const r = await this.db.query<{ action: string; n: string }>(
+      'SELECT action, count(*) AS n FROM audit_log WHERE tenant_id = $1 AND at > $2 AND action = ANY($3) GROUP BY action', [this.tenantId, since.toISOString(), actions]);
+    return Object.fromEntries(r.rows.map((x) => [x.action, Number(x.n)]));
+  }
+
   async insert(table: string, row: Row): Promise<void> {
     const keys = Object.keys(row);
     this.cols(table, keys);
@@ -105,22 +132,13 @@ export class TenantDal {
     const wk = Object.keys(where);
     this.cols(table, [...sk, ...wk]);
     if (!sk.length || !wk.length) throw new Error('update needs set and where');
+    // A null in `where` means IS NULL, so "set it only if it is not set yet" is one atomic statement.
+    const vals = wk.filter((k) => where[k] !== null);
     const r = await this.db.query(
       `UPDATE ${table} SET ${sk.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE tenant_id = $1 AND ${wk
-        .map((k, i) => `${k} = $${i + 2 + sk.length}`)
+        .map((k) => (where[k] === null ? `${k} IS NULL` : `${k} = $${vals.indexOf(k) + 2 + sk.length}`))
         .join(' AND ')} RETURNING 1`,
-      [this.tenantId, ...sk.map((k) => param(set[k])), ...wk.map((k) => where[k])],
-    );
-    return r.rows.length;
-  }
-
-  async delete(table: string, where: Row): Promise<number> {
-    const wk = Object.keys(where);
-    this.cols(table, wk);
-    if (!wk.length) throw new Error('delete needs where');
-    const r = await this.db.query(
-      `DELETE FROM ${table} WHERE tenant_id = $1 AND ${wk.map((k, i) => `${k} = $${i + 2}`).join(' AND ')} RETURNING 1`,
-      [this.tenantId, ...wk.map((k) => where[k])],
+      [this.tenantId, ...sk.map((k) => param(set[k])), ...vals.map((k) => where[k])],
     );
     return r.rows.length;
   }
@@ -131,6 +149,11 @@ export class TenantDal {
 export async function findLogin(db: Queryable, email: string): Promise<{ tenant_id: string; id: string } | undefined> {
   const r = await db.query<{ tenant_id: string; id: string }>('SELECT tenant_id, id FROM profiles WHERE email = $1', [email]);
   return r.rows[0];
+}
+
+// The scheduled mailbox pull starts from this list (the tenants table is the tenant root, not tenant-scoped).
+export async function listTenantIds(db: Queryable): Promise<string[]> {
+  return (await db.query<{ id: string }>('SELECT id FROM tenants')).rows.map((r) => r.id);
 }
 
 // The tenants table is the tenant root, not tenant-scoped.

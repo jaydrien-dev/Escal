@@ -128,6 +128,16 @@ async function mayDecide(dal: TenantDal, who: string, role: Role, ap: ApprovalRo
     && mine.some((x) => x.kind === 'step_type' && x.ref === ap.step_type);
 }
 
+// A quote or a message made for a client is decided by the person who handles that client (founder, 8 Nov 2026). Admins may always decide.
+async function handlesClientQuote(dal: TenantDal, who: string, ap: ApprovalRow): Promise<boolean> {
+  const ref = ap.proposal?.source?.ref ?? '';
+  let clientId: string | undefined;
+  if (ref.startsWith('quote:')) clientId = (await dal.find<{ client_id: string }>('quotes', { id: ref.slice(6) }))[0]?.client_id;
+  else if (ref.startsWith('message:')) clientId = ((await dal.find<{ content: { client_id?: string } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content)?.client_id;
+  if (!clientId) return false;
+  return (await dal.find<{ counterparty_id: string; profile_id: string; revoked_at: Date | null }>('client_access')).some((x) => x.counterparty_id === clientId && x.profile_id === who && !x.revoked_at);
+}
+
 // A delegate may decide whatever the delegator still may, until the delegation ends.
 async function delegatedFrom(a: Actor, ap: ApprovalRow, now: Date): Promise<string | undefined> {
   const ds = await a.dal.find<{ id: string; delegator_id: string; expires_at: Date; revoked_at: Date | null }>('delegations', { delegate_id: a.profileId });
@@ -143,6 +153,7 @@ async function delegatedFrom(a: Actor, ap: ApprovalRow, now: Date): Promise<stri
 // Throws unless the actor may decide this approval; returns the delegation used, if any.
 // Mode changes and activations: a real admin, with MFA, never a delegate.
 async function authorize(a: Actor, ap: ApprovalRow, now: Date): Promise<string | undefined> {
+  if (a.role !== 'admin' && ap.kind === 'change' && await handlesClientQuote(a.dal, a.profileId, ap)) return undefined;
   if (ap.kind !== 'change' || a.role === 'admin') return requireAdmin(a) as Promise<undefined>;
   if (await mayDecide(a.dal, a.profileId, a.role, ap)) return undefined;
   return (await delegatedFrom(a, ap, now)) ?? fail('not allowed to decide this approval');

@@ -1,0 +1,92 @@
+import type { TenantDal } from '../tenancy/dal.ts';
+
+// How much the platform may ask a person (the laziness rule, spec 7.7).
+// - MAX_ASKS_PER_DAY: founder, 6 Nov 2026. At most this many questions land in the Inbox of the organisation's admins in a UTC day.
+//   Anything over waits for tomorrow, so no one is buried.
+// - The other two are placeholders to tune with real use (open decisions in master.md): a difference between the workflow and what
+//   people did is only worth a question once it repeats, and "done by hand" is silent until there is a pattern worth offering to take over.
+export const MAX_ASKS_PER_DAY = 3;
+export const DIFFERENCE_ASK_AFTER = 2;
+export const BY_HAND_OFFER_AFTER = 5;
+export const ASK_KINDS = ['step_question', 'shadow_difference', 'done_by_hand', 'job_question'];
+
+// Room for one more question today? Counted from the Inbox itself, so it needs no counter of its own.
+export async function mayAsk(dal: TenantDal, now = new Date()): Promise<boolean> {
+  const today = now.toISOString().slice(0, 10);
+  const asked = (await dal.find<{ kind: string; created_at: Date | string }>('inbox_items'))
+    .filter((i) => ASK_KINDS.includes(i.kind) && new Date(i.created_at).toISOString().slice(0, 10) === today).length;
+  return asked < MAX_ASKS_PER_DAY;
+}
+
+// The first draft of a workflow appears by itself once this many incoming messages have been read (a placeholder to tune,
+// open decision in master.md), and is tried again no sooner than every AUTO_DRAFT_RETRY_HOURS if it did not come out.
+export const AUTO_DRAFT_AFTER_MESSAGES = 10;
+export const AUTO_DRAFT_RETRY_HOURS = 24;
+
+// How far back a newly connected mailbox is read, per folder (founder, 6 Nov 2026: 200 messages). It is what lets the first draft of the
+// first workflow draft appear within minutes of connecting instead of after days of new mail.
+export const FIRST_PULL_MESSAGES = 200;
+
+// Overdue tasks (Session 13D): the owner is reminded once; the admin once, this long after (a placeholder, open decision in master.md).
+export const REMIND_ADMIN_AFTER_HOURS = 24;
+
+// A long message to the Builder (a pasted procedure) is read in parts so no part is too much for one go (placeholders, open decision in
+// master.md). Each part is built on what the earlier ones added, and the reply says exactly what was and was not added.
+export const MAX_PART_CHARS = 1500;
+export const MAX_PARTS = 8;
+
+// The page reader (Session 13E). Placeholders to tune with real use (open decisions in master.md): the shortest gap between two reads of
+// one site, the largest page it will take, and how many redirects it will follow.
+export const WEB_MIN_INTERVAL_MS = 2000;
+export const WEB_MAX_BYTES = 1_000_000;
+export const WEB_MAX_HOPS = 3;
+
+// The daily digest (Session 13F). Placeholders, open decisions in master.md: the earliest hour (UTC) it goes out, and how long a one-tap link lasts.
+// 1 o'clock UTC is 9 in the morning in Malaysia.
+export const DIGEST_HOUR_UTC = 1;
+export const LINK_EXPIRY_HOURS = 48;
+
+// A run beside the people that no human action ever matched is called "none seen" after this long (a placeholder, open decision in
+// master.md). An admin can set another value; without one this applies, so nothing waits for ever.
+export const NONE_SEEN_AFTER_HOURS = 48;
+
+// A plan drawn from evidence is shown only if at least this share of its steps rests on something the business actually did (a placeholder,
+// open decision in master.md). Below it the platform says there is not enough yet instead of showing generic steps.
+export const MIN_EVIDENCE_COVERAGE = 0.5;
+// Half is only the floor (founder, 6 Nov 2026: more is better wherever possible). Under this share the Builder is asked once to drop or
+// justify the steps that rest on nothing, and the better of the two drafts is used. Every step that still rests on nothing is shown Unconfirmed.
+export const TARGET_EVIDENCE_COVERAGE = 0.8;
+// The most model calls automatic work (new mail starting workflows, and shadow runs) may make in one UTC day, until an admin sets another
+// number (a placeholder, open decision in master.md). When it is reached, automatic work pauses until tomorrow and says so; mail is still read.
+export const DAILY_AUTOMATIC_MODEL_CALLS = 300;
+
+// The owner view (Session 13I). How many finished clients before a time figure is shown (placeholder), and how old an open client is called old.
+export const MIN_CLOSED_FOR_FIGURES = 10;
+export const OLD_AFTER_DAYS = 5; // founder, 10 Nov 2026: old is about a business week
+
+// Workplace files and calendar (Session 13B). Starting values chosen by the founder's delegation (10 Nov 2026: "set them with your recommended
+// settings, tweaking can be done later"). All are easy to change here.
+// WORKPLACE_SYNC_SECONDS: how often selected files and calendars are read when nobody presses "Sync now" (0 = only by hand).
+// WORKPLACE_MAX_FILE_BYTES: the largest file taken in; a larger one is skipped and said so.
+// WORKPLACE_LOOKBACK_DAYS: how far back a calendar is read on the first sync (events from then to CALENDAR_WINDOW_DAYS ahead).
+// WORKPLACE_CURSOR_KEEP_DAYS: how long a sync cursor is trusted before the whole selection is read again (versions stop repeats).
+export const WORKPLACE_SYNC_SECONDS = 900; // every 15 minutes
+export const WORKPLACE_MAX_FILE_BYTES = 10_000_000;
+export const WORKPLACE_LOOKBACK_DAYS = 7;
+export const CALENDAR_WINDOW_DAYS = 30;
+export const WORKPLACE_CURSOR_KEEP_DAYS = 30;
+
+// A price on record older than this is flagged as possibly stale (founder, 10 Nov 2026: about 3 months).
+export const PRICE_STALE_DAYS = 90;
+
+// Quiet quotes (founder-delegated starting values, 10 Nov 2026; easy to change): an approved quote with no word from the client for this many
+// business days (Monday to Friday) gets a drafted follow-up for one tap, and at most this many follow-ups are drafted per quote.
+export const QUIET_QUOTE_BUSINESS_DAYS = 3;
+export const MAX_NUDGES_PER_QUOTE = 2;
+
+// Learning from what people do (founder-delegated starting values, 10 Nov 2026; easy to change): corrections are read from the last
+// LESSON_WINDOW_DAYS days, helpers are shown at most MAX_LESSONS_SHOWN of them, and the same kind of change made this many times becomes one
+// memory proposal for a person to confirm.
+export const LESSON_WINDOW_DAYS = 60;
+export const MAX_LESSONS_SHOWN = 8;
+export const REPEAT_EDITS_BEFORE_PROPOSING = 2;

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { seal, unseal } from '../integrations/secrets.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { createTenant, findLogin, TenantDal, type Queryable } from '../tenancy/dal.ts';
 import { hashPassword, newSecret, newTotpSecret, sha256, verifyPassword, verifyTotp } from './crypto.ts';
@@ -15,6 +16,8 @@ export const NOTICE = {
 export const STEP_TYPES = [
   'extract', 'lookup', 'compare', 'compute', 'draft', 'route',
   'request_approval', 'send', 'update_record', 'notify', 'log',
+  // Flowchart shapes (founder, 7 Nov 2026): a choice between paths, a pause, a loop, another workflow, an ending, a note.
+  'decision', 'wait', 'repeat', 'subprocess', 'end', 'note',
 ] as const;
 
 export type Role = 'admin' | 'employee';
@@ -82,13 +85,16 @@ export async function signUp(
   return { tenantId, profileId };
 }
 
+// A secret saved before sealing was added has no dots; it still works, and starting MFA again seals it.
+const openSecret = (stored: string, tenantId: string) => (stored.includes('.') ? unseal(stored, tenantId) : stored);
+
 export async function login(db: Queryable, email: string, password: string, totp?: string, now = new Date()): Promise<string> {
   const found = await findLogin(db, email.toLowerCase());
   const dal = found && new TenantDal(db, found.tenant_id);
   const [p] = dal ? await dal.find<Profile>('profiles', { id: found.id }) : [];
   const ok = verifyPassword(password, p?.password_hash ?? DUMMY);
   if (!dal || !p || !ok || p.status !== 'active') return fail('invalid credentials');
-  if (p.mfa_enabled && !(totp && verifyTotp(p.mfa_secret!, totp, now))) return fail('mfa code required');
+  if (p.mfa_enabled && !(totp && verifyTotp(openSecret(p.mfa_secret!, dal.tenantId), totp, now))) return fail('mfa code required');
   const secret = newSecret();
   await dal.insert('sessions', { id: sha256(secret), profile_id: p.id, mfa_verified: p.mfa_enabled, last_seen: iso(now) });
   return `${dal.tenantId}.${secret}`;
@@ -121,14 +127,14 @@ export async function logoutEverywhere(a: Actor): Promise<void> {
 // MFA: start returns the secret for the authenticator app; confirm turns it on.
 export async function startMfa(a: Actor): Promise<string> {
   const secret = newTotpSecret();
-  // ponytail: secret stored as plain text; encrypt with a managed key before real data
-  await a.dal.update('profiles', { mfa_secret: secret, mfa_enabled: false }, { id: a.profileId });
+  // Sealed with CREDENTIAL_KEY (founder, 10 Nov 2026), so turning on MFA needs the key in the environment.
+  await a.dal.update('profiles', { mfa_secret: seal(secret, a.dal.tenantId), mfa_enabled: false }, { id: a.profileId });
   return secret;
 }
 
 export async function confirmMfa(a: Actor, code: string, now = new Date()): Promise<void> {
   const [p] = await a.dal.find<Profile>('profiles', { id: a.profileId });
-  if (!p?.mfa_secret || !verifyTotp(p.mfa_secret, code, now)) return fail('invalid code');
+  if (!p?.mfa_secret || !verifyTotp(openSecret(p.mfa_secret, a.dal.tenantId), code, now)) return fail('invalid code');
   await a.dal.update('profiles', { mfa_enabled: true }, { id: a.profileId });
   await a.dal.update('sessions', { mfa_verified: true }, { id: a.sessionId });
   await appendAudit(a.dal, { actor: a.profileId, action: 'mfa.enabled', entity: `profile:${a.profileId}` });

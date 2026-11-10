@@ -166,7 +166,83 @@ CREATE TABLE counterparties (
   type text NOT NULL CHECK (type IN ('supplier', 'client')),
   name text NOT NULL,
   terms jsonb NOT NULL DEFAULT '{}',
+  email text, -- the address mail from this client comes from (lower case); mail from it opens or joins this client's chat
+  stage text, -- where a client is now, one of the organisation's stage names (null: the first). Changes are audited.
   UNIQUE (tenant_id, id)
+);
+
+-- A small job inside one client session (founder, 8 Nov 2026). Not a workflow: a tracked item with a title and a state.
+CREATE TABLE session_jobs (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  thread_id uuid NOT NULL,
+  title text NOT NULL CHECK (title <> ''),
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  done_by uuid,
+  done_at timestamptz
+);
+
+-- Session 13H. A job is one request from the day it arrives to the day it is closed; a client has a series of them. Stage names are the
+-- organisation's own list (placeholders until the founder names them). History is read from the audit log, not stored twice.
+CREATE TABLE jobs (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  counterparty_id uuid NOT NULL,
+  reference text NOT NULL CHECK (reference <> ''),
+  title text NOT NULL DEFAULT '',
+  stage text NOT NULL,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed', 'cancelled')),
+  opened_at timestamptz NOT NULL DEFAULT now(),
+  closed_at timestamptz,
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, reference),
+  FOREIGN KEY (tenant_id, counterparty_id) REFERENCES counterparties(tenant_id, id)
+);
+CREATE UNIQUE INDEX one_open_job_per_client ON jobs (tenant_id, counterparty_id) WHERE status = 'open';
+-- Links, not copies: what a job points at, each with the source that justifies the link. No orphan values.
+CREATE TABLE job_links (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  job_id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('enquiry', 'document', 'quote', 'approval', 'order_check', 'run', 'task')),
+  ref uuid NOT NULL,
+  source text NOT NULL CHECK (source <> ''),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, job_id, kind, ref),
+  FOREIGN KEY (tenant_id, job_id) REFERENCES jobs(tenant_id, id)
+);
+
+CREATE TABLE client_payments (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  counterparty_id uuid NOT NULL,
+  amount numeric,
+  currency text,
+  note text,
+  -- received: marked by a person and counted. awaiting_check: marked, and an admin has to confirm it first (a setting). confirmed: an admin
+  -- confirmed it. not_received: a person marked that it has not come, or an admin did not confirm it.
+  status text NOT NULL CHECK (status IN ('received', 'awaiting_check', 'confirmed', 'not_received')),
+  marked_by uuid NOT NULL,
+  marked_at timestamptz NOT NULL DEFAULT now(),
+  checked_by uuid,
+  checked_at timestamptz,
+  FOREIGN KEY (tenant_id, counterparty_id) REFERENCES counterparties(tenant_id, id)
+);
+CREATE UNIQUE INDEX one_client_per_email ON counterparties (tenant_id, lower(email)) WHERE email IS NOT NULL;
+
+-- Which employees may see a client's chat and record. Admins see every client. Nothing is deleted: access ends with revoked_at.
+CREATE TABLE client_access (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  counterparty_id uuid NOT NULL,
+  profile_id uuid NOT NULL,
+  granted_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  revoked_at timestamptz,
+  FOREIGN KEY (tenant_id, counterparty_id) REFERENCES counterparties(tenant_id, id),
+  FOREIGN KEY (tenant_id, profile_id) REFERENCES profiles(tenant_id, id)
 );
 
 -- Every extracted value keeps a source reference (no orphan values).
@@ -181,6 +257,7 @@ CREATE TABLE prices (
   valid_from date,
   valid_to date,
   source_reference text NOT NULL CHECK (source_reference <> ''),
+  confirmed_at timestamptz NOT NULL DEFAULT now(), -- when the price was last known to be right; a price older than PRICE_STALE_DAYS is flagged
   UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, counterparty_id) REFERENCES counterparties(tenant_id, id)
 );
@@ -226,11 +303,16 @@ CREATE TABLE quotes (
 CREATE TABLE source_documents (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
-  type text NOT NULL CHECK (type IN ('eml', 'pdf', 'xlsx', 'image', 'text')),
+  type text NOT NULL CHECK (type IN ('eml', 'pdf', 'xlsx', 'image', 'text', 'opaque')),
   filename text,
   parent_id uuid,
   file_path text NOT NULL,
   extracted_content jsonb,
+  -- stored: the original is safe, nothing read yet. extracted / failed: a reader ran. unreadable: kept, but no reader for it yet.
+  processing text NOT NULL DEFAULT 'stored' CHECK (processing IN ('stored', 'extracted', 'failed', 'unreadable', 'duplicate')),
+  -- Same words as an earlier document in other bytes (a re-forward). Linked and kept, never dropped.
+  text_hash text,
+  duplicate_of uuid,
   content_hash text NOT NULL,
   received_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, id),
@@ -437,7 +519,9 @@ CREATE TABLE chat_threads (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
   title text NOT NULL CHECK (title <> ''),
-  agent text CHECK (agent IN ('ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy', 'research', 'builder')),
+  agent text CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy')),
+  client_id uuid, -- a conversation about one client; null for the other chats
+  workflow_id uuid, -- the workflow a Builder chat is building, set by its first message
   created_by uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -449,10 +533,11 @@ CREATE TABLE chat_messages (
   role text NOT NULL CHECK (role IN ('user', 'agent')),
   author uuid,
   content text NOT NULL CHECK (content <> ''),
-  label text CHECK (label IN ('unverified', 'question')),
+  label text CHECK (label IN ('unverified', 'question', 'complete')),
   node_id uuid,
   thread_id uuid,
-  agent text CHECK (agent IN ('ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy', 'research', 'builder')), -- who handled the message; null while a request is waiting for a person to choose
+  approval_id uuid, -- a preview waiting for Do it (a quote for the client of this chat)
+  agent text CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy')), -- who handled the message; null while a request is waiting for a person to choose
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -465,6 +550,27 @@ CREATE TABLE research_jobs (
   status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
   summary text,
   created_by uuid NOT NULL
+);
+
+-- A helper's own piece of work: its own context, tools and budget (founder, 7 Nov 2026). Helpers can run side by side.
+CREATE TABLE agent_tasks (
+  thread_id uuid, -- the chat the result is posted to, if the job was started from one
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  agent text NOT NULL,
+  goal text NOT NULL CHECK (goal <> ''),
+  parent_id uuid, -- the task that handed this one over
+  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed', 'stopped')),
+  context text, -- the only thing the parent handed over; nothing else is shared between agents
+  transcript jsonb NOT NULL DEFAULT '[]', -- this agent's own messages and tool calls
+  result jsonb, -- { summary, evidence } once done; the summary is the model's words, the rest is recorded by the platform
+  turns integer NOT NULL DEFAULT 0,
+  model_calls integer NOT NULL DEFAULT 0,
+  tools_used jsonb NOT NULL DEFAULT '{}',
+  node_id uuid,
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
 );
 
 -- What the builder observer noticed (spec 7.6). proposed_fix names a draft version; the live version is never touched.
@@ -492,6 +598,94 @@ CREATE TABLE integration_connections (
   status text NOT NULL DEFAULT 'connected' CHECK (status IN ('connected', 'revoked', 'error'))
 );
 
+-- Mailbox connections (Session 13A). Secrets are sealed with CREDENTIAL_KEY and bound to the tenant; revoking sets ciphertext to NULL.
+CREATE TABLE connection_secrets (
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  connection_id uuid NOT NULL,
+  ciphertext text,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, connection_id)
+);
+CREATE TABLE mailboxes (
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  connection_id uuid NOT NULL,
+  auth text NOT NULL CHECK (auth IN ('password', 'google', 'microsoft')),
+  host text NOT NULL,
+  port integer NOT NULL DEFAULT 993,
+  username text NOT NULL,
+  folders jsonb NOT NULL DEFAULT '[]',
+  cursors jsonb NOT NULL DEFAULT '{}',
+  last_pull_at timestamptz,
+  last_error text,
+  sent_folders jsonb NOT NULL DEFAULT '[]', -- folders (among those read) that hold what people sent: shadow mode compares against these
+  PRIMARY KEY (tenant_id, connection_id)
+);
+-- One row per message read: where it came from (provider, folder, message id) and the document it became.
+CREATE TABLE mail_messages (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  connection_id uuid NOT NULL,
+  provider text NOT NULL,
+  folder text NOT NULL,
+  uid bigint NOT NULL,
+  message_id text NOT NULL,
+  document_id uuid NOT NULL,
+  -- Read from the headers: used by the evidence digest and shadow mode (Session 13C).
+  sender text,
+  thread_key text,
+  sent_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, connection_id, message_id)
+);
+-- Sign-in handshakes: only a hash of the state is kept; it works once, for the admin who started it.
+CREATE TABLE oauth_states (
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  state_hash text NOT NULL,
+  profile_id uuid NOT NULL,
+  provider text NOT NULL,
+  username text NOT NULL,
+  verifier text NOT NULL,
+  purpose text NOT NULL DEFAULT 'mail', -- 'mail', 'workplace' (read only) or 'workplace_write' (Session 13B): a state made for one use cannot finish another
+  created_at timestamptz NOT NULL DEFAULT now(),
+  used_at timestamptz,
+  PRIMARY KEY (tenant_id, state_hash)
+);
+
+-- Workplace files and calendar (Session 13B). One row per connected account; what the admin picked; one cursor per picked item.
+CREATE TABLE workplace_accounts (
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  connection_id uuid NOT NULL,
+  auth text NOT NULL,                       -- which adapter reads it: 'google' or 'microsoft'
+  username text NOT NULL,
+  files jsonb NOT NULL DEFAULT '[]',        -- picked files and folders: [{ id, name, kind }]
+  calendars jsonb NOT NULL DEFAULT '[]',    -- picked calendars: [{ id, name }]
+  cursors jsonb NOT NULL DEFAULT '{}',      -- picked id -> ISO time of the last complete read
+  last_sync_at timestamptz,
+  last_error text,
+  PRIMARY KEY (tenant_id, connection_id)
+);
+-- Every version of every file read. A changed file adds a row and a document; the old ones are kept (nothing is updated or deleted).
+CREATE TABLE workplace_files (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  connection_id uuid NOT NULL,
+  provider text NOT NULL,
+  file_id text NOT NULL,
+  revision text NOT NULL,
+  name text NOT NULL,
+  document_id uuid NOT NULL,
+  read_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, connection_id, file_id, revision)
+);
+-- Which version of each calendar event was last put into memory (the event is the source).
+CREATE TABLE workplace_events (
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  connection_id uuid NOT NULL,
+  event_id text NOT NULL,
+  version text NOT NULL,
+  memory_item_id uuid,
+  PRIMARY KEY (tenant_id, connection_id, event_id)
+);
+
 -- Shared memory (spec 11A.5). risk_tier stays null when Jev cannot classify it; a person sets it on approval.
 -- 'proposed' = waiting for a person; only 'current' items are used. restricted items (pricing, HR) are
 -- seen by admins and the author only; facts from a restricted document inherit it.
@@ -510,10 +704,14 @@ CREATE TABLE memory_items (
   risk_tier text CHECK (risk_tier IN ('money', 'commitments', 'identity', 'general')),
   source_reference text NOT NULL CHECK (source_reference <> ''),
   author text NOT NULL,
-  status text NOT NULL DEFAULT 'current' CHECK (status IN ('proposed', 'current', 'superseded', 'rejected', 'conflict')),
+  -- withheld = a privacy rule keeps it out of memory: it is never listed, searched or used, and nothing says it exists.
+  status text NOT NULL DEFAULT 'current' CHECK (status IN ('proposed', 'current', 'superseded', 'rejected', 'conflict', 'retired', 'withheld')),
+  -- retired = archived: kept with its original, not used, restorable by an admin. Nothing in memory is ever deleted.
+  retired_reason text,
   supersedes_id uuid,
   document_id uuid,
   restricted boolean NOT NULL DEFAULT false,
+  thread_id uuid, -- a note for one client session only (null: business memory). Only that session's helpers read it.
   auto_accepted boolean NOT NULL DEFAULT false,
   approved_by uuid,
   training_eligible text NOT NULL DEFAULT 'unknown' CHECK (training_eligible IN ('yes', 'no', 'unknown')),
@@ -522,6 +720,68 @@ CREATE TABLE memory_items (
   UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, supersedes_id) REFERENCES memory_items(tenant_id, id) ON DELETE SET NULL (supersedes_id),
   FOREIGN KEY (tenant_id, document_id) REFERENCES source_documents(tenant_id, id)
+);
+
+-- The organisation's own privacy rules (the second layer). The first layer lives in code (memory/privacy.ts). A rule is switched off, never deleted.
+CREATE TABLE privacy_rules (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  rule text NOT NULL CHECK (rule <> ''),
+  active boolean NOT NULL DEFAULT true,
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Session 13D: a step done by a person. The run waits on it. A task has a role as owner (admin or employee), never a name.
+CREATE TABLE workflow_tasks (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  run_id uuid NOT NULL,
+  step_id text NOT NULL,
+  label text NOT NULL,
+  mode text NOT NULL CHECK (mode IN ('assisted', 'manual')),
+  owner text NOT NULL CHECK (owner IN ('admin', 'employee')),
+  due_at timestamptz NOT NULL,
+  evidence_kinds jsonb NOT NULL,
+  prepared text,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'skipped')),
+  evidence_ref text,
+  candidate_ref text,
+  override_reason text,
+  closed_by text,
+  closed_at timestamptz,
+  reminded_owner_at timestamptz,
+  reminded_admin_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, run_id, step_id)
+);
+
+-- Session 13E: the public sites the platform may read (no logins, ever). needs_person = the site asked for a sign-in.
+CREATE TABLE web_sites (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  host text NOT NULL CHECK (host <> ''),
+  active boolean NOT NULL DEFAULT true,
+  needs_person boolean NOT NULL DEFAULT false,
+  added_by uuid NOT NULL,
+  last_read_at timestamptz,
+  last_error text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, host)
+);
+
+-- Session 13F: a one-tap link. One person, one routine action, once. Only a hash of the secret is kept.
+CREATE TABLE digest_links (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  token_hash text NOT NULL,
+  profile_id uuid NOT NULL,
+  action text NOT NULL CHECK (action IN ('approve_routine', 'task_candidate')),
+  target_id uuid,
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, token_hash)
 );
 
 CREATE TABLE correction_events (
@@ -552,12 +812,13 @@ CREATE TABLE memory_usage (
 );
 
 -- Memory items that need a person (spec 11A.3, 11A.4): approval, conflict, affected by correction.
--- Session 11 shows these in the Inbox. No foreign keys to items, so deleting a document cannot be blocked.
+-- Session 11 shows these in the Inbox. tidy_up = an old, expired or copied item an admin may archive. No foreign keys to items.
 CREATE TABLE inbox_items (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
-  kind text NOT NULL CHECK (kind IN ('memory_approval', 'conflict', 'affected_by_correction')),
-  memory_item_id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('memory_approval', 'conflict', 'affected_by_correction', 'tidy_up', 'step_question', 'shadow_difference', 'done_by_hand', 'job_question')),
+  memory_item_id uuid, -- null for the Session 13C cards, which point at ref_id instead
+  ref_id uuid,
   other_item_id uuid,
   detail jsonb NOT NULL,
   suggested_action text CHECK (suggested_action IN ('requote', 'resend', 'no_action')),
@@ -568,12 +829,56 @@ CREATE TABLE inbox_items (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Session 13C. Evidence-first drafting: what each drafted step rests on, and the one-tap answer (yes, change, not_sure).
+-- Only a yes confirms a step; anything else leaves it Unconfirmed.
+CREATE TABLE step_reviews (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  workflow_version_id uuid NOT NULL,
+  step_id text NOT NULL,
+  evidence text,
+  sources jsonb NOT NULL DEFAULT '[]',
+  answer text CHECK (answer IN ('yes', 'change', 'not_sure')),
+  answered_at timestamptz,
+  UNIQUE (tenant_id, workflow_version_id, step_id),
+  FOREIGN KEY (tenant_id, workflow_version_id) REFERENCES workflow_versions(tenant_id, id)
+);
+
+-- Shadow mode: what a version would have done on a real trigger, and later what a person did. No column here names a person
+-- or a mailbox: nothing may be broken down by employee.
+CREATE TABLE shadow_runs (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  workflow_version_id uuid NOT NULL,
+  run_id uuid NOT NULL,
+  thread_key text NOT NULL,
+  proposal jsonb NOT NULL,
+  status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'same', 'different', 'undecided', 'none_seen')),
+  human_ref text,
+  resolution text CHECK (resolution IN ('mine', 'theirs', 'both', 'same')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  compared_at timestamptz,
+  FOREIGN KEY (tenant_id, workflow_version_id) REFERENCES workflow_versions(tenant_id, id),
+  FOREIGN KEY (tenant_id, run_id) REFERENCES runs(tenant_id, id)
+);
+
+-- An outcome seen with no workflow run behind it. Counted, never attributed to a person.
+CREATE TABLE done_by_hand (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  source_ref text NOT NULL,
+  thread_key text,
+  normal text CHECK (normal IN ('yes', 'no')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, source_ref)
+);
+
 -- Every Jev call that got an answer (spec 5.1, D8). human_label is a placeholder a person fills in
 -- later, for calibration (Session 10); it is the only column that can change.
 CREATE TABLE jev_predictions (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
-  kind text NOT NULL CHECK (kind IN ('routing', 'risk_tier', 'confidence')),
+  kind text NOT NULL CHECK (kind IN ('routing', 'risk_tier', 'confidence', 'classification')),
   question text NOT NULL,
   state jsonb NOT NULL,
   label text NOT NULL,
@@ -590,7 +895,7 @@ CREATE TABLE jev_predictions (
 CREATE TABLE agent_outputs (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
-  agent text NOT NULL CHECK (agent IN ('ops', 'sales', 'admin', 'customer_service', 'marketing', 'strategy', 'research', 'builder')),
+  agent text NOT NULL CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy')),
   kind text NOT NULL CHECK (kind <> ''),
   content jsonb NOT NULL,
   model_version text NOT NULL,
@@ -637,18 +942,39 @@ GRANT SELECT, INSERT ON source_documents, glossary_entries, delegations, runs, w
   observations, integration_connections, correction_events, approvals, memory_items TO escal_app;
 GRANT UPDATE (status, approved_by) ON workflow_versions TO escal_app;
 GRANT UPDATE (status, steps, outputs, model_calls, cost) ON runs TO escal_app;
-GRANT UPDATE (extracted_content) ON source_documents TO escal_app;
+GRANT UPDATE (extracted_content, processing) ON source_documents TO escal_app;
 GRANT UPDATE (status, reviewed_by) ON glossary_entries TO escal_app;
 GRANT UPDATE (status) ON strategy_recommendations, observations, integration_connections TO escal_app;
+GRANT SELECT, INSERT ON connection_secrets, mailboxes, mail_messages, oauth_states TO escal_app;
+GRANT UPDATE (ciphertext, updated_at) ON connection_secrets TO escal_app;
+GRANT UPDATE (folders, cursors, last_pull_at, last_error, sent_folders) ON mailboxes TO escal_app;
+GRANT SELECT, INSERT ON web_sites TO escal_app;
+GRANT UPDATE (active, needs_person, last_read_at, last_error) ON web_sites TO escal_app;
+GRANT SELECT, INSERT ON digest_links TO escal_app;
+GRANT UPDATE (used_at) ON digest_links TO escal_app;
+GRANT SELECT, INSERT ON workflow_tasks TO escal_app;
+GRANT UPDATE (status, evidence_ref, candidate_ref, override_reason, closed_by, closed_at, reminded_owner_at, reminded_admin_at) ON workflow_tasks TO escal_app;
+GRANT SELECT, INSERT ON step_reviews, shadow_runs, done_by_hand TO escal_app;
+GRANT UPDATE (answer, answered_at) ON step_reviews TO escal_app;
+GRANT UPDATE (status, human_ref, resolution, compared_at) ON shadow_runs TO escal_app;
+GRANT UPDATE (normal) ON done_by_hand TO escal_app;
+GRANT UPDATE (used_at) ON oauth_states TO escal_app;
+GRANT SELECT, INSERT ON workplace_accounts, workplace_files, workplace_events TO escal_app;
+GRANT UPDATE (files, calendars, cursors, last_sync_at, last_error) ON workplace_accounts TO escal_app;
+GRANT UPDATE (version, memory_item_id) ON workplace_events TO escal_app;
 GRANT SELECT, INSERT ON chat_messages, chat_threads TO escal_app;
-GRANT SELECT, INSERT, UPDATE ON strategy_nodes, research_jobs TO escal_app;
-GRANT UPDATE (status, approved_by, trust_level, risk_tier) ON memory_items TO escal_app;
+GRANT UPDATE (workflow_id, client_id, title) ON chat_threads TO escal_app;
+GRANT SELECT, INSERT, UPDATE ON client_access, session_jobs, client_payments TO escal_app;
+GRANT SELECT, INSERT ON jobs, job_links TO escal_app;
+GRANT UPDATE (stage, status, closed_at) ON jobs TO escal_app;
+GRANT SELECT, INSERT, UPDATE ON strategy_nodes, research_jobs, agent_tasks TO escal_app;
+GRANT UPDATE (status, approved_by, trust_level, risk_tier, retired_reason) ON memory_items TO escal_app;
 GRANT UPDATE (affected_outputs) ON correction_events TO escal_app;
-GRANT SELECT, INSERT ON memory_usage, inbox_items, agent_outputs TO escal_app;
+GRANT SELECT, INSERT ON memory_usage, inbox_items, agent_outputs, privacy_rules TO escal_app;
+GRANT UPDATE (active) ON privacy_rules TO escal_app;
 GRANT UPDATE (output_sent) ON memory_usage TO escal_app;
 GRANT UPDATE (status, resolution, decided_by, decided_at) ON inbox_items TO escal_app;
--- Deleting a document removes its facts (spec 11A.4); nothing else in memory can be deleted.
-GRANT DELETE ON memory_items, correction_events, source_documents TO escal_app;
+-- No DELETE on memory, documents or corrections: archiving is the only way out (founder, 5 Nov 2026). A legal erasure path comes separately.
 GRANT UPDATE (revoked_at) ON delegations TO escal_app;
 GRANT SELECT, INSERT ON jev_predictions TO escal_app;
 GRANT UPDATE (human_label) ON jev_predictions TO escal_app;
