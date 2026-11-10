@@ -26,7 +26,7 @@ export type ChatAgent = Agent;
 // assist: reads uploaded documents in the background. Left out, uploads are only stored (until processPending runs).
 // sender: sends an email when a mail server is set (the invitation link; the daily digest has its own). Left out, nothing is emailed.
 export type ClientReader = (text: string) => Promise<{ name?: string } | null>;
-export interface ChatDeps { contextWindow?: number; jev: Jev; drafter: Drafter; writer: Writer; quoter?: QuoteParser; clientReader?: ClientReader; team?: TeamDeps; assist?: Assist; sender?: { send(m: { to: string; subject: string; text: string }): Promise<void> } }
+export interface ChatDeps { ask?: (prompt: string) => Promise<string>; contextWindow?: number; jev: Jev; drafter: Drafter; writer: Writer; quoter?: QuoteParser; clientReader?: ClientReader; team?: TeamDeps; assist?: Assist; sender?: { send(m: { to: string; subject: string; text: string }): Promise<void> } }
 export type ChatResult = { status: 'handled'; agent: ChatAgent; routedBy: 'jev' | 'person' } | { status: 'unsure'; reason: string };
 
 export const ROUTE_QUESTION: JevQuestion = {
@@ -37,7 +37,8 @@ export const ROUTE_QUESTION: JevQuestion = {
     strategy: 'Look at, plan or brainstorm the business, or ask about prices, margins, ideas or the business diagram',
     research: 'Look into a topic on the internet or in other data and report back with sources',
     sales: 'Client enquiries, quotes, messages from clients and replies to them, and deliveries',
-    admin: 'Documents, deadlines, reminders and filing, or a question from the team about how things work here',
+    admin: 'Documents and filing, keeping track of what expires (a licence, a contract or an insurance renewal, and its reminder), expenses, or a question from the team about how things work here',
+    secretary: 'Meetings and time with people: minutes, action items or a follow-up email after a meeting or call, who is free when and finding a time, a reminder about a person or a meeting, or what is on today',
     marketing: 'Marketing briefs and content drafts',
   },
 };
@@ -84,7 +85,7 @@ export const NEW_CLIENT_QUESTION: JevQuestion = {
   },
 };
 const EMAIL = /[^\s@<>,;()"']+@[^\s@<>,;()"']+\.[^\s@<>,;()"'.]+/;
-const JOBBERS: ChatAgent[] = ['sales', 'marketing', 'admin'];
+const JOBBERS: ChatAgent[] = ['sales', 'marketing', 'admin', 'secretary'];
 export const UNSURE_TEXT = 'I am not sure who should take this yet. Could you tell me a little more about what you need?';
 
 interface Msg { id: string; seq: number | string; created_at: Date | string; role: 'user' | 'agent'; content: string; label: string | null; agent: ChatAgent | null; thread_id: string | null; approval_id: string | null }

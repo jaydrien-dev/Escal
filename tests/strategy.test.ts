@@ -184,7 +184,7 @@ test('the session resumes with the same chat and diagram after a reload', async 
   expect(again).toEqual(first);
   expect(admin2).toEqual(first);
   expect(first.messages.map((m) => m.role)).toEqual(['user', 'agent', 'user', 'agent', 'agent', 'agent']);
-  expect(first.nodes.filter((n) => n.kind === 'department')).toHaveLength(6);
+  expect(first.nodes.filter((n) => n.kind === 'department')).toHaveLength(7);
   expect(first.nodes.some((n) => n.label === 'Reorder check' && n.status === 'idea')).toBe(true);
   expect(first.research).toMatchObject([{ id: jobId, status: 'queued' }]);
 });

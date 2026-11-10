@@ -22,7 +22,7 @@ export interface ChatView {
   current: { id: string | null; title: string | null; context?: { percent: number; used: number; limit: number }; client?: { by: string | null; email: string | null; stage: string; stages: string[]; people: { id: string; name: string }[]; jobs: { id: string; title: string; status: 'open' | 'done' }[]; requests: { id: string; reference: string; title: string; stage: string; status: string }[]; notes: { id: string; text: string }[]; access: { id: string; name: string }[]; payments: { id: string; amount: string | number | null; currency: string | null; note: string | null; status: string }[]; admin: boolean } };
 }
 const agentKey = (k: string) => k;
-const AGENT_KEYS = ['builder', 'sales', 'admin', 'marketing', 'research', 'strategy'];
+const AGENT_KEYS = ['builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy'];
 
 // One dot per agent, coloured by a placeholder token (the colours are not approved yet). The name is always available as text.
 const dot = (c: Ctx, k: string) => `<span class="adot a-${k}" role="img" aria-label="${esc(agentName(c, k))}" title="${esc(agentName(c, k))}"></span>`;

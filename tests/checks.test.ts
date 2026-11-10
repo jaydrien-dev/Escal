@@ -79,3 +79,11 @@ test('a mail reply with an invented figure shows the warning beside the draft, n
   expect(aud.after).toMatchObject({ calls: 4, unchecked: 1 });
   expect((await usageToday(admin.dal)).calls).toBe(4);
 });
+
+import { cleanDraft } from '../agents/checks.ts';
+test('what a model adds around an email (a subject line, bold marks, a name placeholder, and notes for the checker after a rule) is cut before anyone sees the draft', () => {
+  const raw = '**Subject:** Follow-up on the order\n\nDear Northwind team,\n\n**What we agreed**\n- 800 units at 4.70\n\nBest regards,\n[Your name]\n\n---\n\n**Notes for the checker (not for the email)**\n- I left out the date.';
+  expect(cleanDraft(raw)).toBe('Dear Northwind team,\n\nWhat we agreed\n- 800 units at 4.70\n\nBest regards,');
+  expect(cleanDraft('Hi Ann,\n\nThanks.\n\nCheers')).toBe('Hi Ann,\n\nThanks.\n\nCheers'); // a clean draft is untouched
+  expect(cleanDraft('Hi Ann,\n\nA note: we will check.\n\nCheers')).toBe('Hi Ann,\n\nA note: we will check.\n\nCheers'); // the word note in the middle of a sentence is not a cut
+});

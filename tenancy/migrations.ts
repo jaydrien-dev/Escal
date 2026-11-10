@@ -307,6 +307,23 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       GRANT SELECT, INSERT ON chat_summaries TO escal_app;
       GRANT UPDATE (tokens_after) ON chat_summaries TO escal_app;`,
   },
+  {
+    name: 'a seventh helper, the Secretary, and meeting actions, 11 Nov 2026',
+    sql: `
+      ALTER TABLE chat_threads DROP CONSTRAINT IF EXISTS chat_threads_agent_check;
+      ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_agent_check;
+      ALTER TABLE agent_outputs DROP CONSTRAINT IF EXISTS agent_outputs_agent_check;
+      ALTER TABLE chat_threads ADD CONSTRAINT chat_threads_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy'));
+      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy'));
+      ALTER TABLE agent_outputs ADD CONSTRAINT agent_outputs_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy'));
+      CREATE TABLE IF NOT EXISTS meeting_actions (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), thread_id uuid, document_id uuid NOT NULL,
+        task text NOT NULL CHECK (task <> ''), owner_said text, owner_profile_id uuid, due_said text, due_on date,
+        source_lines text NOT NULL CHECK (source_lines <> ''), status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
+        created_at timestamptz NOT NULL DEFAULT now(), done_at timestamptz, done_by uuid);
+      GRANT SELECT, INSERT ON meeting_actions TO escal_app;
+      GRANT UPDATE (owner_profile_id, due_on, status, done_at, done_by) ON meeting_actions TO escal_app;`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

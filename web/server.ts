@@ -12,7 +12,9 @@ import { sweepRuns } from '../workflows/engine.ts';
 import { llmWriter } from '../agents/writer.ts';
 import { ownerHtml, ownerView } from './owner.ts';
 import { briefHtml, briefView } from './brief.ts';
-import { llmBrain, llmClientReader, llmQuoter } from '../agents/llm.ts';
+import { todayHtml, todayView } from './today.ts';
+import { assignAction, completeAction, dailyBrief } from '../agents/secretary.ts';
+import { llmAsk, llmBrain, llmClientReader, llmQuoter } from '../agents/llm.ts';
 import { runQueued } from '../agents/team.ts';
 import { sweepQuietOften } from '../chat/followup.ts';
 import { proposeLessonsOften } from '../agents/lessons.ts';
@@ -78,7 +80,7 @@ const pageHeaders = (html: string, base: Record<string, string | string[]>) => {
 // The real services. Each fails politely when its key is missing (a person then decides).
 const realDeps = (storage: Storage): ChatDeps => {
   const jev = defaultJev();
-  return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, clientReader: llmClientReader, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }) } };
+  return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, clientReader: llmClientReader, ask: llmAsk, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }) } };
 };
 export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = realDeps(storage)) {
   const send = (res: ServerResponse, status: number, html: string, extra: Record<string, string | string[]> = {}) => { res.writeHead(status, { ...HEADERS, ...extra }); res.end(html); };
@@ -99,7 +101,8 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
     // The closing lines and the next getting-started step are only worked out when they can show (an empty Inbox, an admin who is not set up yet).
     const ov = await ownerView(a);
     const bv = await briefView(a);
-    return { ...x, ownerHtml: ov || bv ? (c: Ctx) => (bv ? briefHtml(c, bv) : '') + (ov ? ownerHtml(c, ov) : '') : undefined, away: empty ? await awayLines(a.dal) : undefined, next: x.admin ? nextStep(await onboardingSteps(a)) : undefined };
+    const tv = await todayView(a, await dailyBrief(a));
+    return { ...x, ownerHtml: ov || bv || tv ? (c: Ctx) => (tv ? todayHtml(c, tv) : '') + (bv ? briefHtml(c, bv) : '') + (ov ? ownerHtml(c, ov) : '') : undefined, away: empty ? await awayLines(a.dal) : undefined, next: x.admin ? nextStep(await onboardingSteps(a)) : undefined };
   };
 
   // The number on the Inbox tab and in the browser tab title, on every page. ponytail: recounted per page view; cache it if a tenant gets big.
@@ -227,6 +230,12 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
           return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
         }
         return redirect(res, '/inbox?ok=inbox.mem.done');
+      }
+      const act = url.pathname.match(new RegExp(`^/inbox/action/(${UUID})/(done|take)$`));
+      if (act && post) {
+        try { if (act[2] === 'done') await completeAction(a, act[1]); else await assignAction(a, act[1], a.profileId); }
+        catch (e) { return send(res, 400, inboxPage(c, await inbox(a), { error: e instanceof Error ? e.message : 'That did not work.' }, await extras(a))); }
+        return redirect(res, '/inbox');
       }
       if (url.pathname === '/inbox/memory/approve-selected' && post) {
         try { await approveSelectedAct(a, (await form(req)).getAll('id')); }

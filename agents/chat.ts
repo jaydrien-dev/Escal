@@ -16,6 +16,7 @@ const FOCUS: Partial<Record<Agent, string>> = {
   builder: 'building and running workflows, and the day-to-day work: orders, order confirmations and order status',
   sales: 'enquiries, quotes, incoming client messages, replies and deliveries',
   admin: 'documents, deadlines, filing, and questions from the team about how things work here',
+  secretary: 'meetings, minutes, action items, follow-ups, finding a time and what is on today',
   marketing: 'briefs and content drafts',
   strategy: 'planning the business',
 };

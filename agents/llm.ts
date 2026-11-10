@@ -138,3 +138,6 @@ ${text}`, maxTokens: 1000, strict: true, effort: 'low' });
   // An email address is how to reach a client, never their name (a smaller model sometimes copies it into the name).
   return typeof name === 'string' && name.trim() && !name.includes('@') ? { name: name.trim() } : {};
 };
+
+// One plain question to the model for a typed reader that parses the answer itself (the Secretary's minutes). Strict: a cut-off answer is an error.
+export const llmAsk = (prompt: string) => complete({ user: prompt, maxTokens: 8000, strict: true });

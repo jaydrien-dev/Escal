@@ -125,10 +125,10 @@ async function pending(a: Actor, threadId: string, approvalId: string) {
   const th = await sessionThread(a, threadId);
   const ap = await getApproval(a.dal, approvalId).catch(() => undefined);
   const ref = ap?.proposal.source.ref ?? '';
-  let clientId: string | undefined, kind: 'quote' | 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' = 'quote', quoteId = '', text = '';
+  let clientId: string | undefined, kind: 'quote' | 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting' = 'quote', quoteId = '', text = '';
   if (ref.startsWith('quote:')) { quoteId = ref.slice(6); clientId = (await a.dal.find<{ client_id: string }>('quotes', { id: quoteId }))[0]?.client_id; }
   else if (ref.startsWith('message:')) {
-    const c = (await a.dal.find<{ content: { client_id: string; kind: 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply'; quote_id: string; text: string } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content;
+    const c = (await a.dal.find<{ content: { client_id: string; kind: 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting'; quote_id: string; text: string } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content;
     clientId = c?.client_id; kind = c?.kind ?? 'confirmation'; quoteId = c?.quote_id ?? ''; text = c?.text ?? '';
   }
   if (!ap || clientId !== th.client_id) return fail('That is not for this client.');
@@ -245,7 +245,7 @@ export async function doIt(a: Actor, threadId: string, approvalId: string, sende
   else await approve(a, approvalId);
   const stages = await stageList(a);
   const toStage = kind === 'quote' ? 'Quoted' : kind === 'confirmation' ? 'Confirmed' : null;
-  let body = text, subject = kind === 'confirmation' ? 'Your order confirmation' : kind === 'update' ? 'An update on your order' : kind === 'followup' ? 'Following up on your quote' : kind === 'reply' ? 'Re: your message' : 'A reminder about your payment';
+  let body = text, subject = kind === 'confirmation' ? 'Your order confirmation' : kind === 'update' ? 'An update on your order' : kind === 'followup' ? 'Following up on your quote' : kind === 'reply' ? 'Re: your message' : kind === 'meeting' ? 'Following up on our meeting' : 'A reminder about your payment';
   if (kind === 'quote') {
     await releaseQuote(a, quoteId);
     const [q] = await a.dal.find<Parameters<typeof describe>[0]>('quotes', { id: quoteId });

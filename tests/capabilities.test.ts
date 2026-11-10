@@ -23,8 +23,8 @@ const jev = (calls: string[] = []): Jev => ({
   } },
 });
 
-test('there are six helpers, the observer is gone, and every kind of step has at least one helper who can take it', () => {
-  expect([...AGENTS]).toEqual(['builder', 'sales', 'admin', 'marketing', 'research', 'strategy']);
+test('there are seven helpers, the observer is gone, and every kind of step has at least one helper who can take it', () => {
+  expect([...AGENTS]).toEqual(['builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy']);
   expect(existsSync('observer')).toBe(false);
   for (const t of STEP_TYPES) expect(agentsFor({ type: t }).length, t).toBeGreaterThan(0);
   expect(agentsFor({ type: 'lookup', connector: 'web_page' }).sort()).toEqual(['builder', 'research']); // the two helpers with a browser

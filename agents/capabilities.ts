@@ -5,10 +5,10 @@ import type { STEP_TYPES } from '../accounts/accounts.ts';
 // itself, or a helper prepares it and a person finishes it (assisted), or a person does it with a helper keeping track (manual).
 // This file holds no logic about the world outside; it is the one list to change when a helper learns something new (a social media
 // account, an advertising account, a phone or message service, a browser).
-export const AGENTS = ['builder', 'sales', 'admin', 'marketing', 'research', 'strategy'] as const;
+export const AGENTS = ['builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy'] as const;
 export type Agent = (typeof AGENTS)[number];
 export const AGENT_NAME: Record<Agent, string> = {
-  builder: 'Builder agent', sales: 'Sales and service agent', admin: 'Admin agent', marketing: 'Marketing agent', research: 'Research agent', strategy: 'Strategy agent',
+  builder: 'Builder agent', sales: 'Sales and service agent', admin: 'Admin agent', secretary: 'Secretary agent', marketing: 'Marketing agent', research: 'Research agent', strategy: 'Strategy agent',
 };
 
 type StepKind = (typeof STEP_TYPES)[number];
@@ -30,6 +30,10 @@ export const CAPABILITIES: Record<Agent, Capability> = {
   admin: {
     does: 'Documents, deadlines, filing and reminders, and questions from the team about how things work here.',
     steps: ['extract', 'lookup', 'draft', 'update_record', 'notify', 'log', 'decision', 'wait', 'repeat', 'end', 'note'], connectors: ['google_drive', 'mailbox', 'email'],
+  },
+  secretary: {
+    does: 'Time and people: meeting minutes, decisions and action items from a transcript, follow-ups after a meeting, who is free when, reminders, and the daily brief of what is on today. Reads the calendar that is connected. Never books, sends or promises anything by itself.',
+    steps: ['extract', 'lookup', 'compare', 'compute', 'draft', 'notify', 'log', 'decision', 'wait', 'repeat', 'end', 'note'], connectors: ['google_workspace', 'microsoft_365', 'mailbox', 'email'],
   },
   research: {
     does: 'Looks anything up on the public internet and in other data, with sources. Has a browser for public pages.',

@@ -192,6 +192,38 @@
     [
       "strategy",
       "How is the business doing this month?"
+    ],
+    [
+      "secretary",
+      "Write up the minutes of yesterday's call with the supplier"
+    ],
+    [
+      "secretary",
+      "Who is free on Thursday afternoon for a 45 minute call?"
+    ],
+    [
+      "secretary",
+      "What do I have on today?"
+    ],
+    [
+      "secretary",
+      "Find a time next week for me and Mei Ling to talk"
+    ],
+    [
+      "secretary",
+      "List the action items from the team meeting"
+    ],
+    [
+      "secretary",
+      "Remind me to follow up with Raj after the meeting on Friday"
+    ],
+    [
+      "secretary",
+      "Draft a follow-up email after our call with Acme"
+    ],
+    [
+      "secretary",
+      "What did we promise the client in the last meeting?"
     ]
   ],
   "builder_kind": [
@@ -654,6 +686,48 @@
     [
       "other",
       "kids school timetable.pdf"
+    ]
+  ],
+  "transcript": [
+    [
+      "transcript",
+      "[00:00] Mei Ling: Thanks for joining.\n[00:12] Dana: Let's go through the order.\n[00:30] Mei Ling: We need 500 units by December."
+    ],
+    [
+      "transcript",
+      "Dana 0:05\nShall we start with the delivery dates?\nSam 0:12\nYes. I can confirm the 20th."
+    ],
+    [
+      "transcript",
+      "WEBVTT\n\n1\n00:00:01.000 --> 00:00:04.000\n<v Raj>Hello everyone, thanks for dialling in"
+    ],
+    [
+      "transcript",
+      "Interviewer: Tell me about your experience.\nCandidate: I worked in purchasing for six years."
+    ],
+    [
+      "transcript",
+      "Speaker 1: Can you hear me?\nSpeaker 2: Yes, go ahead.\nSpeaker 1: Great, so about the contract terms"
+    ],
+    [
+      "other",
+      "Supplier Alpha price list\nWIDGET-A 4.20 USD per unit\nvalid to 2026-11-15"
+    ],
+    [
+      "other",
+      "Dear Ann,\nPlease find attached our quote for 500 units.\nKind regards"
+    ],
+    [
+      "other",
+      "INVOICE 2026-118\nItem  Qty  Price\nWIDGET-A 200 3.80\nTotal 760.00 USD"
+    ],
+    [
+      "other",
+      "Terms and conditions\n1. Payment within 30 days.\n2. Goods remain our property until paid."
+    ],
+    [
+      "other",
+      "Q3 report: revenue grew 12 percent, margins held at 18 percent."
     ]
   ]
 }

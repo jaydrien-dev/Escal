@@ -3,6 +3,7 @@
 const PATHS: Record<string, string> = {
   sales: '<path d="M3 12V4h8l10 10-8 8L3 12z"/><circle cx="8" cy="8" r="1.5"/>', // a price tag
   admin: '<path d="M3 6h6l2 2h10v11H3z"/>', // a folder
+  secretary: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16"/>', // a calendar
   marketing: '<path d="M3 10v4h4l8 5V5L7 10H3z"/><path d="M18 9a4 4 0 010 6"/>', // a megaphone
   strategy: '<circle cx="12" cy="12" r="9"/><path d="M15 9l-2 6-4 0 2-6z"/>', // a compass
   research: '<circle cx="11" cy="11" r="6"/><path d="M16 16l5 5"/>', // a magnifier

@@ -129,7 +129,7 @@ a.btn{display:inline-flex;align-items:center;min-height:2.75rem;padding:0 var(--
 .adots{display:inline-flex;gap:var(--space-1);vertical-align:middle;margin-left:var(--space-2)}
 .adot{display:inline-block;width:0.75rem;height:0.75rem;border-radius:50%;background:var(--dot);border:0.0625rem solid var(--surface-0);box-shadow:0 0 0 0.0625rem var(--border-control)}
 .a-sales{--dot:var(--agent-green)}.a-admin{--dot:var(--agent-indigo)}
-.a-marketing{--dot:var(--agent-orange)}.a-strategy{--dot:var(--agent-yellow)}.a-research{--dot:var(--agent-brown)}.a-builder{--dot:var(--agent-red)}
+.a-secretary{--dot:var(--agent-pink)}.a-marketing{--dot:var(--agent-orange)}.a-strategy{--dot:var(--agent-yellow)}.a-research{--dot:var(--agent-brown)}.a-builder{--dot:var(--agent-red)}
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:0 0 var(--space-4)}
 .sr{position:absolute;width:0.0625rem;height:0.0625rem;margin:-0.0625rem;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 details.fold{margin:var(--space-4) 0;border-top:0.0625rem solid var(--border-subtle)}

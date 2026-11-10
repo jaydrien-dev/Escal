@@ -519,7 +519,7 @@ CREATE TABLE chat_threads (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
   title text NOT NULL CHECK (title <> ''),
-  agent text CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy')),
+  agent text CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy')),
   client_id uuid, -- a conversation about one client; null for the other chats
   workflow_id uuid, -- the workflow a Builder chat is building, set by its first message
   created_by uuid NOT NULL,
@@ -537,7 +537,7 @@ CREATE TABLE chat_messages (
   node_id uuid,
   thread_id uuid,
   approval_id uuid, -- a preview waiting for Do it (a quote for the client of this chat)
-  agent text CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy')), -- who handled the message; null while a request is waiting for a person to choose
+  agent text CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy')), -- who handled the message; null while a request is waiting for a person to choose
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -895,7 +895,7 @@ CREATE TABLE jev_predictions (
 CREATE TABLE agent_outputs (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
-  agent text NOT NULL CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy')),
+  agent text NOT NULL CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy')),
   kind text NOT NULL CHECK (kind <> ''),
   content jsonb NOT NULL,
   model_version text NOT NULL,
@@ -976,6 +976,26 @@ CREATE TABLE chat_summaries (
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, thread_id, upto_seq)
 );
+-- Action items taken from a meeting transcript (founder, 11 Nov 2026). Each cites the transcript lines it came from; an owner is set only when the
+-- name said in the meeting matches exactly one person, otherwise a person assigns it.
+CREATE TABLE meeting_actions (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  thread_id uuid,
+  document_id uuid NOT NULL,
+  task text NOT NULL CHECK (task <> ''),
+  owner_said text,
+  owner_profile_id uuid,
+  due_said text,
+  due_on date,
+  source_lines text NOT NULL CHECK (source_lines <> ''),
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  done_at timestamptz,
+  done_by uuid
+);
+GRANT SELECT, INSERT ON meeting_actions TO escal_app;
+GRANT UPDATE (owner_profile_id, due_on, status, done_at, done_by) ON meeting_actions TO escal_app;
 GRANT SELECT, INSERT ON chat_messages, chat_threads, chat_summaries TO escal_app;
 GRANT UPDATE (tokens_after) ON chat_summaries TO escal_app;
 GRANT UPDATE (workflow_id, client_id, title) ON chat_threads TO escal_app;

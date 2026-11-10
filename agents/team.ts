@@ -1,3 +1,4 @@
+import { findSlots, localDay, localTime } from './secretary.ts';
 import { compactJob, jobTokens } from './context.ts';
 import { AUTOCOMPACT_AT, CONTEXT_WINDOW_TOKENS } from '../config/asks.ts';
 import { randomUUID } from 'node:crypto';
@@ -80,6 +81,14 @@ const listPrices: Tool = {
     return rows.map((p) => `[price:${p.id}] ${p.item}: ${p.value} ${p.currency}${p.unit ? ` per ${p.unit}` : ''}${p.valid_to ? ` until ${String(p.valid_to).slice(0, 10)}` : ''}`).join('\n') || 'No prices on file match.';
   },
 };
+const findFreeSlots: Tool = {
+  spec: { name: 'find_free_slots', description: 'Find free stretches of a given length in working hours on the calendars that are connected. Proposals only: nothing is booked. Calendars of other people are not visible.', parameters: { type: 'object', properties: { minutes: { type: 'number' }, days: { type: 'number' }, from: { type: 'string', description: 'YYYY-MM-DD, to look from a later day; default is now' } }, required: ['minutes'] } },
+  async run(args, c) {
+    const { slots, considered } = await findSlots(c.a, { minutes: Number(args.minutes) || 30, days: Number(args.days) || 7, ...(/^\d{4}-\d\d-\d\d$/.test(str(args.from, 12)) && !Number.isNaN(Date.parse(str(args.from, 12))) ? { from: new Date(`${str(args.from, 12)}T00:00:00Z`) } : {}) });
+    for (const e of considered) c.seen.add(e.ref);
+    return `${slots.map((s) => s.label).join('\n') || 'No free stretch of that length in the next days.'}\nBased on ${considered.length} event(s) on the connected calendars; nobody else is visible.${considered.map((e) => `\n[${e.ref}] ${e.title} ${localDay(e.start)} ${localTime(e.start)}`).join('')}`;
+  },
+};
 const delegate: Tool = {
   spec: {
     name: 'delegate', description: 'Hand a self-contained job to another helper. It sees only the goal and background you write here, never this conversation. Several delegate calls in one turn run side by side.',
@@ -111,6 +120,7 @@ export const SPECS: Record<Agent, Spec> = {
   builder: { system: BASE('builder', 'You lead bigger jobs: split the job into self-contained pieces, hand each to the right helper with delegate (several at once run side by side), then combine their reports and keep their sources.'), tools: [searchMemory, readDocument, listPrices, delegate], maxTurns: 8, evidence: true },
   sales: { system: BASE('sales', 'Work on enquiries, quotes and client matters from what is on record.'), tools: [searchMemory, readDocument, listPrices], maxTurns: 6, evidence: true },
   admin: { system: BASE('admin', 'Work on documents, deadlines, filing and how things work here.'), tools: [searchMemory, readDocument], maxTurns: 6, evidence: false },
+  secretary: { system: BASE('secretary', 'Work on meetings and time: what was decided or promised in a meeting document, when people are free, what is on, what follows from a meeting. You only propose times and write text; you never book or send.'), tools: [searchMemory, readDocument, findFreeSlots], maxTurns: 6, evidence: true },
   marketing: { system: BASE('marketing', 'Work on briefs and content from what is on record.'), tools: [searchMemory], maxTurns: 6, evidence: false },
   strategy: { system: BASE('strategy', 'Think through prices, margins and options from what is on record.'), tools: [searchMemory, listPrices], maxTurns: 6, evidence: true },
 };

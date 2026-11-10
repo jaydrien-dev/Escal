@@ -117,12 +117,12 @@ export async function releaseQuote(a: Actor, quoteId: string) {
 
 // A message to the client (an order confirmation or a payment reminder), written from an approved quote with a fixed template: no model
 // writes it, so it can only say what the quote says. It is a draft with a card; nothing is sent from here.
-export async function draftClientMessage(a: Actor, m: { clientId: string; kind: 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply'; quoteId: string; text: string; note?: string }) {
+export async function draftClientMessage(a: Actor, m: { clientId: string; kind: 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting'; quoteId: string; text: string; note?: string }) {
   await gate(a, 'sales');
   const [client] = await a.dal.find<{ name: string; type: string }>('counterparties', { id: m.clientId });
   if (client?.type !== 'client') throw new AccountError('no such client');
   const id = randomUUID();
-  const what = m.kind === 'confirmation' ? 'order confirmation' : m.kind === 'update' ? 'status update' : m.kind === 'followup' ? 'follow-up on the quote' : m.kind === 'reply' ? 'reply to their email' : 'payment reminder';
+  const what = m.kind === 'confirmation' ? 'order confirmation' : m.kind === 'update' ? 'status update' : m.kind === 'followup' ? 'follow-up on the quote' : m.kind === 'meeting' ? 'follow-up after the meeting' : m.kind === 'reply' ? 'reply to their email' : 'payment reminder';
   const out = await emit(a, 'sales', {
     id, kind: 'message_draft', outputType: 'message', v: NONE,
     content: { client_id: m.clientId, kind: m.kind, quote_id: m.quoteId, text: m.text },
@@ -130,7 +130,7 @@ export async function draftClientMessage(a: Actor, m: { clientId: string; kind: 
       step: 'message_review', stepType: 'request_approval',
       change: `Approve this ${what} for ${client.name}?${m.note ? ` ${m.note}` : ''}`, before: null, after: { text: m.text },
       source: { type: 'message', ref: `message:${id}`, link: `/messages/${id}` },
-      confidence: { score: 'pending', reason: m.kind === 'update' || m.kind === 'reply' ? 'Written by a model from what the business has on record; a person must read it.' : `Written from the approved quote with a fixed template (quote:${m.quoteId}); no model wrote it.` },
+      confidence: { score: 'pending', reason: m.kind === 'update' || m.kind === 'reply' || m.kind === 'meeting' ? 'Written by a model from what the business has on record; a person must read it.' : `Written from the approved quote with a fixed template (quote:${m.quoteId}); no model wrote it.` },
       suggested_action: 'approve',
     },
   });

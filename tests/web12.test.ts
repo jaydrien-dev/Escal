@@ -436,8 +436,8 @@ test('the landing page shows six recent sessions, newest first, with View all; t
     expect(all.match(/href="\/chat\/t\//g)).toHaveLength(8);
     expect(all).toContain('class="list scroll"');
     for (const p of paths) expect(all).toContain(`href="${p}"`);
-    expect(all).toContain('aria-label="the Builder"'); // the legend names all six helpers
-    expect(all.match(/<span class="adot a-\w+"[^>]*><\/span> the /g)).toHaveLength(6);
+    expect(all).toContain('aria-label="the Builder"'); // the legend names all seven helpers
+    expect(all.match(/<span class="adot a-\w+"[^>]*><\/span> the /g)).toHaveLength(7);
     expect((await s.go('/chat/all')).text).toContain('Back to chat');
   } finally { s.server.close(); }
 });
@@ -831,6 +831,30 @@ test('Inbox items have tick boxes: only the ticked ones are approved, in one go'
     expect((await s.go('/inbox/memory/approve-selected', { body: { id: pick } })).res.headers.get('location')).toBe('/inbox?ok=inbox.mem.done');
     const status = Object.fromEntries((await s.o.actor.dal.find<{ field: string; status: string }>('memory_items')).map((i) => [i.field, i.status]));
     expect(status).toEqual({ one: 'current', two: 'current', three: 'proposed' });
+  } finally { s.server.close(); }
+});
+
+test("the Inbox opens with what is on today: this person's action items from meetings, the ones nobody owns, and buttons to finish or take them", async () => {
+  const s = await boot();
+  try {
+    const doc = randomUUID(), today = new Date().toISOString().slice(0, 10);
+    const add = (task: string, owner: string | null, due: string | null) => s.o.actor.dal.insert('meeting_actions', { id: randomUUID(), document_id: doc, task, owner_profile_id: owner, due_on: due, source_lines: 'line 3' });
+    await add('Send the order form', s.o.actor.profileId, today);
+    await add('Book the courier', null, null);
+    let page = (await s.go('/inbox')).text;
+    expect(page).toMatch(/Today, \d{4}-\d{2}-\d{2}/);
+    expect(page).toContain('Send the order form');
+    expect(page).toContain('Book the courier');
+    expect(page).toContain('Nobody owns these yet');
+    expect(page).toContain('No calendar is connected');
+    const [mine] = await s.o.actor.dal.find<{ id: string }>('meeting_actions', { task: 'Send the order form' });
+    const [free] = await s.o.actor.dal.find<{ id: string }>('meeting_actions', { task: 'Book the courier' });
+    expect((await s.go(`/inbox/action/${free.id}/take`, { method: 'POST' })).res.headers.get('location')).toBe('/inbox');
+    expect((await s.go(`/inbox/action/${mine.id}/done`, { method: 'POST' })).res.headers.get('location')).toBe('/inbox');
+    page = (await s.go('/inbox')).text;
+    expect(page).not.toContain('Send the order form'); // finished
+    expect((await s.o.actor.dal.find<{ owner_profile_id: string }>('meeting_actions', { id: free.id }))[0].owner_profile_id).toBe(s.o.actor.profileId);
+    expect((await s.go(`/inbox/action/${mine.id}/done`, { method: 'POST' })).res.status).toBe(400); // already done
   } finally { s.server.close(); }
 });
 

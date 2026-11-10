@@ -97,3 +97,9 @@ export const REPEAT_EDITS_BEFORE_PROPOSING = 2;
 export const CONTEXT_WINDOW_TOKENS = 60_000;
 export const AUTOCOMPACT_AT = 0.8;
 export const KEEP_RECENT_MESSAGES = 6;
+
+// The Secretary's calendar (founder to confirm, 11 Nov 2026): times are shifted by one fixed offset from UTC and one working day applies to everyone.
+// Placeholders: 8 hours is Malaysia and Singapore; a per-organisation time zone and working hours are an open decision.
+export const UTC_OFFSET_HOURS = 8;
+export const WORKDAY_START_HOUR = 9;
+export const WORKDAY_END_HOUR = 18;
