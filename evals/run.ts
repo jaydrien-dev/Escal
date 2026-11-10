@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { claudeAssist, type Assist } from '../extraction/extract.ts';
+import { llmAssist, type Assist } from '../extraction/extract.ts';
 import { checkThresholds, formatReport, loadThresholds, runExtraction } from './extraction.ts';
 
 // npm run evals [-- --dir <labelled dir>] [--thresholds <file>]
@@ -20,4 +20,4 @@ export async function main(args: string[], assist: Assist): Promise<number> {
   return gate.breaches.length || report.errors.extraction_failed ? 1 : 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2), claudeAssist());
+if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2), llmAssist());

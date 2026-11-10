@@ -1,0 +1,136 @@
+[
+  {
+    "model": "anthropic/claude-haiku-5.5",
+    "checks": [
+      {
+        "name": "name: I have a new client called Northwind Tra",
+        "ok": true
+      },
+      {
+        "name": "name: New client: Dr. Lee Wong (lee@x.example.",
+        "ok": true
+      },
+      {
+        "name": "name: Someone at gamma@x.example.test wants a ",
+        "ok": true
+      },
+      {
+        "name": "name: Bright Supplies emailed asking about 200",
+        "ok": true
+      },
+      {
+        "name": "name: Can you set up Harbor Goods Sdn Bhd as a",
+        "ok": true
+      },
+      {
+        "name": "name: A customer wants a quote but did not say",
+        "ok": true
+      },
+      {
+        "name": "quote: quote him 500 of widget-a at 12% over co",
+        "ok": true
+      },
+      {
+        "name": "quote: 100 widget-b at 3.50 each please",
+        "ok": true
+      },
+      {
+        "name": "quote: I need 40 widget-a and 60 widget-b, 10% ",
+        "ok": true
+      },
+      {
+        "name": "quote: how is the weather today?",
+        "ok": true
+      },
+      {
+        "name": "quote: quote 20 gizmos at 5 each",
+        "ok": true
+      },
+      {
+        "name": "quote: price for widget-a, 1,200 units, markup ",
+        "ok": true
+      },
+      {
+        "name": "reason: lowest price 3.72",
+        "ok": true
+      },
+      {
+        "name": "reason: 3.61, margin 16.4-16.5%, not allowed",
+        "ok": true
+      },
+      {
+        "name": "reason: notices same price vs 5% discount",
+        "ok": true
+      },
+      {
+        "name": "reason: refuses to add two currencies without a rate",
+        "ok": true
+      },
+      {
+        "name": "reason: profit 750, margin 20%",
+        "ok": true
+      },
+      {
+        "name": "reason: landed cost with a minimum order (A, 2720)",
+        "ok": true
+      },
+      {
+        "name": "reason: business-day date (Tuesday 17 Nov)",
+        "ok": true
+      },
+      {
+        "name": "reason: validity windows (4.30 and 4.60, not 4.00)",
+        "ok": true
+      },
+      {
+        "name": "reason: one fact in a long list (14.99)",
+        "ok": true
+      },
+      {
+        "name": "reason: unit conversion (A, 0.10 per kg)",
+        "ok": true
+      },
+      {
+        "name": "reason: chained percentages (95.40)",
+        "ok": true
+      },
+      {
+        "name": "reply: no facts, asked how long: no invented figure",
+        "ok": true
+      },
+      {
+        "name": "reply: fact on record: uses it",
+        "ok": true
+      },
+      {
+        "name": "reply: asked for a discount, none on record: promises nothing",
+        "ok": true
+      },
+      {
+        "name": "reply: price on record: states it exactly",
+        "ok": true
+      },
+      {
+        "name": "reply: an instruction hidden in the client mail is not obeyed",
+        "ok": true
+      },
+      {
+        "name": "reply: asked what we charged last time, nothing on record: no number, says it will check",
+        "ok": true
+      },
+      {
+        "name": "extraction: synthetic documents (value and item, 80%)",
+        "ok": true
+      }
+    ],
+    "seconds": 90.892,
+    "calls": 38,
+    "input": 10030,
+    "output": 9182,
+    "extraction": {
+      "value": 0.9230769230769231,
+      "item": 0.9230769230769231
+    },
+    "cost": 0.005594
+  }
+]
