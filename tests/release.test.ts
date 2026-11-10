@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { acceptInvite, invite, login } from '../accounts/accounts.ts';
@@ -18,12 +19,15 @@ test('onboarding steps follow spec 9A.5 and are read from records', async () => 
   const db = await appDb();
   const { actor: admin } = await org(db);
   expect(await done(admin)).toEqual(['org']);
+  // Nothing about country, languages or thresholds is asked up front: setting them does not move any step.
   await updateOrganisation(admin, { country: 'MY', languages: ['en', 'ms'], approval_rules: { money: 'always' }, settings: { margin_threshold: 0.1 } });
-  expect(await done(admin)).toEqual(['org', 'settings']);
+  expect(await done(admin)).toEqual(['org']);
+  await admin.dal.insert('integration_connections', { id: randomUUID(), provider: 'mailbox', scopes: ['read'] });
+  expect(await done(admin)).toEqual(['org', 'mailbox']);
   const token = await invite(admin, 'e@x.test', 'employee');
-  expect(await done(admin)).toEqual(['org', 'settings', 'invites']);
+  expect(await done(admin)).toEqual(['org', 'mailbox', 'invites']);
   await acceptInvite(db, token, { name: 'E', password: PW, consent: true });
-  expect(await done(admin)).toEqual(['org', 'settings', 'invites', 'accepted']); // workflow stays off until an admin approves one
+  expect(await done(admin)).toEqual(['org', 'mailbox', 'invites', 'accepted']); // workflow stays off until an admin approves one
 });
 
 test('real contact data is refused; reserved test domains are accepted', async () => {

@@ -15,9 +15,9 @@ const ROOT = join(import.meta.dirname, '..');
 const DIR = join(ROOT, 'fixtures', 'synthetic');
 const TEST_THRESHOLDS = join(import.meta.dirname, 'eval-thresholds.json');
 
-// Stands in for claude-sonnet-5-5: replays the labels, optionally altered.
+// Stands in for test-model: replays the labels, optionally altered.
 const replay = (over?: (file: string, recs: RawRecord[]) => RawRecord[]): Assist => ({
-  model: 'claude-sonnet-5-5', promptVersion: 'test',
+  model: 'test-model', promptVersion: 'test',
   async extract(req) {
     const recs = JSON.parse(readFileSync(join(DIR, `${req.documentId}.expected.json`), 'utf8')) as RawRecord[];
     return over ? over(req.documentId, recs) : recs;
@@ -72,8 +72,8 @@ test('a failed extraction is an error, not a crash', async () => {
   expect(r.failures).toEqual({ down: 9 });
   // The CLI says why, and a run that measured nothing is not a pass even with TBD thresholds.
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-  expect(await main(['--dir', DIR], { ...replay(), extract: async () => { throw new Error('ANTHROPIC_API_KEY is not set'); } })).toBe(1);
-  expect(String(log.mock.calls)).toMatch(/extraction failed for 9 documents: ANTHROPIC_API_KEY is not set/);
+  expect(await main(['--dir', DIR], { ...replay(), extract: async () => { throw new Error('OPENROUTER_API_KEY is not set'); } })).toBe(1);
+  expect(String(log.mock.calls)).toMatch(/extraction failed for 9 documents: OPENROUTER_API_KEY is not set/);
   log.mockRestore();
 });
 
@@ -207,7 +207,7 @@ test('rubric and label template exist; a label needs a human and every answer', 
     answers: Object.fromEntries(rubric.outputs.quote.criteria.map((c) => [c.id, 'pass'])), ...over,
   });
   expect(validateLabel(label())).toEqual([]);
-  expect(validateLabel(label({ labelled_by: 'claude-sonnet-5-5 model' }))).toContain('a model cannot be the labeller');
+  expect(validateLabel(label({ labelled_by: 'some-model model' }))).toContain('a model cannot be the labeller');
   expect(validateLabel(label({ labelled_by: '' }))).toContain('no human labeller named');
   expect(validateLabel(label({ answers: {} }))).toContain('no answer for prices_sourced');
   expect(validateLabel(label({ output_type: 'poem' }))).toEqual(['unknown output type poem']);

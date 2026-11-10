@@ -10,12 +10,12 @@ const DIR = join(import.meta.dirname, '..', 'fixtures', 'synthetic');
 export const fixture = (name: string) => readFileSync(join(DIR, name));
 export const storage = (): Storage => ({ root: mkdtempSync(join(tmpdir(), 'escal-')) });
 
-// Stands in for claude-sonnet-5-5: replays `<file>.expected.json` (or `.order.json`) for the
+// Stands in for test-model: replays `<file>.expected.json` (or `.order.json`) for the
 // document being extracted, and records every request so tests can see what the assist was given.
 export function fixtureAssist(a: Actor, over?: (name: string, recs: RawRecord[]) => RawRecord[]): Assist & { calls: AssistRequest[] } {
   const calls: AssistRequest[] = [];
   return {
-    model: 'claude-sonnet-5-5', promptVersion: 'test', calls,
+    model: 'test-model', promptVersion: 'test', calls,
     async extract(req) {
       calls.push(req);
       const [doc] = await a.dal.find<{ filename: string }>('source_documents', { id: req.documentId });

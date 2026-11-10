@@ -72,6 +72,8 @@ test('an admin without MFA cannot complete an admin action', async () => {
   const actor = await authenticate(db, await login(db, 'n@x.test', PW));
   await expect(invite(actor, 'e@x.test', 'employee')).rejects.toThrow(/mfa required/);
   const secret = await startMfa(actor);
+  const [stored] = await actor.dal.find<{ mfa_secret: string }>('profiles', { id: actor.profileId });
+  expect(stored.mfa_secret).not.toContain(secret); // the authenticator secret is sealed at rest
   await expect(invite(actor, 'e@x.test', 'employee')).rejects.toThrow(/mfa required/);
   await confirmMfa(actor, totpNow(secret));
   await expect(invite(await authenticate(db, await login(db, 'n@x.test', PW, totpNow(secret))), 'e@x.test', 'employee'))

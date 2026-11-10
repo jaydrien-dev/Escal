@@ -11,7 +11,7 @@ import { totpNow } from '../accounts/crypto.ts';
 import { createApproval, createWorkflow, getApproval, type Proposal } from '../approvals/approvals.ts';
 import { checkOrderConfirmation } from '../extraction/confirmation.ts';
 import { ingest } from '../ingestion/ingest.ts';
-import { groupInbox, moneyAtRisk, summaryLine } from '../web/inbox.ts';
+import { bulkSafe, groupInbox, moneyAtRisk, summaryLine } from '../web/inbox.ts';
 import { LANGS, MARK, strings, t } from '../web/i18n.ts';
 import { listen } from '../web/server.ts';
 import { tokens } from '../web/tokens.ts';
@@ -35,7 +35,11 @@ test('every text token on every background token meets WCAG AA (4.5:1); controls
   expect(ratio(colour('ink'), colour('surface-0'))).toBeGreaterThanOrEqual(4.5);
   // Every colour token is covered by one of the checks above, or is decorative by its own usage note.
   const covered = new Set([...text, ...backgrounds, 'border-control']);
-  for (const c of tokens.color.tokens.filter((x) => !covered.has(x.name))) expect(c.name).toBe('border-subtle');
+  // The eight agent-dot fills are decorative: each sits inside a border-control ring (3:1, checked above) and is named in text beside it.
+  const dots = tokens.color.tokens.filter((x) => x.name.startsWith('agent-'));
+  expect(dots.map((d) => d.name).sort()).toEqual(['blue', 'brown', 'green', 'indigo', 'orange', 'pink', 'red', 'yellow'].map((c) => `agent-${c}`));
+  expect(new Set(dots.map((d) => d.value)).size).toBe(8);
+  for (const c of tokens.color.tokens.filter((x) => !covered.has(x.name) && !x.name.startsWith('agent-'))) expect(c.name).toBe('border-subtle');
 });
 
 // --- strings -----------------------------------------------------------------------------------
@@ -80,12 +84,23 @@ test('money at risk, summary line, and grouping order', () => {
   expect(summaryLine('Order OR-1 does not match: price differs. Margin moves.')).toBe('Order OR-1 does not match: price differs.');
   const row = (id: string, by: string, step: string, hours: number, p: Partial<Proposal>) => ({ id, created_by: by, workflow_id: 'w', step, deadline: new Date(Date.UTC(2026, 10, 3, hours)), proposal: proposal(p) }) as never;
   const groups = groupInbox([
-    row('a', 'agent:ops', 's1', 9, { before: { price: 1 }, after: { price: 2 } }),
-    row('b', 'agent:ops', 's1', 8, { before: { price: 1 }, after: { price: 5 } }),
+    row('a', 'agent:builder', 's1', 9, { before: { price: 1 }, after: { price: 2 } }),
+    row('b', 'agent:builder', 's1', 8, { before: { price: 1 }, after: { price: 5 } }),
     row('c', 'agent:sales', 's2', 1, { before: { x: 1 }, after: { y: 1 } }),
     row('d', 'agent:sales', 's3', 2, { before: { price: 1 }, after: { price: 3 } }),
   ]);
   expect(groups.map((g) => g.items.map((i: { id: string }) => i.id))).toEqual([['b', 'a'], ['d'], ['c']]);
+});
+
+test('one tap for a group only when it has no money, sends nothing, and Jev is confident', () => {
+  const ap = (o: Record<string, unknown>) => ({ kind: 'change', step_type: 'update_record', proposal: proposal({ before: { a: 1 }, after: { b: 2 }, confidence: { score: 0.9, reason: 'r' }, ...o }) }) as never;
+  expect(bulkSafe(ap({}))).toBe(true);
+  expect(bulkSafe({ ...(ap({}) as object), step_type: 'send' } as never)).toBe(false);
+  expect(bulkSafe({ ...(ap({}) as object), kind: 'activation' } as never)).toBe(false);
+  expect(bulkSafe(ap({ before: { price: 1 }, after: { price: 2 } }))).toBe(false);
+  expect(bulkSafe(ap({ after: { b: 2, currency: 'MYR' } }))).toBe(false);
+  expect(bulkSafe(ap({ confidence: { score: 0.2, reason: 'r' } }))).toBe(false);
+  expect(bulkSafe(ap({ confidence: { score: 'pending', reason: 'r' } }))).toBe(false);
 });
 
 // --- the whole thing over HTTP -------------------------------------------------------------------
@@ -126,7 +141,7 @@ test('a tester approves an order confirmation mismatch from the Inbox and opens 
 
     const inbox = (await s.go('/inbox')).text;
     expect(inbox).toContain('Early version');
-    expect(inbox).toContain('From the Ops agent');
+    expect(inbox).toContain('From the Builder');
     expect(inbox).toContain('Order OR-');
     expect(inbox).toContain('Money at risk: 0.15 USD');
     expect(inbox).toContain('Not scored yet');
@@ -145,7 +160,7 @@ test('a tester approves an order confirmation mismatch from the Inbox and opens 
     expect(after).toContain('Nothing is waiting for you.');
 
     const trail = (await s.go(`/approvals/${m.approvalId}/audit`)).text;
-    expect(trail).toMatch(/Created<\/strong> by the Ops agent/);
+    expect(trail).toMatch(/Created<\/strong> by the Builder/);
     expect(trail).toContain('Approved</strong> by Admin');
     expect(trail).toContain('Note: checked with supplier');
     expect(trail).not.toMatch(/<script|\{"|model_version/);
@@ -158,7 +173,7 @@ test('edit approves with the typed numbers; reject records the note; a bad numbe
   try {
     await s.signIn('a@x.test', totpNow(s.o.secret));
     const wf = await createWorkflow(s.o.actor, 'W');
-    const make = () => createApproval(s.o.actor.dal, { workflowId: wf, step: 'compare', stepType: 'compare', createdBy: 'agent:ops', proposal: proposal() });
+    const make = () => createApproval(s.o.actor.dal, { workflowId: wf, step: 'compare', stepType: 'compare', createdBy: 'agent:builder', proposal: proposal() });
     const [a, b] = [await make(), await make()];
     const bad = await s.go(`/approvals/${a}/edit`, { method: 'POST', body: { f_confirmed_price: 'abc', f_currency: 'USD', f_margin: '1' } });
     expect(bad.res.status).toBe(400);
@@ -178,12 +193,12 @@ test('similar items collapse into one row; an employee sees only what they may d
     const wf = await createWorkflow(s.o.actor, 'W');
     const other = await createWorkflow(s.o.actor, 'Other');
     const mk = (workflowId: string, step: string, by: string) => createApproval(s.o.actor.dal, { workflowId, step, stepType: 'compare', createdBy: by, proposal: proposal() });
-    await mk(wf, 'compare', 'agent:ops'); await mk(wf, 'compare', 'agent:ops'); await mk(wf, 'compare', 'agent:ops'); await mk(other, 'compare', 'agent:sales');
+    await mk(wf, 'compare', 'agent:builder'); await mk(wf, 'compare', 'agent:builder'); await mk(wf, 'compare', 'agent:builder'); await mk(other, 'compare', 'agent:sales');
     await s.signIn('a@x.test', totpNow(s.o.secret));
-    const admin = (await s.go('/inbox')).text;
-    expect(admin).toContain('3 similar items from the Ops agent');
+    const admin = (await s.go('/inbox?all=1')).text;
+    expect(admin).toContain('3 similar items from the Builder');
     expect(admin).toContain('Show all 3');
-    expect(admin.match(/class="card"/g)!.length).toBe(1 + 3 + 1); // group row + its three cards + the lone item
+    expect(admin.match(/class="card"/g)!.length).toBe(1 + 3 + 1 + 1); /* the group, its three, the other one, and the admin's getting-started card */ // group row + its three cards + the lone item
 
     const e = await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
     for (const k of Object.keys(s.jar)) delete s.jar[k];
@@ -192,8 +207,8 @@ test('similar items collapse into one row; an employee sees only what they may d
     await assign(s.o.actor, e.profileId, 'workflow', other);
     await assign(s.o.actor, e.profileId, 'step_type', 'compare');
     const emp = (await s.go('/inbox')).text;
-    expect(emp).toContain('From the Sales agent');
-    expect(emp).not.toContain('Ops agent');
+    expect(emp).toContain('From the Sales and service agent');
+    expect(emp).not.toContain('the Builder');
 
     const ms = (await s.go('/inbox?lang=ms')).text;
     expect(ms).toContain('<html lang="ms">');
@@ -207,11 +222,15 @@ test('the other tabs have with the badge and the shell', async () => {
   const s = await boot();
   try {
     await s.signIn('a@x.test', totpNow(s.o.secret));
-    for (const tab of ['chat', 'business', 'memory', 'operations', 'settings']) {
+    // Three tabs: Inbox, Chat, Settings. Memory and the helpers and rules are pages reached from Settings, which stays highlighted.
+    expect((await s.go('/operations')).res.headers.get('location')).toBe('/business');
+    for (const tab of ['chat', 'business', 'memory', 'settings']) {
       const html = (await s.go(`/${tab}`)).text;
       expect(html).toContain('Early version');
-      expect(html).toContain(`aria-current="page">${t('en', `tab.${tab}`)}`);
-      for (const other of ['Inbox', 'Chat', 'Business', 'Memory', 'Operations', 'Settings']) expect(html).toContain(`>${other}</a>`);
+      const current = tab === 'business' || tab === 'memory' ? 'settings' : tab;
+      expect(html).toContain(`aria-current="page">${t('en', `tab.${current}`)}`);
+      for (const other of ['Inbox', 'Chat', 'Settings']) expect(html).toContain(`>${other}</a>`);
+      expect(html.match(/<nav class="tabs"[^>]*>(.*?)<\/nav>/)![1].match(/<a /g)).toHaveLength(3);
     }
     expect((await s.go('/nope')).res.status).toBe(404);
   } finally { s.server.close(); }

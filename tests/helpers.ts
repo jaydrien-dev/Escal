@@ -1,3 +1,4 @@
+import type { Jev } from '../decisions/jev.ts';
 import { PGlite } from '@electric-sql/pglite';
 import { acceptInvite, authenticate, confirmMfa, invite, login, signUp, startMfa, type Actor } from '../accounts/accounts.ts';
 import { totpNow } from '../accounts/crypto.ts';
@@ -33,3 +34,11 @@ export async function addMember(db: Db, admin: Actor, email: string, role: 'admi
   const { profileId } = await acceptInvite(db, token, { name: email, password: PW, consent });
   return { profileId, token: await login(db, email, PW) };
 }
+
+// Test Jev stubs answer their own questions. The privacy check (the question with an "allowed" option) is answered "allowed",
+// so a test that is not about privacy does not have to know it exists. Privacy tests write their own stub.
+export const allowPrivacy = (j: Jev): Jev => ({
+  ...j,
+  client: { call: async (state, qs) => ('allowed' in ((qs.q as { criteria?: object }).criteria ?? {})
+    ? { model: 'jev-test-1', answers: { q: { type: 'choice', choice: 'allowed', confidence: 0.95 } } } : j.client.call(state, qs)) },
+});

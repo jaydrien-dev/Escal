@@ -7,15 +7,15 @@ import { createWorkflow } from '../approvals/approvals.ts';
 import { listAudit } from '../audit/audit.ts';
 import type { Jev } from '../decisions/jev.ts';
 import {
-  addItem, approveItem, correct, setMemoryApprovalAccess, deleteDocument, getFact, listDocuments, listItems, markOutputSent, recordUsage,
-  resolveAffected, resolveConflict, reverseAutoAcceptance, uploadDocument, verifyDocument, type Item,
+  addItem, approveItem, archiveDocument, correct, setMemoryApprovalAccess, getFact, isExpired, listCurrent, listDocuments, listItems, markOutputSent, proposeTidyUp, recordUsage,
+  resolveAffected, resolveConflict, restoreItem, reverseAutoAcceptance, setTidyAfterDays, tidyAll, tidyDecide, uploadDocument, verifyDocument, type Item,
 } from '../memory/memory.ts';
 import { fixture, storage } from './fixtures.ts';
-import { addMember, appDb, asApp, asOwner, org } from './helpers.ts';
+import { allowPrivacy, addMember, appDb, asApp, asOwner, org } from './helpers.ts';
 
 // Stands in for Jev: the field name decides the tier.
 const TIER: Record<string, string> = { price: 'money', payment_terms: 'commitments', contact: 'identity' };
-const jev: Jev = {
+const jevRaw: Jev = {
   threshold: 0.7,
   client: {
     async call(state) {
@@ -25,6 +25,7 @@ const jev: Jev = {
     },
   },
 };
+const jev = allowPrivacy(jevRaw);
 const down: Jev = { threshold: 0.7, client: { call: async () => { throw new Error('connect ETIMEDOUT'); } } };
 
 async function setup() {
@@ -182,7 +183,7 @@ test('when Jev is down the tier stays empty, the item waits for a person, and th
   expect((await getFact(s.admin, 'supplier-a/item-1', 'price'))!.risk_tier).toBe('money');
 });
 
-test('deleting a document removes the facts derived from it and logs the deletion', async () => {
+test('archiving a document retires the facts derived from it, keeps the original and every row, and logs it', async () => {
   const s = await setup();
   const up = await uploadDocument(s.emp, s.st, jev, { filename: 'pasted.txt', bytes: fixture('pasted.txt') });
   const path = (await s.admin.dal.find<{ file_path: string }>('source_documents', { id: up.documentId }))[0].file_path;
@@ -196,13 +197,123 @@ test('deleting a document removes the facts derived from it and logs the deletio
   expect((await s.admin.dal.find<Item>('memory_items', { id: older }))[0].status).toBe('superseded');
 
   expect(existsSync(join(s.st.root, path))).toBe(true);
-  expect((await deleteDocument(s.emp, s.st, up.documentId)).removed).toBe(3);
-  expect(await s.admin.dal.find('memory_items', { document_id: up.documentId })).toHaveLength(0);
-  expect(await s.admin.dal.find('source_documents', { id: up.documentId })).toHaveLength(0);
-  expect(existsSync(join(s.st.root, path))).toBe(false);
+  expect((await archiveDocument(s.emp, up.documentId)).archived).toBe(3);
+  const kept = await s.admin.dal.find<Item>('memory_items', { document_id: up.documentId });
+  expect(kept).toHaveLength(3); // nothing is deleted
+  expect(kept.every((i) => i.status === 'retired')).toBe(true);
+  expect(await s.admin.dal.find('source_documents', { id: up.documentId })).toHaveLength(1);
+  expect(existsSync(join(s.st.root, path))).toBe(true); // the original stays
+  expect(await getFact(s.admin, 'supplier-a/item-1', 'price')).toBeUndefined(); // but is no longer used
   expect((await s.admin.dal.find<Item>('memory_items', { id: older }))[0].status).toBe('current');
-  const del = (await listAudit(s.admin.dal)).find((e) => e.action === 'memory.document_deleted');
-  expect(del).toMatchObject({ actor: s.emp.profileId, entity: `source_document:${up.documentId}` });
+  const log = (await listAudit(s.admin.dal)).filter((e) => e.action === 'memory.retired');
+  expect(log).toHaveLength(3);
+  expect(log[0]).toMatchObject({ actor: s.emp.profileId });
+  await expect(archiveDocument(s.emp, up.documentId)).rejects.toThrow(/already archived/);
+  // The database has no way to delete any of it.
+  await expect(s.db.query('DELETE FROM memory_items')).rejects.toThrow();
+  await expect(s.db.query('DELETE FROM source_documents')).rejects.toThrow();
+});
+
+test('an admin can restore an archived item, unless a newer value took its place; an employee cannot', async () => {
+  const s = await setup();
+  const old = await accepted(s, 'price', 10);
+  await expect(restoreItem(s.admin, old)).rejects.toThrow(/only an archived/);
+  await tidyOne(s, old);
+  expect(await getFact(s.admin, 'supplier-a/item-1', 'price')).toBeUndefined();
+  await expect(restoreItem(s.emp, old)).rejects.toThrow();
+  const newer = await accepted(s, 'price', 12); // the key is free, so a new value is added
+  await expect(restoreItem(s.admin, old)).rejects.toThrow(/newer value/);
+  expect((await getFact(s.admin, 'supplier-a/item-1', 'price'))!.id).toBe(newer);
+  await tidyOne(s, newer);
+  await restoreItem(s.admin, old);
+  expect((await listItems(s.admin, { id: old }))[0]).toMatchObject({ status: 'current', retired_reason: null }); // back in the list (it still has its past end date, so it is not used)
+  expect((await listAudit(s.admin.dal)).map((e) => e.action)).toContain('memory.restored');
+});
+
+// Archives one item through the tidy-up path an admin uses: expire it, find it, archive it.
+async function tidyOne(s: S, id: string) {
+  await asOwner(s.db);
+  await s.db.query(`UPDATE memory_items SET valid_to = '2020-01-01' WHERE id = $1`, [id]);
+  await asApp(s.db);
+  await proposeTidyUp(s.admin);
+  const card = (await inbox(s, 'tidy_up')).find((r) => r.status === 'open' && (r as unknown as { memory_item_id: string }).memory_item_id === id)!;
+  await tidyDecide(s.admin, card.id, 'archive');
+}
+
+test('an expired fact is not used by anyone, but nothing changes until an admin archives it', async () => {
+  const s = await setup();
+  const id = await accepted(s, 'price', 10, { validTo: '2020-01-01' });
+  expect(await getFact(s.admin, 'supplier-a/item-1', 'price')).toBeUndefined();
+  expect((await listCurrent(s.admin, { type: 'fact' })).map((i) => i.id)).toEqual([]);
+  expect((await listItems(s.admin, { id }))[0].status).toBe('current'); // not changed by a date passing
+  await expect(recordUsage(s.admin, { type: 'quote', id: 'q1' }, [id])).rejects.toThrow(/expired/);
+  expect(isExpired({ valid_to: '2020-01-01' })).toBe(true);
+  expect(isExpired({ valid_to: new Date().toISOString().slice(0, 10) })).toBe(false); // still valid on its last day
+  expect(isExpired({ valid_to: null })).toBe(false);
+});
+
+test('tidy-up: expired items and copies are put forward, a person archives or keeps them, nothing is proposed twice', async () => {
+  const s = await setup();
+  const gone = await accepted(s, 'price', 10, { validTo: '2020-01-01' }); // money tier: still only proposed, never acted on
+  const live = await accepted(s, 'note', 'prefers email', { entityKey: 'client-a' });
+  const first = await proposeTidyUp(s.admin);
+  expect(first).toEqual({ proposed: 1, unusedCheck: false });
+  expect((await proposeTidyUp(s.admin)).proposed).toBe(0); // already waiting
+  const [card] = await inbox(s, 'tidy_up');
+  expect(card.detail).toMatchObject({ reason: 'expired' });
+  expect((await listItems(s.admin, { id: gone }))[0].status).toBe('current'); // proposed only
+  await expect(proposeTidyUp(s.emp)).rejects.toThrow();
+  await expect(tidyDecide(s.emp, card.id, 'archive')).rejects.toThrow();
+  await tidyDecide(s.admin, card.id, 'archive');
+  expect((await listItems(s.admin, { id: gone }))[0]).toMatchObject({ status: 'retired', retired_reason: 'expired' });
+  expect((await listItems(s.admin, { id: live }))[0].status).toBe('current');
+  await expect(tidyDecide(s.admin, card.id, 'archive')).rejects.toThrow(/already decided/);
+
+  // A document that is a copy of an earlier one is put forward too; keeping it stops it coming back.
+  const a1 = await uploadDocument(s.admin, s.st, jev, { filename: 'one.txt', bytes: Buffer.from('Hello team, the Alpha price list is attached below. Thanks.') });
+  const a2 = await uploadDocument(s.admin, s.st, jev, { filename: 'fwd.txt', bytes: Buffer.from('> old text\nHELLO team, the alpha price list is attached below.   Thanks.\n') });
+  expect(a2.documentId).not.toBe(a1.documentId);
+  expect((await s.admin.dal.find<{ duplicate_of: string | null; processing: string }>('source_documents', { id: a2.documentId }))[0]).toMatchObject({ duplicate_of: a1.documentId, processing: 'duplicate' });
+  expect((await proposeTidyUp(s.admin)).proposed).toBe(1);
+  const copy = (await inbox(s, 'tidy_up')).find((r) => r.status === 'open')!;
+  expect(copy.detail).toMatchObject({ reason: 'duplicate' });
+  await tidyDecide(s.admin, copy.id, 'keep');
+  expect((await listItems(s.admin, { id: a2.id }))[0].status).toBe('current');
+  expect((await inbox(s, 'tidy_up')).filter((r) => r.status === 'open')).toHaveLength(0);
+});
+
+test('tidy-up: unused general notes are found only when the admin sets a number of days, and use protects them', async () => {
+  const s = await setup();
+  const stale = await accepted(s, 'note', 'old habit', { entityKey: 'client-a' });
+  const used = await accepted(s, 'note', 'prefers email', { entityKey: 'client-b' });
+  const money = await accepted(s, 'price', 10);
+  await recordUsage(s.admin, { type: 'chat_reply', id: 'r1' }, [used]);
+  await asOwner(s.db);
+  await s.db.query(`UPDATE memory_items SET created_at = now() - interval '100 days'`);
+  await s.db.query(`UPDATE memory_usage SET at = now() - interval '5 days'`);
+  await asApp(s.db);
+
+  expect(await proposeTidyUp(s.admin)).toEqual({ proposed: 0, unusedCheck: false }); // no number set: nothing guessed
+  await expect(setTidyAfterDays(s.emp, 30)).rejects.toThrow();
+  await expect(setTidyAfterDays(s.admin, 0)).rejects.toThrow(/whole number/);
+  await setTidyAfterDays(s.admin, 30);
+  expect(await proposeTidyUp(s.admin)).toEqual({ proposed: 1, unusedCheck: true });
+  const [card] = await inbox(s, 'tidy_up');
+  expect(card).toMatchObject({ status: 'open', detail: { reason: 'unused' } });
+  expect((card as unknown as { memory_item_id: string }).memory_item_id).toBe(stale); // not the used note, never the money one
+  expect((await listItems(s.admin, { id: money }))[0].status).toBe('current');
+  await tidyDecide(s.admin, card.id, 'keep');
+  expect((await proposeTidyUp(s.admin)).proposed).toBe(0); // kept: not asked again for the same time
+  expect(await tidyAll(s.admin, 'archive')).toBe(0);
+});
+
+test('archive all: every open tidy-up card is archived in one go', async () => {
+  const s = await setup();
+  await accepted(s, 'price', 10, { validTo: '2020-01-01' });
+  await accepted(s, 'note', 'x', { entityKey: 'client-a', validTo: '2020-01-01' });
+  expect((await proposeTidyUp(s.admin)).proposed).toBe(2);
+  expect(await tidyAll(s.admin, 'archive')).toBe(2);
+  expect((await listItems(s.admin, { status: 'retired' }))).toHaveLength(2);
 });
 
 test('a restricted document, and the facts taken from it, are hidden from an unauthorised role', async () => {
@@ -217,7 +328,7 @@ test('a restricted document, and the facts taken from it, are hidden from an una
   expect(await getFact(s.emp, 'supplier-a/item-1', 'price')).toBeUndefined();
   expect(await getFact(s.admin, 'supplier-a/item-1', 'price')).toBeDefined();
   await expect(recordUsage(s.emp, { type: 'quote', id: 'q' }, [r.id])).rejects.toThrow();
-  await expect(deleteDocument(s.emp, s.st, up.documentId)).rejects.toThrow();
+  await expect(archiveDocument(s.emp, up.documentId)).rejects.toThrow();
   await expect(addItem(s.emp, jev, fact('price', 5, { documentId: up.documentId }))).rejects.toThrow(/no such document/);
   expect((await s.admin.dal.find('memory_items', { document_id: up.documentId })).length).toBe(2);
 });

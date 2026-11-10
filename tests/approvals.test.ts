@@ -31,7 +31,7 @@ async function setup() {
   const wf = await createWorkflow(admin, 'Quote follow-up');
   const item = (over: Partial<NewApproval> = {}): NewApproval => ({
     workflowId: wf, step: 's1', stepType: 'update_record', proposal: proposal(), deadline: hours(24),
-    createdBy: 'agent:ops', modelVersion: 'claude-sonnet-5-5', promptVersion: 'p1', ...over,
+    createdBy: 'agent:builder', modelVersion: 'test-model', promptVersion: 'p1', ...over,
   });
   return { db, admin, emp, empId: e.profileId, wf, tenantId, item };
 }
@@ -92,7 +92,7 @@ test('audit events carry actor, source and the model, prompt and workflow versio
   expect(events.map((e) => e.action)).toEqual(['approval.created', 'approval.approved']);
   for (const e of events) {
     expect(e).toMatchObject({
-      source: 'source_document:abc#line-4', model_version: 'claude-sonnet-5-5', prompt_version: 'p1', workflow_version: versionId,
+      source: 'source_document:abc#line-4', model_version: 'test-model', prompt_version: 'p1', workflow_version: versionId,
     });
   }
   expect(events[1]).toMatchObject({ actor: admin.profileId, before: { status: 'pending' } });

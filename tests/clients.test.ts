@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
 import { sessions, send, thread } from '../chat/chat.ts';
-import { createClient, DEFAULT_STAGES, getClient, setClientStage, setStages, shareClient, stageList } from '../chat/clients.ts';
+import { broughtInBy, createClient, DEFAULT_STAGES, getClient, setClientStage, setStages, shareClient, stageList } from '../chat/clients.ts';
 import { addMember, appDb, org } from './helpers.ts';
 
 async function setup() {
@@ -46,22 +46,19 @@ test('the stage list is one list for the business, set by an admin', async () =>
   await expect(setStages(admin, [])).rejects.toThrow(/at least one/);
 });
 
-test('an employee sees only the clients they opened or were shown, in the list, by id and in messages', async () => {
+test('every client is shown to everyone in the organisation, with who brought it in; only an admin decides who handles it', async () => {
   const { admin, employee, empId } = await setup();
   const hidden = await createClient(admin, 'Hidden Client');
   const mine = await createClient(employee, 'My Client');
-  // the employee cannot read, write to, or change the one they were not given
-  expect((await sessions(employee)).map((s) => s.title)).toEqual(['My Client']);
-  await expect(thread(employee, hidden.threadId)).rejects.toThrow(/does not exist/);
-  await expect(getClient(employee, hidden.clientId)).rejects.toThrow(/does not exist/);
-  await expect(setClientStage(employee, hidden.clientId, 'Quoted')).rejects.toThrow();
-  await expect(send(employee, undefined as never, 'hello', hidden.threadId)).rejects.toThrow(/does not exist/);
-  // the admin sees both, can share the hidden one, and only an admin can
+  // the employee sees both, and the session says who first handled each
+  expect((await sessions(employee)).map((s) => s.title).sort()).toEqual(['Hidden Client', 'My Client']);
   expect((await sessions(admin)).map((s) => s.title).sort()).toEqual(['Hidden Client', 'My Client']);
+  await getClient(employee, hidden.clientId);
+  expect(await broughtInBy(employee, mine.clientId)).toBe(await broughtInBy(admin, mine.clientId));
+  expect(await broughtInBy(admin, hidden.clientId)).not.toBeNull();
+  // who handles a client (decides its quotes) is still an admin's to give
   await expect(shareClient(employee, mine.clientId, empId)).rejects.toThrow();
   await shareClient(admin, hidden.clientId, empId);
-  expect((await sessions(employee)).map((s) => s.title).sort()).toEqual(['Hidden Client', 'My Client']);
-  await setClientStage(employee, hidden.clientId, 'Quoted');
 });
 
 test('one organisation cannot see another one\'s clients', async () => {
@@ -86,14 +83,13 @@ const jevGeneral: Jev = allowPrivacy({ threshold: 0.7, client: { async call() { 
 const jevQuote: Jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: 'quote', confidence: 0.95 } } }; } } });
 const jevDown: Jev = { threshold: 0.7, client: { async call() { throw new Error('connect ETIMEDOUT'); } } };
 
-test('small jobs belong to a session: added, finished, audited, and hidden from someone who cannot see the client', async () => {
+test('small jobs belong to a session: added, finished and audited', async () => {
   const { admin, employee } = await setup();
   const c = await createClient(admin, 'Gamma');
   await addJob(admin, c.threadId, '  Book the truck  ');
   const [job] = await listJobs(admin, c.threadId);
   expect(job).toMatchObject({ title: 'Book the truck', status: 'open' });
-  await expect(listJobs(employee, c.threadId)).rejects.toThrow(/does not exist/);
-  await expect(addJob(employee, c.threadId, 'x')).rejects.toThrow(/does not exist/);
+  expect(await listJobs(employee, c.threadId)).toHaveLength(1); // every client is shown to the whole team
   await finishJob(admin, c.threadId, job.id);
   expect((await listJobs(admin, c.threadId))[0].status).toBe('done');
   await expect(finishJob(admin, c.threadId, job.id)).rejects.toThrow(/not open/);
@@ -162,7 +158,7 @@ test('the admin can watch over and decide an employee quote; someone who does no
   const mine = await createClient(employee, 'Mine');
   await send(employee, dep(jevQuote), 'quote him 10 cotton at 20%', mine.threadId);
   const id = (await messages(admin, mine.threadId)).at(-1)!.approval_id!; // the admin sees the same chat
-  await expect(doIt(other, mine.threadId, id)).rejects.toThrow(/does not exist/);
+  await expect(doIt(other, mine.threadId, id)).rejects.toThrow(/not allowed to decide/);
   await notThis(employee, mine.threadId, id);
   expect((await admin.dal.find<{ status: string }>('quotes'))[0].status).toBe('draft');
   expect((await getClient(admin, mine.clientId)).stage).toBe('Received');
@@ -264,9 +260,8 @@ test('a session note can be shared with the business as a proposal; access can b
 
   await expect(unshareClient(employee, mine.clientId, empId)).rejects.toThrow();
   await unshareClient(admin, mine.clientId, empId);
-  await expect(getClient(employee, mine.clientId)).rejects.toThrow(/does not exist/);
-  expect((await sessions(employee))).toEqual([]);
-  expect((await sessions(admin)).map((s) => s.title)).toEqual(['Mine']); // an admin always sees it
+  expect((await sessions(employee)).map((s) => s.title)).toEqual(['Mine']); // still shown to everyone, no longer handled by this person
+  expect((await sessions(admin)).map((s) => s.title)).toEqual(['Mine']);
   expect((await admin.dal.find<{ action: string }>('audit_log')).some((e) => e.action === 'client.access_ended')).toBe(true);
   void db;
 });
@@ -384,9 +379,6 @@ test('payments are marked by hand: received moves the client to Paid; not receiv
   await checkPayment(admin, e.threadId, (await listPayments(employee, e.threadId))[0].id, false);
   expect((await getClient(admin, e.clientId)).stage).toBe('Received');
   expect((await admin.dal.find<{ action: string }>('audit_log')).map((x) => x.action)).toEqual(expect.arrayContaining(['payment.marked', 'payment.confirmed', 'payment.not_confirmed']));
-  // someone who cannot see the client cannot mark a payment on it
-  const hidden = await createClient(admin, 'Hidden');
-  await expect(markPayment(employee, hidden.threadId, { received: true })).rejects.toThrow(/does not exist/);
 });
 
 test('Sales, Marketing and Admin start a job when told to, in a client chat or any other; the result is posted back with its sources; a plain question is just answered', async () => {
@@ -510,7 +502,7 @@ test('quoting several clients at once: each client at the first stage gets its o
   expect((await messages(admin, done.threadId)).length).toBe(0);
   expect((await admin.dal.find<{ status: string }>('quotes')).every((q) => q.status === 'draft')).toBe(true); // nothing is done until the button
   expect((await bulkWaiting(admin, origin)).has(summary.approval_id!)).toBe(true);
-  await doAll(employee, origin, summary.approval_id!); // an employee who cannot see these clients approves none of them
+  await doAll(employee, origin, summary.approval_id!); // an employee who does not handle these clients approves none of them
   expect((await messages(admin, origin)).at(-1)!.content).toContain('Approved 0 quotes');
   expect((await admin.dal.find<{ status: string }>('quotes')).every((q) => q.status === 'draft')).toBe(true);
   await doAll(admin, origin, summary.approval_id!);
@@ -547,4 +539,119 @@ test('owner view: exceptions show reason, source and a link, resolve away, never
   await db.query(`UPDATE client_payments SET status = 'confirmed'`); // resolved: the exception goes
   expect((await ownerView(admin))!.exceptions.some((x) => x.key === 'owner.exc.payments')).toBe(false);
   expect(ownerHtml({ lang: 'en', path: '/inbox' }, (await ownerView(admin))!)).toContain('Nothing needs you');
+});
+
+test('a price confirmed more than 90 days ago is flagged on the quote, not blocked', async () => {
+  const { admin, employee } = await setup();
+  await priced(admin, [{ item: 'cotton', cost: 10 }]);
+  const c = await createClient(employee, 'Old Price');
+  const { prepareQuote } = await import('../chat/session.ts');
+  await prepareQuote(employee, quoter, c.threadId, 'quote 10 cotton at 20%');
+  expect((await messages(employee, c.threadId)).at(-1)!.content).not.toContain('last confirmed');
+  await prepareQuote(employee, quoter, c.threadId, 'quote 10 cotton at 20%', new Date(Date.now() + 120 * 86_400_000));
+  expect((await messages(employee, c.threadId)).at(-1)!.content).toMatch(/cotton was last confirmed over 90 days ago/);
+});
+
+test('the owner view flags what is unlike the usual workflow: an order check that did not match, a difference, and any unanswered question (older than 5 days counted again)', async () => {
+  const { admin } = await setup();
+  const { createApproval, createWorkflow } = await import('../approvals/approvals.ts');
+  expect((await ownerView(admin))!.exceptions).toEqual([]);
+  const wf = await createWorkflow(admin, 'Orders');
+  await createApproval(admin.dal, { workflowId: wf, step: 'confirmation_compare', stepType: 'compare', createdBy: 'agent:builder', modelVersion: 'm', promptVersion: 'p',
+    proposal: { change: 'Order O-1 does not match.', before: {}, after: {}, source: { type: 'order_confirmation', ref: 'source_document:x', link: '/sources/x' }, confidence: { score: 'pending', reason: 'r' }, suggested_action: 'edit' } });
+  for (const kind of ['step_question', 'job_question', 'shadow_difference']) await admin.dal.insert('inbox_items', { id: randomUUID(), kind, detail: {}, status: 'open' });
+  const count = (v: Awaited<ReturnType<typeof ownerView>>, key: string) => v!.exceptions.find((x) => x.key === key)?.n;
+  const now = await ownerView(admin);
+  expect([count(now, 'owner.exc.mismatch'), count(now, 'owner.exc.questions'), count(now, 'owner.exc.differences'), count(now, 'owner.exc.oldQuestions')]).toEqual([1, 2, 1, undefined]);
+  const later = await ownerView(admin, new Date(Date.now() + 6 * 86_400_000));
+  expect(count(later, 'owner.exc.oldQuestions')).toBe(2);
+  expect(ownerHtml({ lang: 'en', path: '/inbox' }, later!)).toContain('2 questions nobody has answered yet.');
+});
+
+test('every employee may bring in a client, and the whole team then sees it with who brought it in', async () => {
+  const { admin, employee } = await setup();
+  const c = await createClient(employee, 'Employee Found');
+  expect((await sessions(admin)).map((x) => x.title)).toContain('Employee Found');
+  expect(await broughtInBy(admin, c.clientId)).toBe(await broughtInBy(employee, c.clientId));
+  expect(await broughtInBy(admin, c.clientId)).not.toBeNull();
+});
+
+// --- a client is opened from the chat: no form, the helper finds out what it needs ----------------------------------------------------------------------
+import { send as chatSend } from '../chat/chat.ts';
+const jevClientChat = (label: string): Jev => allowPrivacy({ threshold: 0.7, client: { async call(state, qs) {
+  const crit = Object.keys((qs.q as { criteria: object }).criteria);
+  const choice = crit.includes('client') ? label : crit.includes('quote_many') ? 'other' : crit.includes('builder') ? 'strategy' : 'other';
+  return { model: 'jev-test-1', answers: { q: { type: 'choice', choice, confidence: 0.95 } } };
+} } });
+const reader = async (t: string) => ({ name: t.match(/called ([A-Z][a-z]+(?: [A-Z][a-z]+)*)/)?.[1] });
+const wr = { model: 'm', promptVersion: 'p', async write() { return 'ok'; } };
+const cdep = (jev: Jev, withReader = true) => ({ jev, clientReader: withReader ? reader : undefined, quoter, drafter: undefined as never, writer: wr }) as ChatDeps;
+const lastSaid = async (a: Awaited<ReturnType<typeof setup>>['admin'], id: string) => (await messages(a, id)).at(-1)!.content;
+
+test('a chat about a new client asks for what is missing, one thing at a time, and then becomes that client\'s session with its email', async () => {
+  const { admin, employee } = await setup();
+  const id = await newThread(employee, { title: 'chat', agent: null });
+  await chatSend(employee, cdep(jevClientChat('client')), 'I have a new client called Acme Trading', id);
+  expect(await lastSaid(employee, id)).toContain('an email address for them');
+  expect((await thread(employee, id)).client_id).toBeNull(); // nothing is created yet
+  await chatSend(employee, cdep(jevClientChat('other')), 'it is buyer@acme.example.test', id); // an answer is read as part of the intake, with no new decision
+  const th = await thread(employee, id);
+  expect(th).toMatchObject({ title: 'Acme Trading' });
+  expect(th.client_id).not.toBeNull();
+  expect((await admin.dal.find<{ email: string }>('counterparties', { id: th.client_id! }))[0].email).toBe('buyer@acme.example.test');
+  expect(await lastSaid(employee, id)).toContain('this is now Acme Trading');
+  expect(await broughtInBy(admin, th.client_id!)).not.toBeNull();
+  // from now on it is a client chat: a quote request makes a preview (no price on record here, so it says why)
+  await chatSend(employee, cdep(jevQuote), 'quote him 10 cotton', id);
+  expect(await lastSaid(employee, id)).toMatch(/no prices on record/);
+});
+
+test('a name and an address given together open the session at once; a missing name is asked for', async () => {
+  const { employee } = await setup();
+  const one = await newThread(employee, { title: 'a', agent: null });
+  await chatSend(employee, cdep(jevClientChat('client')), 'New client called Beta Supplies, contact is sales@beta.example.test', one);
+  expect((await thread(employee, one)).client_id).not.toBeNull();
+  const two = await newThread(employee, { title: 'b', agent: null });
+  await chatSend(employee, cdep(jevClientChat('client')), 'Someone at gamma@x.example.test wants a quote', two);
+  expect(await lastSaid(employee, two)).toContain('their name');
+  expect((await thread(employee, two)).client_id).toBeNull();
+});
+
+test('a chat that is not about one client is routed as usual; an unsure Jev or no reader never opens a client; an existing client is not made twice', async () => {
+  const { admin, employee } = await setup();
+  const other = await newThread(employee, { title: 'c', agent: null });
+  await chatSend(employee, cdep(jevClientChat('other')), 'How are my margins looking?', other);
+  expect((await thread(employee, other)).client_id).toBeNull();
+  expect((await messages(employee, other)).some((m) => /client/.test(m.content) && m.label === 'question')).toBe(false);
+  const unsure = await newThread(employee, { title: 'd', agent: null });
+  const jevDown: Jev = { threshold: 0.7, client: { call: async () => { throw new Error('down'); } } };
+  await chatSend(employee, cdep(jevDown), 'new client called Zed at zed@z.example.test', unsure);
+  expect((await thread(employee, unsure)).client_id).toBeNull();
+  const noReader = await newThread(employee, { title: 'e', agent: null });
+  await chatSend(employee, cdep(jevClientChat('client'), false), 'new client called Zed at zed@z.example.test', noReader);
+  expect((await thread(employee, noReader)).client_id).toBeNull();
+  await createClient(admin, 'Acme Trading', { email: 'old@acme.example.test' });
+  const dup = await newThread(employee, { title: 'f', agent: null });
+  await chatSend(employee, cdep(jevClientChat('client')), 'new client called Acme Trading at other@acme.example.test', dup);
+  expect(await lastSaid(employee, dup)).toContain('is already a client');
+  expect((await admin.dal.find('counterparties', { type: 'client' }))).toHaveLength(1);
+});
+
+test('every helper is told the live stage list and where this client is; changing the list changes what they are told', async () => {
+  const { admin } = await setup();
+  const { clientId, threadId } = await createClient(admin, 'Delta');
+  const seen: string[] = [];
+  const w = { model: 'stub', promptVersion: 't', write: async (instructions: string) => { seen.push(instructions); return 'ok'; } };
+  await agentChat(admin, 'sales', 'what next?', w, [], undefined, threadId);
+  expect(seen[0]).toContain('Received → Quoted → Waiting');
+  expect(seen[0]).toContain('"Received"');
+  expect(seen[0]).toContain('the next is "Quoted"');
+  await setClientStage(admin, clientId, 'Quoted');
+  await setStages(admin, ['Enquiry', 'Quoted', 'Shipped']);
+  await agentChat(admin, 'admin', 'what next?', w, [], undefined, threadId);
+  expect(seen[1]).toContain('Enquiry → Quoted → Shipped');
+  expect(seen[1]).not.toContain('Waiting');
+  expect(seen[1]).toContain('who is at "Quoted"');
+  expect(seen[1]).toContain('the next is "Shipped"');
+  expect(seen[1]).toContain('Ask at most one question'); // the shared reasoning brief
 });

@@ -182,8 +182,9 @@ test('no typed decision is made by an LLM call (source scan)', () => {
     }
   };
   walk(root);
-  const llm = files.filter((f) => /api\.anthropic\.com|claude-[a-z]+-\d|claudeAssist|@anthropic-ai/.test(readFileSync(f, 'utf8')));
-  expect(llm.map((f) => f.slice(root.length + 1).replaceAll('\\', '/'))).toEqual(['agents/writer.ts', 'evals/run.ts', 'extraction/extract.ts', 'workflows/builder.ts']);
+  // Only agents/llm.ts talks to a model provider; no file names one directly.
+  const llm = files.filter((f) => /openrouter\.ai|api\.anthropic\.com|claude-[a-z]+-\d|@anthropic-ai/.test(readFileSync(f, 'utf8')));
+  expect(llm.map((f) => f.slice(root.length + 1).replaceAll('\\', '/'))).toEqual(['agents/llm.ts']);
   const jevSrc = readFileSync(join(root, 'decisions', 'jev.ts'), 'utf8').replace(/\/\/.*$/gm, '');
   expect(jevSrc).not.toMatch(/anthropic|claude|assist\b|Assist\b/i);
 });

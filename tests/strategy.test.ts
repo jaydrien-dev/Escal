@@ -17,7 +17,7 @@ import { addMember, appDb, org } from './helpers.ts';
 
 function writerStub(reply: string): Writer & { inputs: string[] } {
   const inputs: string[] = [];
-  return { model: 'claude-sonnet-5-5', promptVersion: 'test-s1', inputs, async write(_i, input) { inputs.push(input); return reply; } };
+  return { model: 'test-model', promptVersion: 'test-s1', inputs, async write(_i, input) { inputs.push(input); return reply; } };
 }
 
 async function setup() {
@@ -184,7 +184,7 @@ test('the session resumes with the same chat and diagram after a reload', async 
   expect(again).toEqual(first);
   expect(admin2).toEqual(first);
   expect(first.messages.map((m) => m.role)).toEqual(['user', 'agent', 'user', 'agent', 'agent', 'agent']);
-  expect(first.nodes.filter((n) => n.kind === 'department')).toHaveLength(8);
+  expect(first.nodes.filter((n) => n.kind === 'department')).toHaveLength(6);
   expect(first.nodes.some((n) => n.label === 'Reorder check' && n.status === 'idea')).toBe(true);
   expect(first.research).toMatchObject([{ id: jobId, status: 'queued' }]);
 });

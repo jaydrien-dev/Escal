@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
+import { agentChat } from '../agents/chat.ts';
 import { AGENTS, AgentPausedError, listOutputs, pausedAgents, setAgentPaused } from '../agents/core.ts';
 import { checkDocument, proposeFiling, trackDeadlines, addReminder } from '../agents/admin.ts';
 import { checkConfirmation, orderStatus } from '../agents/ops.ts';
@@ -17,10 +18,10 @@ import { ingest } from '../ingestion/ingest.ts';
 import { addItem, approveItem } from '../memory/memory.ts';
 import { randomUUID } from 'node:crypto';
 import { fixture, fixtureAssist, seedQuote, storage } from './fixtures.ts';
-import { addMember, appDb, org } from './helpers.ts';
+import { allowPrivacy, addMember, appDb, org } from './helpers.ts';
 
 // Stands in for Jev. Risk tier from the field; triage from the words; relevance from the topic.
-const jev: Jev = {
+const jevRaw: Jev = {
   threshold: 0.7,
   client: {
     async call(state, qs) {
@@ -34,11 +35,12 @@ const jev: Jev = {
     },
   },
 };
+const jev = allowPrivacy(jevRaw);
 const down: Jev = { threshold: 0.7, client: { call: async () => { throw new Error('connect ETIMEDOUT'); } } };
 
 function writerStub(reply: string): Writer & { calls: string[] } {
   const calls: string[] = [];
-  return { model: 'claude-sonnet-5-5', promptVersion: 'test-w1', calls, async write(_i, input) { calls.push(input); return reply; } };
+  return { model: 'test-model', promptVersion: 'test-w1', calls, async write(_i, input) { calls.push(input); return reply; } };
 }
 
 async function setup() {
@@ -87,7 +89,7 @@ test('ops: checks an order confirmation and reports where the order stands', asy
   await reject(s.admin, r.orders[0].approvalId!, 'checked with supplier');
   expect((await orderStatus(s.admin, ref)).text).toMatch(/has been decided/);
   expect((await orderStatus(s.admin, 'NO-SUCH')).text).toMatch(/no order confirmation on file/);
-  const out = (await listOutputs(s.admin, 'ops')) as { kind: string; model_version: string }[];
+  const out = (await listOutputs(s.admin, 'builder')) as { kind: string; model_version: string }[];
   expect(out.map((o) => o.kind)).toContain('order_confirmation_check');
 });
 
@@ -175,6 +177,30 @@ test('customer service: triage, and replies drawn from the knowledge base', asyn
   expect(off).toMatchObject({ found: false, reply: null });
 });
 
+test('chat: every helper reads the whole business memory, current facts only, and the use is recorded', async () => {
+  const s = await setup();
+  const general = await fact(s, 'spring-promo', 'status', 'running until 30 June');
+  const money = await fact(s, 'widget', 'price', 12);
+  await addItem(s.admin, jev, { type: 'fact', entityKey: 'autumn-promo', field: 'status', value: 'planned', sourceReference: 'source_document:test#line 2' }); // proposed, never shown
+  const ask = async (agent: 'marketing' | 'sales' | 'builder' | 'admin') => {
+    const w = writerStub('ok');
+    await agentChat(s.admin, agent, 'do we have any promo running?', w);
+    return w.calls[0];
+  };
+  for (const agent of ['marketing', 'sales', 'builder', 'admin'] as const) {
+    const seen = await ask(agent);
+    expect(seen, agent).toContain('spring-promo status: "running until 30 June" [Verified]');
+    expect(seen, agent).toContain('widget price: 12'); // money too: nothing is held back by the kind of helper
+    expect(seen, agent).not.toContain('autumn-promo'); // a proposal is not on record
+  }
+  expect((await s.admin.dal.find<{ item_id: string; output_type: string }>('memory_usage', { item_id: general })).every((u) => u.output_type === 'chat_reply')).toBe(true);
+  expect(await s.admin.dal.find('memory_usage', { item_id: money })).toHaveLength(4); // all four used it
+
+  const empty = writerStub('ok');
+  await agentChat((await setup()).admin, 'marketing', 'anything?', empty);
+  expect(empty.calls[0]).toContain('nothing on record');
+});
+
 test('customer service never answers from restricted or unapproved entries', async () => {
   const s = await setup();
   const w = writerStub('whatever');
@@ -227,9 +253,15 @@ test('a quote keeps the price and its source, warns about an ended price and ref
   const s = await setup();
   const c = await client(s);
   const old = await price(s, 'WIDGET', 10, { valid_to: '2026-10-01' });
-  const q = await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceId: old, sell: 15 }] }, new Date('2026-11-03'));
+  // An ended price stops the quote; only the quoter saying so on purpose lets it through, and then the card asks for an edit, not a tap.
+  const stopped = await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceId: old, sell: 15 }] }, new Date('2026-11-03'));
+  expect(stopped).toMatchObject({ status: 'incomplete' });
+  expect(JSON.stringify(stopped)).toMatch(/ended on 2026-10-01.*accept the old one/);
+  const q = await draftQuote(s.admin, { clientId: c, lines: [{ item: 'WIDGET', priceId: old, sell: 15, acceptEnded: true }] }, new Date('2026-11-03'));
   if (q.status !== 'drafted') throw new Error('expected a draft');
   expect(q.warnings.join(' ')).toMatch(/ended on 2026-10-01/);
+  const [card] = await s.admin.dal.find<{ proposal: { suggested_action: string } }>('approvals', { id: q.approvalId });
+  expect(card.proposal.suggested_action).toBe('edit');
   const [row] = await s.admin.dal.find<{ items: { price_id: string; price_source: string }[] }>('quotes', { id: q.quoteId });
   expect(row.items[0]).toMatchObject({ price_id: old, price_source: 'seed#1' });
   const future = await price(s, 'WIDGET', 10, { valid_from: '2026-12-01' });
@@ -259,12 +291,12 @@ test('every output records its model, prompt and workflow, and is audited', asyn
   await setMarginThreshold(s.admin, 0.1);
   await quoteFor(s, 0.5);
   const outs = (await listOutputs(s.admin)) as { kind: string; model_version: string; prompt_version: string; workflow_id: string }[];
-  expect(outs.find((o) => o.kind === 'campaign_brief')).toMatchObject({ model_version: 'claude-sonnet-5-5', prompt_version: 'test-w1' });
+  expect(outs.find((o) => o.kind === 'campaign_brief')).toMatchObject({ model_version: 'test-model', prompt_version: 'test-w1' });
   expect(outs.find((o) => o.kind === 'quote_draft')).toMatchObject({ model_version: 'none', prompt_version: 'none' });
   expect(outs.every((o) => o.workflow_id)).toBe(true);
   const audited = (await listAudit(s.admin.dal)).filter((x) => (x as { action: string }).action === 'agent.output') as unknown as { model_version: string; actor: string }[];
   expect(audited.map((x) => x.actor).sort()).toEqual(['agent:marketing', 'agent:sales']);
-  expect(audited.find((x) => x.actor === 'agent:marketing')!.model_version).toBe('claude-sonnet-5-5');
+  expect(audited.find((x) => x.actor === 'agent:marketing')!.model_version).toBe('test-model');
 });
 
 test('a paused agent creates no new items; others carry on; only an admin can pause', async () => {
@@ -311,12 +343,12 @@ test('every agent function stops when its agent is paused', async () => {
 
 test('no code path from any agent to a send without approval', async () => {
   // 1. Static: the agents folder imports no connector or sender, never marks anything sent, and only the
-  //    writer talks to the network.
+  //    model module (llm.ts) talks to the network.
   const dir = join(import.meta.dirname, '..', 'agents');
   for (const f of readdirSync(dir).filter((n) => n.endsWith('.ts'))) {
     const src = readFileSync(join(dir, f), 'utf8').replace(/\/\/.*$/gm, '');
     expect(src, f).not.toMatch(/integrations\/|markOutputSent|third_party_send|whatsapp|stepType: 'send'|status: 'sent'|nodemailer|smtp/i);
-    if (f !== 'writer.ts') expect(src, f).not.toMatch(/\bfetch\(/);
+    if (f !== 'writer.ts' && f !== 'llm.ts') expect(src, f).not.toMatch(/\bfetch\(/);
   }
   // 2. Behaviour: after every agent has run, nothing is sent, nothing is marked sent, and every card is waiting.
   const s = await setup();

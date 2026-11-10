@@ -1,4 +1,5 @@
 import { readdirSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { createWorkflow, getApproval } from '../approvals/approvals.ts';
@@ -8,7 +9,8 @@ import { checkOrderConfirmation } from '../extraction/confirmation.ts';
 import { addEntry, proposeEntry, reviewEntry, reviewQueue, setGlossaryAccess } from '../extraction/glossary.ts';
 import { parseEml } from '../ingestion/eml.ts';
 import { ingest, ingestText } from '../ingestion/ingest.ts';
-import { pendingRouter, receive } from '../ingestion/pipeline.ts';
+import { pendingRouter, processPending, receive } from '../ingestion/pipeline.ts';
+import { reconcile } from '../ingestion/reconcile.ts';
 import { readXlsx } from '../ingestion/xlsx.ts';
 import { fixture, fixtureAssist, seedQuote, storage, type QuoteOpts } from './fixtures.ts';
 import { addMember, appDb, org } from './helpers.ts';
@@ -137,13 +139,36 @@ test('routing goes through the interface; with no Jev, or a failing router, a pe
   expect(acts).toContain('document.routed');
 });
 
-test('only supported files are stored, and a renamed file is not trusted', async () => {
-  const { a, st } = await setup();
-  await expect(ingest(a, st, { filename: 'x.docx', bytes: Buffer.from('x') })).rejects.toThrow(/unsupported/);
-  await expect(ingest(a, st, { filename: 'fake.pdf', bytes: Buffer.from('not a pdf') })).rejects.toThrow(/unsupported/);
-  await expect(ingest(a, st, { filename: 'fake.png', bytes: Buffer.from('not a png') })).rejects.toThrow(/unsupported/);
-  expect(await a.dal.find('source_documents')).toHaveLength(0);
+test('nothing is refused: a file we cannot read is kept as opaque, and a renamed file is not trusted', async () => {
+  const { a, st, assist } = await setup();
+  for (const [filename, body] of [['x.docx', 'x'], ['fake.pdf', 'not a pdf'], ['fake.png', 'not a png'], ['tool.exe', 'MZ']]) {
+    expect(await ingest(a, st, { filename, bytes: Buffer.from(body) }), filename).toMatchObject({ type: 'opaque', duplicate: false });
+  }
+  const rows = await a.dal.find<{ processing: string; file_path: string; filename: string }>('source_documents');
+  expect(rows).toHaveLength(4);
+  expect(rows.every((r) => r.processing === 'unreadable' && r.file_path.endsWith('.bin'))).toBe(true);
+  expect(rows.map((r) => r.filename).sort()).toEqual(['fake.pdf', 'fake.png', 'tool.exe', 'x.docx']); // the name the person gave is kept
+  const r = await receive(a, st, assist, pendingRouter, { filename: 'notes.docx', bytes: Buffer.from('PK word file') });
+  expect(r.extractions[r.ingested.id]).toMatchObject({ status: 'failed', records: [] });
+  expect((await a.dal.find<{ processing: string }>('source_documents', { id: r.ingested.id }))[0].processing).toBe('unreadable');
   expect((await ingestText(a, st, 'Supplier Alpha WIDGET-A 4.20 USD')).type).toBe('text');
+});
+
+test('the retry queue extracts what is stored, retries what failed, and leaves unreadable files alone', async () => {
+  const { a, st, assist } = await setup();
+  const state = async (id: string) => (await a.dal.find<{ processing: string }>('source_documents', { id }))[0].processing;
+  const good = await ingest(a, st, { filename: 'pasted.txt', bytes: fixture('pasted.txt') });
+  const opaque = await ingest(a, st, { filename: 'x.docx', bytes: Buffer.from('x') });
+  expect(await state(good.id)).toBe('stored'); // the original is safe before anything is read
+  let down = true;
+  const flaky = { ...assist, extract: async (r: Parameters<typeof assist.extract>[0]) => { if (down) throw new Error('model unavailable'); return assist.extract(r); } };
+  expect(await processPending(a, st, flaky)).toEqual({ extracted: 0, failed: 1 });
+  expect(await state(good.id)).toBe('failed');
+  down = false;
+  expect(await processPending(a, st, flaky)).toEqual({ extracted: 1, failed: 0 });
+  expect(await state(good.id)).toBe('extracted');
+  expect(await processPending(a, st, flaky)).toEqual({ extracted: 0, failed: 0 }); // nothing left to do
+  expect(await state(opaque.id)).toBe('unreadable');
 });
 
 test('readers: eml headers and attachments, xlsx cells', () => {
@@ -299,4 +324,37 @@ test('glossary editing can be restricted to admins, and the change is audited', 
   await setGlossaryAccess(a, 'any_employee');
   await addEntry(emp, { term: 'PI', meaning: 'proforma invoice' });
   expect((await listAudit(a.dal)).filter((x) => x.action === 'org.updated')).toHaveLength(2);
+});
+
+test('the same words in other bytes are stored and linked, not read again; attachments are still kept', async () => {
+  const { a, st, assist } = await setup();
+  const first = await receive(a, st, assist, pendingRouter, { filename: 'one.txt', bytes: fixture('pasted.txt') });
+  const words = fixture('pasted.txt').toString('utf8');
+  const fwd = await receive(a, st, assist, pendingRouter, { filename: 'fwd.txt', bytes: Buffer.from(`> earlier reply\n${words.toUpperCase()}\n\n`) });
+  expect(fwd.ingested).toMatchObject({ duplicate: false, nearDuplicateOf: first.ingested.id });
+  expect(fwd.extractions).toEqual({}); // not read twice
+  const [row] = await a.dal.find<{ processing: string; duplicate_of: string }>('source_documents', { id: fwd.ingested.id });
+  expect(row).toMatchObject({ processing: 'duplicate', duplicate_of: first.ingested.id });
+  expect(await a.dal.find('source_documents')).toHaveLength(2); // both originals are kept
+  expect((await processPending(a, st, assist))).toEqual({ extracted: 0, failed: 0 }); // and the queue leaves it alone
+  expect((await listAudit(a.dal)).map((e) => e.action)).toContain('document.near_duplicate');
+  // A short note is never treated as a copy of another short note.
+  const x = await ingest(a, st, { filename: 'a.txt', bytes: Buffer.from('ok thanks') });
+  const y = await ingest(a, st, { filename: 'b.txt', bytes: Buffer.from('OK thanks') });
+  expect(x.nearDuplicateOf ?? y.nearDuplicateOf).toBeUndefined();
+});
+
+test('reconcile finds an original that went missing or changed, and says so in the audit log', async () => {
+  const { a, st } = await setup();
+  const one = await ingest(a, st, { filename: 'pasted.txt', bytes: fixture('pasted.txt') });
+  const two = await ingest(a, st, { filename: 'multi-supplier.eml', bytes: fixture('multi-supplier.eml') });
+  const three = await ingest(a, st, { filename: 'x.docx', bytes: Buffer.from('word') });
+  expect(await reconcile(a, st)).toEqual({ checked: 3, missing: [], corrupt: [] });
+  const path = async (id: string) => join(st.root, (await a.dal.find<{ file_path: string }>('source_documents', { id }))[0].file_path);
+  await rm(await path(one.id));
+  await writeFile(await path(two.id), 'tampered');
+  const r = await reconcile(a, st);
+  expect(r).toEqual({ checked: 3, missing: [one.id], corrupt: [two.id] });
+  expect(r.missing).not.toContain(three.id);
+  expect((await listAudit(a.dal)).map((e) => e.action)).toEqual(expect.arrayContaining(['ingestion.reconciled', 'ingestion.reconcile_problem']));
 });

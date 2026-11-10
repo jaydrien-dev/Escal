@@ -1,0 +1,74 @@
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { totpNow } from '../accounts/crypto.ts';
+import type { Jev } from '../decisions/jev.ts';
+import { open } from '../integrations/integrations.ts';
+import { putCredentials } from '../integrations/secrets.ts';
+import { listen } from '../web/server.ts';
+import { fixtureAssist, storage } from './fixtures.ts';
+import { appDb, org, PW } from './helpers.ts';
+
+const KEYS = { CREDENTIAL_KEY: 'ab'.repeat(32), NET_MODE: 'offline', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gs', OAUTH_REDIRECT_BASE_URL: 'https://app.example.test' };
+const saved: Record<string, string | undefined> = {};
+beforeAll(() => { for (const [k, v] of Object.entries(KEYS)) { saved[k] = process.env[k]; process.env[k] = v; } });
+afterAll(() => { for (const k of Object.keys(KEYS)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
+
+test('Settings: files and calendar section connects, shows what is picked, reads, and revokes, with no token shown', async () => {
+  const db = await appDb();
+  const o = await org(db);
+  const jev: Jev = { threshold: 0.7, client: { call: async () => { throw new Error('down'); } } };
+  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => '' }, assist: fixtureAssist(o.actor) });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const jar: Record<string, string> = {};
+  const go = async (path: string, body?: Record<string, string>) => {
+    const res = await fetch(base + path, { method: body ? 'POST' : 'GET', redirect: 'manual', body: body && new URLSearchParams(body), headers: { cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ') } });
+    for (const c of res.headers.getSetCookie()) { const [kv] = c.split(';'); const i = kv.indexOf('='); jar[kv.slice(0, i)] = kv.slice(i + 1); }
+    return { res, text: await res.text() };
+  };
+  try {
+    await go('/login', { email: 'a@x.test', password: PW, code: totpNow(o.secret) });
+    let page = (await go('/settings')).text;
+    expect(page).toContain('Files and calendar');
+    expect(page).toContain('Connect Google files and calendar');
+    expect(page).toMatch(/early version/i);
+
+    expect(page).toContain('Connect your mail, files and calendar');
+    expect(page).toContain('action="/settings/connect/oauth/start"');
+    const all = await go('/settings/connect/oauth/start', { provider: 'google', username: 'me@work.example.test' });
+    const allTo = new URL(all.res.headers.get('location')!);
+    expect(allTo.searchParams.get('scope')).toMatch(/mail\.google\.com.*drive\.readonly.*calendar\.readonly/);
+    expect(allTo.searchParams.get('redirect_uri')).toBe('https://app.example.test/settings/connect/oauth/callback');
+    expect((await go('/settings/connect/oauth/callback?code=x&state=forged')).res.status).toBe(400);
+    const start = await go('/settings/workplace/oauth/start', { provider: 'google', username: 'me@work.example.test' });
+    expect(start.res.status).toBe(303);
+    const to = new URL(start.res.headers.get('location')!);
+    expect(to.searchParams.get('scope')).toContain('drive.readonly');
+    expect(to.searchParams.get('scope')).not.toContain('drive.file'); // saving was not ticked
+    expect(to.searchParams.get('redirect_uri')).toBe('https://app.example.test/settings/workplace/oauth/callback');
+    const cb = await go('/settings/workplace/oauth/callback?code=x&state=forged');
+    expect(cb.res.status).toBe(400);
+    expect(cb.text).toContain('not valid');
+
+    // an account that is already connected (the network is offline here, so the problem is shown in plain words)
+    const id = await open(o.actor.dal, o.actor.profileId, 'google_workspace', ['drive.readonly', 'calendar.readonly']);
+    await putCredentials(o.actor.dal, id, { kind: 'oauth', access_token: 'SECRET-ACCESS', refresh_token: 'SECRET-REFRESH', expires_at: Date.now() + 3_600_000 });
+    await o.actor.dal.insert('workplace_accounts', { connection_id: id, auth: 'google', username: 'me@work.example.test', files: [{ id: 'F1', name: 'Price files', kind: 'folder' }] });
+    page = (await go('/settings')).text;
+    expect(page).toContain('me@work.example.test');
+    expect(page).toContain('Price files');
+    expect(page).toContain('Read only');
+    const inbox = (await go('/inbox')).text; // the day-one brief appears once something is connected
+    expect(inbox).toContain('What I have so far');
+    expect(inbox).toContain('Model use today');
+    const sync = await go(`/settings/workplace/${id}/sync`, {});
+    expect(sync.text).toContain('Offline mode is on');
+    const choose = await go(`/settings/workplace/${id}/choose`, {});
+    expect(choose.res.status).toBe(400);
+
+    expect((await go(`/settings/connections/${id}/revoke`, {})).res.status).toBe(303);
+    page = (await go('/settings')).text;
+    expect(page).toContain('Revoked');
+    expect(page).not.toContain(`/settings/workplace/${id}/sync`);
+    for (const t of [page, sync.text, choose.text, cb.text, start.text]) expect(t).not.toMatch(/SECRET-ACCESS|SECRET-REFRESH/);
+  } finally { server.close(); }
+});
