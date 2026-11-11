@@ -104,3 +104,15 @@ test('the live channel needs a signed-in person, and the pages carry the zones a
     expect(chat.text).not.toMatch(/\{"|undefined|\[object/);
   } finally { s.server.close(); }
 });
+
+test('the session cookie is SameSite=Lax, so coming back from Google\'s sign-in (a visit started by another site) is still signed in; a post from another site still carries no cookie', async () => {
+  const s = await boot();
+  try {
+    const base = `http://127.0.0.1:${(s.server.address() as AddressInfo).port}`;
+    const res = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ email: 'a@x.test', password: PW, code: totpNow(s.o.secret) }) });
+    const cookie = res.headers.getSetCookie().find((c) => c.startsWith('escal_session=') || /HttpOnly/.test(c))!;
+    expect(cookie).toMatch(/HttpOnly/);
+    expect(cookie).toMatch(/SameSite=Lax/);
+    expect(cookie).not.toMatch(/SameSite=Strict/);
+  } finally { s.server.close(); }
+});

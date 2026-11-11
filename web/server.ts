@@ -156,7 +156,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
       const f = await form(req);
       try {
         const token = await login(db, f.get('email') ?? '', f.get('password') ?? '', f.get('code') || undefined);
-        return redirect(res, '/inbox', { 'set-cookie': `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict${secure}` });
+        return redirect(res, '/inbox', { 'set-cookie': `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${secure}` });
       } catch { return send(res, 401, loginPage(c, true)); }
     }
 
@@ -178,7 +178,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         const joined = await acceptInvite(db, code, { name: (f.get('name') ?? '').trim(), password: f.get('password') ?? '', consent: f.get('consent') === 'yes', language: lang });
         const [me] = await new TenantDal(db, joined.tenantId).find<{ email: string }>('profiles', { id: joined.profileId });
         const token = await login(db, me.email, f.get('password') ?? '');
-        return redirect(res, '/inbox', { 'set-cookie': `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict${secure}` });
+        return redirect(res, '/inbox', { 'set-cookie': `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${secure}` });
       } catch (e) {
         if (!(e instanceof AccountError)) throw e;
         return send(res, 400, joinPage(c, code, t(lang, 'join.invalid')));
@@ -205,7 +205,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         return send(res, 200, inboxPage(c, await inbox(a), note, { ...(await extras(a)), all: url.searchParams.get('all') === '1', at: Number(url.searchParams.get('at')) || 0 }), setLang);
       }
       if (post && url.pathname === '/chat/transcribe') {
-        // Voice input: a recording in, the words out (JSON). The cookie is SameSite=Strict and only an audio content type is accepted, so another site cannot post here.
+        // Voice input: a recording in, the words out (JSON). The cookie is SameSite=Lax (not sent on a post from another site) and only an audio content type is accepted, so another site cannot post here.
         const json = (status: number, body: object) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
         try {
           const chunks: Buffer[] = []; let size = 0;
