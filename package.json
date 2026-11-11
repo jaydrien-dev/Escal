@@ -6,6 +6,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "start": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings ops/start.ts",
     "demo": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings web/demo.ts",
     "doctor": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings ops/doctor.ts",
     "drill": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings ops/rollback-drill.ts",

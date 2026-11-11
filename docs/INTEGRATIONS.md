@@ -19,6 +19,17 @@ Console screens change. The names below are the ones Google, Microsoft and Twili
 | `CREDENTIAL_KEY` | Seals every stored login and two-step secret | `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Save a copy in a password manager. If it is lost, stored logins cannot be read and must be reconnected. |
 | `DATABASE_URL`, `STORAGE_ROOT` | The database and where original files are kept | A managed Postgres (any provider) and a disk that survives restarts. Turn on backups for both before real data (open items A21, A22). |
 
+**Starting on your own computer first (localhost).** Put `OAUTH_REDIRECT_BASE_URL=http://localhost:3000` in `.env` (Google and Microsoft both accept `http` for localhost only). Then run the real app with a database that is kept between runs:
+1. In `.env` add, once: `FIRST_ADMIN_EMAIL=you@example.com`, `FIRST_ADMIN_PASSWORD=<12 or more characters>`, `ORG_NAME=My business`.
+2. `npm start`. It prints a two-step sign-in secret once: add it to an authenticator app. Then delete `FIRST_ADMIN_PASSWORD` from `.env`.
+3. Open `http://localhost:3000`, sign in with the email, the password and the 6-digit code.
+Your data is in `./data` and your files in `./storage` (both ignored by git); stopping and starting again keeps them. `npm run demo` is the throwaway version with sample data. The `DATABASE_URL` line in `.env` is not read by anything yet (a hosted Postgres is a later step).
+
+**How to register the redirect addresses** (the same three, with `http://localhost:3000` as the base):
+- **Google:** Cloud Console > APIs & Services > Credentials > click your OAuth client name > **Authorised redirect URIs** > **+ Add URI**, three times > **Save**. Leave "Authorised JavaScript origins" empty. It can take a few minutes to apply.
+- **Microsoft:** Entra > App registrations > your app > **Authentication** > **Add a platform > Web**, enter the first address > Configure; then **Add URI** twice for the others > **Save**. Do not tick the implicit-grant boxes.
+- They must match character for character: no trailing slash, `http` not `https`, `localhost` not `127.0.0.1`.
+
 **The three redirect addresses.** Every sign-in below needs these registered exactly, with Google and with Microsoft (replace the base):
 ```
 https://app.yourdomain.com/settings/connect/oauth/callback      one sign-in for mail, files and calendar
