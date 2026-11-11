@@ -25,7 +25,7 @@ export function checkEnv(e: Env): Line[] {
   if (!base) add('Public address', 'todo', 'OAUTH_REDIRECT_BASE_URL is empty. It is the address people open, for example https://app.yourdomain.com (no path, no trailing slash).');
   else if (!/^https:\/\/[^/\s]+$/.test(base) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base)) add('Public address', 'bad', 'OAUTH_REDIRECT_BASE_URL must be https://your.domain with no path (http only for localhost).');
   else {
-    add('Public address', 'ok', `OAUTH_REDIRECT_BASE_URL is ${base}. Register these three redirect URIs, exactly, with Google and with Microsoft: ${['/settings/connect/oauth/callback', '/settings/mailboxes/oauth/callback', '/settings/workplace/oauth/callback'].map((p) => base + p).join('  ')}`);
+    add('Public address', 'ok', `OAUTH_REDIRECT_BASE_URL is ${base}. Register these three redirect URIs, exactly, with Google: ${['/settings/connect/oauth/callback', '/settings/mailboxes/oauth/callback', '/settings/workplace/oauth/callback'].map((p) => base + p).join('  ')}`);
   }
 
   // Google
@@ -35,12 +35,8 @@ export function checkEnv(e: Env): Line[] {
   else if (!/^GOCSPX-/.test(gsec)) add('Google', 'bad', 'GOOGLE_CLIENT_SECRET should start with GOCSPX-. Copy it from the same OAuth client.');
   else add('Google', 'ok', 'Google client id and secret look right. In Google Cloud also enable the Google Drive API and the Google Calendar API, and keep the consent screen on a neutral app name.');
 
-  // Microsoft
-  const mid = (e.MICROSOFT_CLIENT_ID ?? '').trim(), msec = (e.MICROSOFT_CLIENT_SECRET ?? '').trim();
-  if (!mid && !msec) add('Microsoft', 'todo', 'No Microsoft sign-in yet (MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET). Without it people use an app password instead.');
-  else if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mid)) add('Microsoft', 'bad', 'MICROSOFT_CLIENT_ID should be a GUID: the "Application (client) ID" on the app registration overview.');
-  else if (!msec || /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(msec)) add('Microsoft', 'bad', 'MICROSOFT_CLIENT_SECRET must be the secret VALUE (shown once when created), not the secret ID (a GUID).');
-  else add('Microsoft', 'ok', 'Microsoft client id and secret look right. Remember the secret expires (24 months at most): put the date in a calendar.');
+  // Microsoft: a future addition (switched off, SIGN_IN_PROVIDERS in config/asks.ts)
+  add('Microsoft', 'later', 'Switched off for now. It is built and tested; docs/INTEGRATIONS.md, "Future additions", has the steps for when you want it.');
 
   // models
   if (!has(e, 'OPENROUTER_API_KEY')) add('Language model', 'todo', 'OPENROUTER_API_KEY is empty.');

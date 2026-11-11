@@ -34,6 +34,10 @@ test('Settings: files and calendar section connects, shows what is picked, reads
 
     expect(page).toContain('Connect your mail, files and calendar');
     expect(page).toContain('action="/settings/connect/oauth/start"');
+    process.env.MICROSOFT_CLIENT_ID = 'mid'; process.env.MICROSOFT_CLIENT_SECRET = 'ms'; // set, but Microsoft is switched off for now
+    expect((await go('/settings')).text).not.toContain('Connect with Microsoft');
+    for (const path of ['/settings/connect/oauth/start', '/settings/mailboxes/oauth/start', '/settings/workplace/oauth/start']) expect((await go(path, { provider: 'microsoft', username: 'me@work.example.test' })).res.status, path).toBe(400);
+    delete process.env.MICROSOFT_CLIENT_ID; delete process.env.MICROSOFT_CLIENT_SECRET;
     const all = await go('/settings/connect/oauth/start', { provider: 'google', username: 'me@work.example.test' });
     const allTo = new URL(all.res.headers.get('location')!);
     expect(allTo.searchParams.get('scope')).toMatch(/mail\.google\.com.*drive\.readonly.*calendar\.readonly/);

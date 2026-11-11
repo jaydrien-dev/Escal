@@ -20,6 +20,7 @@ import { listConnections, revoke } from '../integrations/integrations.ts';
 import { availableFolders, connectMailbox, finishMailboxOAuth, listMailboxes, pullMailbox, pullOlder, setFolders, setSentFolders, type MailDeps } from '../integrations/mailbox.ts';
 import { browse, finishConnectOAuth, startConnectOAuth, finishWorkplaceOAuth, listWorkplace, pickById, setPicks, startWorkplaceOAuth, syncAccount, type FilesDeps } from '../integrations/files.ts';
 import { isOAuthProvider, startOAuth } from '../integrations/oauth.ts';
+import { SIGN_IN_PROVIDERS } from '../config/asks.ts';
 import { addSite, listSites, removeSite, setOpenWeb } from '../integrations/webpage.ts';
 import { pendingRouter } from '../ingestion/pipeline.ts';
 import type { Storage } from '../extraction/extract.ts';
@@ -170,7 +171,7 @@ async function settingsView(a: Actor, mfaSecret?: string, choosing?: { id: strin
     mailboxes: await listMailboxes(a.dal), choosing, workplace: await listWorkplace(a.dal), picking,
     openWeb: (((await getOrganisation(a))?.settings ?? {}) as { open_web?: boolean }).open_web === true,
     sites: (await listSites(a)).map((x) => ({ id: x.id, host: x.host, needs_person: x.needs_person, last_read_at: x.last_read_at, last_error: x.last_error })),
-    oauthReady: (['google', 'microsoft'] as const).filter((p) => process.env[`${p.toUpperCase()}_CLIENT_ID`] && process.env[`${p.toUpperCase()}_CLIENT_SECRET`] && process.env.OAUTH_REDIRECT_BASE_URL),
+    oauthReady: SIGN_IN_PROVIDERS.filter((p) => process.env[`${p.toUpperCase()}_CLIENT_ID`] && process.env[`${p.toUpperCase()}_CLIENT_SECRET`] && process.env.OAUTH_REDIRECT_BASE_URL),
   };
 }
 
@@ -381,7 +382,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     if (p === '/settings/connect/oauth/start') {
       try {
         const f = await r.form(), provider = f.get('provider') ?? '';
-        if (!isOAuthProvider(provider)) throw new AccountError(t(c.lang, 'mail.noOauth'));
+        if (!isOAuthProvider(provider) || !SIGN_IN_PROVIDERS.includes(provider)) throw new AccountError(t(c.lang, 'mail.noOauth'));
         return { to: await startConnectOAuth(a, provider, (f.get('username') ?? '').trim()) };
       } catch (e) { if (e instanceof AccountError) return page('settings', { error: e.message }, 400); throw e; }
     }
@@ -398,7 +399,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
         }
         if (p === '/settings/mailboxes/oauth/start') {
           const f = await r.form(), provider = f.get('provider') ?? '';
-          if (!isOAuthProvider(provider)) throw new AccountError(t(c.lang, 'mail.noOauth'));
+          if (!isOAuthProvider(provider) || !SIGN_IN_PROVIDERS.includes(provider)) throw new AccountError(t(c.lang, 'mail.noOauth'));
           return { to: await startOAuth(a, provider, (f.get('username') ?? '').trim()) };
         }
         m = p.match(new RegExp(`^/settings/mailboxes/(${UUID})/(folders/load|folders/save|pull|older)$`));
@@ -423,7 +424,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
         };
         if (p === '/settings/workplace/oauth/start') {
           const f = await r.form(), provider = f.get('provider') ?? '';
-          if (!isOAuthProvider(provider)) throw new AccountError(t(c.lang, 'mail.noOauth'));
+          if (!isOAuthProvider(provider) || !SIGN_IN_PROVIDERS.includes(provider)) throw new AccountError(t(c.lang, 'mail.noOauth'));
           return { to: await startWorkplaceOAuth(a, provider, (f.get('username') ?? '').trim(), f.get('write') === '1') };
         }
         m = p.match(new RegExp(`^/settings/workplace/(${UUID})/(choose|picks|add|sync)$`));

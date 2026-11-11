@@ -103,3 +103,7 @@ export const KEEP_RECENT_MESSAGES = 6;
 export const UTC_OFFSET_HOURS = 8;
 export const WORKDAY_START_HOUR = 9;
 export const WORKDAY_END_HOUR = 18;
+
+// Which sign-in options are offered (founder, 11 Nov 2026: Microsoft is a future addition). Microsoft 365 is built and tested, and switched off here: no
+// button, and its sign-in routes refuse. Add 'microsoft' to turn it back on (its app registration steps are in docs/INTEGRATIONS.md, "Future additions").
+export const SIGN_IN_PROVIDERS: readonly string[] = ['google'];

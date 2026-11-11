@@ -19,7 +19,7 @@ Console screens change. The names below are the ones Google, Microsoft and Twili
 | `CREDENTIAL_KEY` | Seals every stored login and two-step secret | `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Save a copy in a password manager. If it is lost, stored logins cannot be read and must be reconnected. |
 | `DATABASE_URL`, `STORAGE_ROOT` | The database and where original files are kept | A managed Postgres (any provider) and a disk that survives restarts. Turn on backups for both before real data (open items A21, A22). |
 
-**Starting on your own computer first (localhost).** Put `OAUTH_REDIRECT_BASE_URL=http://localhost:3000` in `.env` (Google and Microsoft both accept `http` for localhost only). Then run the real app with a database that is kept between runs:
+**Starting on your own computer first (localhost).** Put `OAUTH_REDIRECT_BASE_URL=http://localhost:3000` in `.env` (Google accepts `http` for localhost only). Then run the real app with a database that is kept between runs:
 1. In `.env` add, once: `FIRST_ADMIN_EMAIL=you@example.com`, `FIRST_ADMIN_PASSWORD=<12 or more characters>`, `ORG_NAME=My business`.
 2. `npm start`. It prints a two-step sign-in secret once: add it to an authenticator app. Then delete `FIRST_ADMIN_PASSWORD` from `.env`.
 3. Open `http://localhost:3000`, sign in with the email, the password and the 6-digit code.
@@ -27,10 +27,10 @@ Your data is in `./data` and your files in `./storage` (both ignored by git); st
 
 **How to register the redirect addresses** (the same three, with `http://localhost:3000` as the base):
 - **Google:** Cloud Console > APIs & Services > Credentials > click your OAuth client name > **Authorised redirect URIs** > **+ Add URI**, three times > **Save**. Leave "Authorised JavaScript origins" empty. It can take a few minutes to apply.
-- **Microsoft:** Entra > App registrations > your app > **Authentication** > **Add a platform > Web**, enter the first address > Configure; then **Add URI** twice for the others > **Save**. Do not tick the implicit-grant boxes.
+- **Microsoft** (future, see section 8): Authentication > Add a platform > Web, then Add URI for the other two; no implicit-grant boxes.
 - They must match character for character: no trailing slash, `http` not `https`, `localhost` not `127.0.0.1`.
 
-**The three redirect addresses.** Every sign-in below needs these registered exactly, with Google and with Microsoft (replace the base):
+**The three redirect addresses.** Every sign-in below needs these registered exactly, with Google (replace the base):
 ```
 https://app.yourdomain.com/settings/connect/oauth/callback      one sign-in for mail, files and calendar
 https://app.yourdomain.com/settings/mailboxes/oauth/callback    mail only
@@ -67,7 +67,36 @@ Test: connect your own Gmail in Settings > "Connect your mail, files and calenda
 
 ---
 
-## 2. Microsoft (mail, OneDrive and SharePoint files, Calendar)  ->  `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`
+## 2. The language model  ->  `OPENROUTER_API_KEY`, `LLM_MODEL`, `LLM_EFFORT`
+1. `openrouter.ai` > sign in > **Keys > Create key**. **Set a credit limit on the key** (a runaway loop then cannot spend more).
+2. **Credits**: add credit. At the last check about $0.8 was left; with chat on high effort that is a few days of real use.
+3. `.env`: `OPENROUTER_API_KEY=sk-or-...`, `LLM_MODEL=anthropic/claude-haiku-5.5`, `LLM_EFFORT=high`.
+
+## 3. Jev (decisions)  ->  `TYPESAFE_API_KEY`
+Create the key in your TypeSafe account (Jev). Without it the platform stops and asks a person for every routing and risk decision, by design. `JEV_BASE_URL` stays unset unless you self-host.
+
+## 4. Email out (daily digest, invitations, sending to clients)  ->  `SMTP_*`
+Use a transactional mail service (Amazon SES, Postmark, Mailgun, Brevo or similar), not a personal Gmail.
+1. Create an account and **add your sending domain**; the service gives you DNS records to add (SPF, DKIM, and add a DMARC record). Wait until it shows "verified".
+2. Create an SMTP user. Note host, port (587 with `SMTP_SECURE=false`, or 465 with `true`), user and password.
+3. `.env`: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (an address on the verified domain, for example `Business Assistant <hello@yourdomain.com>`), `PUBLIC_BASE_URL`.
+4. Sending to clients also needs an admin to switch on "third-party send" in Settings (off by default).
+
+## 5. Voice input (microphone)  ->  `STT_API_KEY`
+Default provider is Groq: `console.groq.com` > API keys > create. Any OpenAI-compatible speech-to-text service works with `STT_BASE_URL` and `STT_MODEL`. Check the provider's data terms before real data.
+
+## 6. Forwarding address (optional)  ->  `INBOUND_EMAIL_ADDRESS`
+A mailbox that receives forwarded mail, for example a Gmail account you own. Each organisation gets a private plus-address on it. Connect that mailbox like any other (section 1 or 2).
+
+## 7. Support address  ->  `SUPPORT_EMAIL`
+A real inbox someone reads within a day; it is shown in the footer.
+
+---
+
+## 8. Future additions (not switched on), and what each will need
+
+**Microsoft 365** (mail, OneDrive and SharePoint files, Calendar)  ->  `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`. Built and tested but **switched off** (founder, 11 Nov 2026): no button, the routes refuse. To turn it on, add `'microsoft'` to `SIGN_IN_PROVIDERS` in `config/asks.ts`, then follow these steps.
+
 
 1. Go to `entra.microsoft.com` (Microsoft Entra admin centre) > **Identity > Applications > App registrations > New registration**.
 2. Name: neutral. **Supported account types: "Accounts in any organizational directory and personal Microsoft accounts"** (the platform uses the `common` endpoint, so it must be this one).
@@ -84,36 +113,6 @@ What to expect for customers:
 - **Publisher verification** (Entra > the app > Branding & properties > "Publisher domain" and "Add MPN ID"): not required to start, but without it company users see an "unverified" banner and some companies block the app entirely. It needs a free Microsoft Partner Network account and a verified domain. I did not find an official page that spells out the current steps, so follow the Entra "Publisher verification" blade.
 
 Test: connect a personal Outlook account first, then a work one.
-
----
-
-## 3. The language model  ->  `OPENROUTER_API_KEY`, `LLM_MODEL`, `LLM_EFFORT`
-1. `openrouter.ai` > sign in > **Keys > Create key**. **Set a credit limit on the key** (a runaway loop then cannot spend more).
-2. **Credits**: add credit. At the last check about $0.8 was left; with chat on high effort that is a few days of real use.
-3. `.env`: `OPENROUTER_API_KEY=sk-or-...`, `LLM_MODEL=anthropic/claude-haiku-5.5`, `LLM_EFFORT=high`.
-
-## 4. Jev (decisions)  ->  `TYPESAFE_API_KEY`
-Create the key in your TypeSafe account (Jev). Without it the platform stops and asks a person for every routing and risk decision, by design. `JEV_BASE_URL` stays unset unless you self-host.
-
-## 5. Email out (daily digest, invitations, sending to clients)  ->  `SMTP_*`
-Use a transactional mail service (Amazon SES, Postmark, Mailgun, Brevo or similar), not a personal Gmail.
-1. Create an account and **add your sending domain**; the service gives you DNS records to add (SPF, DKIM, and add a DMARC record). Wait until it shows "verified".
-2. Create an SMTP user. Note host, port (587 with `SMTP_SECURE=false`, or 465 with `true`), user and password.
-3. `.env`: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (an address on the verified domain, for example `Business Assistant <hello@yourdomain.com>`), `PUBLIC_BASE_URL`.
-4. Sending to clients also needs an admin to switch on "third-party send" in Settings (off by default).
-
-## 6. Voice input (microphone)  ->  `STT_API_KEY`
-Default provider is Groq: `console.groq.com` > API keys > create. Any OpenAI-compatible speech-to-text service works with `STT_BASE_URL` and `STT_MODEL`. Check the provider's data terms before real data.
-
-## 7. Forwarding address (optional)  ->  `INBOUND_EMAIL_ADDRESS`
-A mailbox that receives forwarded mail, for example a Gmail account you own. Each organisation gets a private plus-address on it. Connect that mailbox like any other (section 1 or 2).
-
-## 8. Support address  ->  `SUPPORT_EMAIL`
-A real inbox someone reads within a day; it is shown in the footer.
-
----
-
-## 9. Not built yet, and what each will need
 
 **WhatsApp through Twilio** (on hold; provider confirmed). Twilio's own onboarding ([guided onboarding](https://www.twilio.com/docs/whatsapp/guided-onboarding), [key concepts](https://www.twilio.com/docs/whatsapp/key-concepts)):
 1. Twilio account; keep the **Account SID** and **Auth Token** (will be `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`).
@@ -133,9 +132,8 @@ Cost: each message is billed, so it must show in the spend line.
 ---
 
 ## The order I would do it in
-1. Domain, https, database, storage, `CREDENTIAL_KEY`, `OAUTH_REDIRECT_BASE_URL` (section 0). Run `npm run doctor`.
-2. Google app in Testing with yourself and one pilot as test users (section 1). Connect your own Gmail. Start the Google verification paperwork now: it is the slowest thing on this page.
-3. Microsoft app (section 2). Connect a personal account.
-4. SMTP (section 5), then voice (section 6).
-5. Credit and a cap on OpenRouter (section 3).
-6. Meta Business Verification for WhatsApp (section 9) in the background, since it takes the longest.
+1. Run `npm start` on localhost (section 0). Run `npm run doctor`.
+2. Google app in Testing with yourself and one pilot as test users (section 1). Connect your own Gmail. Start the Google verification paperwork when you have a domain: it is the slowest thing on this page.
+3. Credit and a cap on OpenRouter (section 2).
+4. SMTP (section 4), then voice (section 5).
+5. Meta Business Verification for WhatsApp (section 8) in the background, since it takes the longest.
