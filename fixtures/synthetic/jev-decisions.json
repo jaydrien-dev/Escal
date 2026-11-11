@@ -729,5 +729,55 @@
       "other",
       "Q3 report: revenue grew 12 percent, margins held at 18 percent."
     ]
+  ],
+  "client_mail": [
+    [
+      "client",
+      "{\"sender\": \"mei@northwind.example.test\", \"subject\": \"Quote for WIDGET-A\", \"text\": \"Hello, we are looking for 300 units of WIDGET-A for delivery in December. Could you please send us a quote? Thank you, Mei Ling, Northwind Traders\"}"
+    ],
+    [
+      "client",
+      "{\"sender\": \"mei@northwind.example.test\", \"subject\": \"Delivery of our order\", \"text\": \"Hi, when will our order of WIDGET-A arrive? We need to plan our warehouse. Also, can you confirm the payment terms? Regards, Mei Ling\"}"
+    ],
+    [
+      "client",
+      "{\"sender\": \"mei@northwind.example.test\", \"subject\": \"Re: Your quote\", \"text\": \"Thank you, we received the quote. We will come back to you next week. Mei Ling\"}"
+    ],
+    [
+      "client",
+      "{\"sender\": \"buyer@harbor.example.test\", \"subject\": \"Invoice question\", \"text\": \"Hello, the invoice you sent has a different quantity from our order. Can you check it?\"}"
+    ],
+    [
+      "client",
+      "{\"sender\": \"ann@orchid.example.test\", \"subject\": \"Need prices for 500 pieces\", \"text\": \"Dear team, please let me know your best price for 500 pieces of item B and the delivery time.\"}"
+    ],
+    [
+      "client",
+      "{\"sender\": \"lee@delta.example.test\", \"subject\": \"Order change\", \"text\": \"Please change our order 4471 from 200 to 250 units, same delivery date.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"news@shop.example.test\", \"subject\": \"Weekly newsletter: 20% off\", \"text\": \"This week only: 20% off everything in our store. Unsubscribe at any time.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"noreply@bank.example.test\", \"subject\": \"Your statement is ready\", \"text\": \"Your monthly statement is now available. Log in to view it.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"prices@supplier-agent.example.test\", \"subject\": \"Weekly supplier prices, 2026-11-02\", \"text\": \"Hi team, prices per unit valid 2026-11-02 to 2026-11-15: Supplier Alpha WIDGET-A 4.20 USD\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"orders@supplier-agent.example.test\", \"subject\": \"Order confirmation OR-77120\", \"text\": \"We confirm your purchase order OR-77120 for 500 units at 4.35 USD each.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"team@buyer.example.test\", \"subject\": \"Lunch on Friday?\", \"text\": \"Anyone up for lunch on Friday at noon? Let me know.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"hr@buyer.example.test\", \"subject\": \"Leave policy update\", \"text\": \"Please read the updated leave policy attached.\"}"
+    ]
   ]
 }

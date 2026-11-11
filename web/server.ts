@@ -242,7 +242,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         return void res.end(x.json);
       }
       if (!post && url.pathname !== '/inbox') c.waiting = await waiting(a);
-      if (['chat', 'business', 'memory', 'operations', 'settings'].includes(tab) || /^(chat|business|memory|operations|settings)\//.test(url.pathname.slice(1))) {
+      if (['chat', 'business', 'memory', 'operations', 'settings'].includes(tab) || /^(chat|business|memory|operations|settings|jobs)\//.test(url.pathname.slice(1))) {
         const r = await tabRoute({ a, c, url, post, req, form: () => form(req), deps, storage });
         if (r) return 'to' in r ? redirect(res, r.to) : send(res, r.status, r.html, pageHeaders(r.html, setLang));
       }

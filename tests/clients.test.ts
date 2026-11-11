@@ -328,6 +328,7 @@ test('mail from a client opens a session everyone on the team can see; more mail
   const msgs = await messages(employee, list[0].id);
   expect(msgs[0].content).toContain('New email from Ann Lee <ann@client.test>');
   expect(msgs[0].content).toContain('Subject: Quote please');
+  expect(msgs[0].content).toContain('(The original is stored as a source document');
   // a second mail from the same address joins the same session, and needs no decision at all
   expect(await intakeClientMail(dal, jevDown, { ...mail, sender: 'ANN@client.test', subject: 'Re: Quote please' })).toBe('joined');
   expect((await messages(employee, list[0].id)).length).toBe(2);
@@ -654,4 +655,24 @@ test('every helper is told the live stage list and where this client is; changin
   expect(seen[1]).toContain('who is at "Quoted"');
   expect(seen[1]).toContain('the next is "Shipped"');
   expect(seen[1]).toContain('Ask at most one question'); // the shared reasoning brief
+});
+
+test('Jev is given the words of the mail, not only the subject, when it decides whether the sender is a client', async () => {
+  const { admin } = await setup();
+  const seen: Record<string, unknown>[] = [];
+  const jev: Jev = allowPrivacy({ threshold: 0.7, client: { async call(state) { seen.push(state as Record<string, unknown>); return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: 'client', confidence: 0.95 } } }; } } });
+  await intakeClientMail(admin.dal, jev, { documentId: randomUUID(), own: [], sender: 'mei@northwind.example.test', subject: 'Quote for WIDGET-A', text: 'Hello, please send us a quote for 300 units.' });
+  const state = seen.find((s) => s.sender === 'mei@northwind.example.test')!;
+  expect(state).toMatchObject({ subject: 'Quote for WIDGET-A', text: 'Hello, please send us a quote for 300 units.' });
+});
+
+test('the chat shows what the client wrote, not only that mail arrived', async () => {
+  const { admin, employee } = await setup();
+  const jev: Jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: 'client', confidence: 0.95 } } }; } } });
+  await intakeClientMail(admin.dal, jev, { documentId: randomUUID(), own: [], sender: 'mei@northwind.example.test', senderName: 'Mei Ling', subject: 'Delivery of our order', text: 'Hi,\n\nWhen will our order of WIDGET-A arrive?\nAlso, can you confirm the payment terms?\n\nRegards,\nMei Ling' });
+  const [th] = await sessions(employee);
+  const first = (await messages(employee, th.id))[0].content;
+  expect(first).toContain('New email from Mei Ling <mei@northwind.example.test>');
+  expect(first).toContain('When will our order of WIDGET-A arrive?');
+  expect(first).toContain('can you confirm the payment terms?');
 });

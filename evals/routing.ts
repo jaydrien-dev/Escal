@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAIL_NEEDS } from '../chat/intake.ts';
+import { CLIENT_MAIL, MAIL_NEEDS } from '../chat/intake.ts';
 import { TRANSCRIPT } from '../agents/secretary.ts';
 import { FILE_RELEVANCE } from '../integrations/files.ts';
 import { ACTION_QUESTION, BUILDER_KIND, NEW_CLIENT_QUESTION, ROUTE_QUESTION } from '../chat/chat.ts';
@@ -25,6 +25,7 @@ const suites: Suite[] = [
   { name: 'client mail: what does it need from us', question: MAIL_NEEDS, state: (t) => ({ sender: 'buyer@client.example.test', subject: '', text: t }), examples: data.mail_needs as [string, string][] },
   { name: 'files: is this a business document', question: FILE_RELEVANCE, state: (t) => ({ name: t, type: 'application/octet-stream' }), examples: data.file_relevance as [string, string][] },
   { name: 'meetings: is this file a transcript', question: TRANSCRIPT, state: (t) => ({ filename: 'upload', start: t }), examples: data.transcript as [string, string][] },
+  { name: 'mail: is it from a client (with the words of the mail)', question: CLIENT_MAIL, state: (t) => JSON.parse(t), examples: data.client_mail as [string, string][] },
   { name: 'execution: who does a workflow step', question: EXECUTION_QUESTION, state: (t) => ({ step: t, type: 'lookup', connector: null }), examples: data.execution as [string, string][] },
   { name: 'privacy: may this go in memory', question: privacyQuestion([]), state: (t) => ({ type: 'fact', entity_key: 'supplier-a', field: 'note', value: t }), examples: data.privacy as [string, string][] },
 ];

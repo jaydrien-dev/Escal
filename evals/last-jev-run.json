@@ -1,5 +1,5 @@
 {
-  "at": "2026-11-10T16:20:18.877Z",
+  "at": "2026-11-11T05:08:23.681Z",
   "threshold": 0.7,
   "report": [
     {
@@ -11,13 +11,13 @@
       "sure": 55,
       "accuracyWhenSure": 0.9818181818181818,
       "unsureShare": 0.017857142857142905,
-      "ece": 0.02874999999999988,
+      "ece": 0.013928571428571377,
       "wrong": [
         {
           "text": "Can you check if the delivery order matches the quote?",
           "want": "builder",
           "got": "sales",
-          "confidence": 0.79
+          "confidence": 0.76
         }
       ]
     },
@@ -30,7 +30,7 @@
       "sure": 12,
       "accuracyWhenSure": 1,
       "unsureShare": 0,
-      "ece": 0.011666666666666714,
+      "ece": 0.015000000000000013,
       "wrong": []
     },
     {
@@ -42,7 +42,7 @@
       "sure": 19,
       "accuracyWhenSure": 1,
       "unsureShare": 0.050000000000000044,
-      "ece": 0.05900000000000005,
+      "ece": 0.049000000000000044,
       "wrong": []
     },
     {
@@ -51,10 +51,10 @@
       "answered": 12,
       "errors": 0,
       "accuracy": 1,
-      "sure": 10,
+      "sure": 11,
       "accuracyWhenSure": 1,
-      "unsureShare": 0.16666666666666663,
-      "ece": 0.07250000000000001,
+      "unsureShare": 0.08333333333333337,
+      "ece": 0.06999999999999999,
       "wrong": []
     },
     {
@@ -78,7 +78,7 @@
       "sure": 16,
       "accuracyWhenSure": 1,
       "unsureShare": 0,
-      "ece": 0.03249999999999986,
+      "ece": 0.03749999999999998,
       "wrong": []
     },
     {
@@ -94,15 +94,27 @@
       "wrong": []
     },
     {
+      "suite": "mail: is it from a client (with the words of the mail)",
+      "total": 12,
+      "answered": 12,
+      "errors": 0,
+      "accuracy": 1,
+      "sure": 12,
+      "accuracyWhenSure": 1,
+      "unsureShare": 0,
+      "ece": 0.021666666666666612,
+      "wrong": []
+    },
+    {
       "suite": "execution: who does a workflow step",
       "total": 18,
       "answered": 18,
       "errors": 0,
       "accuracy": 1,
-      "sure": 16,
+      "sure": 17,
       "accuracyWhenSure": 1,
-      "unsureShare": 0.11111111111111116,
-      "ece": 0.11111111111111108,
+      "unsureShare": 0.05555555555555558,
+      "ece": 0.10277777777777776,
       "wrong": []
     },
     {

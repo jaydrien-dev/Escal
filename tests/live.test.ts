@@ -159,3 +159,19 @@ test('on a computer, a visit by 127.0.0.1 is sent to the address registered with
     expect((await fetch(`http://127.0.0.1:${port}/login`, { redirect: 'manual' })).status).toBe(200);
   } finally { if (before === undefined) delete process.env.OAUTH_REDIRECT_BASE_URL; else process.env.OAUTH_REDIRECT_BASE_URL = before; s.server.close(); }
 });
+
+import { openJob } from '../chat/jobs.ts';
+test('a job opened for a client has a page: the link on the client page opens it (it was a 404 because the address was never routed)', async () => {
+  const s = await boot();
+  try {
+    const c = await createClient(s.o.actor, 'Acme', { email: 'a@acme.test' });
+    const job = await openJob(s.o.actor, (await s.o.actor.dal.find<{ client_id: string }>('chat_threads', { id: c.threadId }))[0].client_id, 'Re: Your quote');
+    const page = await s.go(`/jobs/${job.id}`);
+    expect(page.res.status).toBe(200);
+    expect(page.text).toContain('J-0001');
+    expect(page.text).toContain('Re: Your quote');
+    const client = await s.go(`/chat/t/${c.threadId}/client`);
+    expect(client.text).toContain(`href="/jobs/${job.id}"`); // the link the person clicks goes to a page that exists
+    expect((await s.go(`/jobs/${randomUUID()}`)).res.status).toBe(303); // an unknown job goes back to the chat, it does not break
+  } finally { s.server.close(); }
+});

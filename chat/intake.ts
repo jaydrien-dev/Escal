@@ -50,7 +50,8 @@ export async function intakeClientMail(dal: TenantDal, jev: Jev | undefined, m: 
   let opened = false;
   if (!client) {
     if (!jev) return 'left';
-    const d = await decide(a, jev, 'routing', CLIENT_MAIL, { sender, subject: m.subject ?? '' });
+    // The words of the mail go to Jev too: a subject alone ("Quote for WIDGET-A") cannot tell a client from a newsletter, and Jev rightly came back unsure.
+    const d = await decide(a, jev, 'routing', CLIENT_MAIL, { sender, subject: m.subject ?? '', text: (m.text ?? '').trim().slice(0, 1200) });
     if (!d.ok || d.label !== 'client') return 'left';
     const made = await createClient(a, m.senderName?.trim() || nice(sender), { email: sender, everyone: true });
     client = { id: made.clientId, email: sender };
@@ -61,7 +62,7 @@ export async function intakeClientMail(dal: TenantDal, jev: Jev | undefined, m: 
   if (!threadId) return 'left';
   await dal.insert('chat_messages', {
     id: randomUUID(), role: 'user', author: null, thread_id: threadId, agent: null,
-    content: `New email from ${m.senderName?.trim() || sender} <${sender}>${m.subject ? `\nSubject: ${m.subject.slice(0, 200)}` : ''}\nThe original is stored as a source document (${m.documentId}); open it from Memory to read it.`,
+    content: `New email from ${m.senderName?.trim() || sender} <${sender}>${m.subject ? `\nSubject: ${m.subject.slice(0, 200)}` : ''}${m.text?.trim() ? `\n\n${m.text.trim().slice(0, 1500)}` : ''}\n\n(The original is stored as a source document (${m.documentId}); open it from Memory.)`,
   });
   await appendAudit(dal, { actor: 'system:mailbox', action: opened ? 'client.opened_from_email' : 'client.email_joined', entity: `counterparty:${client.id}`, source: `source_document:${m.documentId}`, after: { thread: threadId } });
   // The mail also finds its job (Session 13H): one open job per client, so it joins that job or starts one.
