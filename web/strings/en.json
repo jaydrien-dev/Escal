@@ -8,6 +8,7 @@
   "tab.settings": "Settings",
   "lang.label": "Language",
   "logout": "Sign out",
+  "login.resume": "Sign in to finish connecting. The connection carries on as soon as you do.",
   "login.title": "Sign in",
   "login.email": "Email",
   "login.password": "Password",

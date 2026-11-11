@@ -8,6 +8,7 @@
   "tab.settings": "TODO-TRANSLATE: Settings",
   "lang.label": "TODO-TRANSLATE: Language",
   "logout": "TODO-TRANSLATE: Sign out",
+  "login.resume": "TODO-TRANSLATE: Sign in to finish connecting. The connection carries on as soon as you do.",
   "login.title": "TODO-TRANSLATE: Sign in",
   "login.email": "TODO-TRANSLATE: Email",
   "login.password": "TODO-TRANSLATE: Password",

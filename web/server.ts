@@ -44,6 +44,13 @@ import { auditPage, errorPage, inboxPage, joinPage, linkDonePage, linkPage, logi
 // Server-rendered pages and plain forms: no client script, so nothing to ship but HTML and CSS.
 // Every request is authenticated against the database; the cookie is only the session token.
 const COOKIE = 'escal_session';
+// Where to go after signing in. Only a path inside Settings, never another site.
+const safeNext = (v: string | null | undefined): string | undefined => {
+  if (!v) return undefined;
+  const q = v.indexOf('?'), path = q < 0 ? v : v.slice(0, q), query = q < 0 ? '' : v.slice(q + 1);
+  // the path stays inside Settings; the query (Google's code and scope, which holds https:// and slashes) is plain characters only
+  return /^\/settings\/[A-Za-z0-9/_.-]*$/.test(path) && !path.includes('//') && /^[A-Za-z0-9_.~%:@&=+,/?-]*$/.test(query) ? v : undefined;
+};
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const HEADERS = {
   'content-type': 'text/html; charset=utf-8',
@@ -139,6 +146,13 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://x');
+    // On your own computer, "localhost" and "127.0.0.1" are two different sites to a browser, each with its own cookies. Google sends you back to the address
+    // registered with it, so everything is kept on that one address: a visit by the other name is sent to the registered one.
+    const base = process.env.OAUTH_REDIRECT_BASE_URL?.trim();
+    if (req.method === 'GET' && base && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base)) {
+      const asked = (req.headers.host ?? '').split(':')[0];
+      if ((asked === 'localhost' || asked === '127.0.0.1') && asked !== new URL(base).hostname) { res.writeHead(307, { location: base + (req.url ?? '/') }); return void res.end(); }
+    }
     const jar = cookies(req);
     const asked = url.searchParams.get('lang');
     const setLang: Record<string, string> = isLang(asked) ? { 'set-cookie': `lang=${asked}; Path=/; SameSite=Strict${secure}` } : {};
@@ -152,12 +166,12 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
     if (url.pathname === '/icon.svg') { res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' }); return void res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${colour('brand')}"/><path d="M18 33l9 9 19-20" fill="none" stroke="${colour('surface-0')}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>`); }
 
     if (url.pathname === '/login') {
-      if (!post) return send(res, 200, loginPage(c), setLang);
+      if (!post) return send(res, 200, loginPage(c, false, safeNext(url.searchParams.get('next'))), setLang);
       const f = await form(req);
       try {
         const token = await login(db, f.get('email') ?? '', f.get('password') ?? '', f.get('code') || undefined);
-        return redirect(res, '/inbox', { 'set-cookie': `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${secure}` });
-      } catch { return send(res, 401, loginPage(c, true)); }
+        return redirect(res, safeNext(f.get('next')) ?? '/inbox', { 'set-cookie': `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${secure}` });
+      } catch { return send(res, 401, loginPage(c, true, safeNext(f.get('next')))); }
     }
 
     const tap = url.pathname.match(/^\/t\/([A-Za-z0-9._-]+)$/);
@@ -186,7 +200,12 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
     }
 
     let a: Actor;
-    try { a = await authenticate(db, jar[COOKIE] ?? ''); } catch { return redirect(res, '/login'); }
+    try { a = await authenticate(db, jar[COOKIE] ?? ''); }
+    catch {
+      // Back from Google's consent screen with no session (the browser kept the cookie for another address, or the session ran out): sign in once and carry on.
+      if (!post && /^\/settings\//.test(url.pathname)) console.log(`A visit to ${url.pathname} arrived with no signed-in session, so it was sent to sign in first.`);
+      return redirect(res, !post && /^\/settings\//.test(url.pathname) ? `/login?next=${encodeURIComponent(url.pathname + url.search)}` : '/login');
+    }
     if (url.pathname === '/logout' && post) {
       await logout(a);
       return redirect(res, '/login', { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Max-Age=0` });

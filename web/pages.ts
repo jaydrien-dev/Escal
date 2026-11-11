@@ -39,9 +39,11 @@ export function page(c: Ctx, title: string, body: string, activeTab?: Tab): stri
     + `<footer><p>${esc(t(c.lang, 'lang.label'))}: ${langs}</p>${process.env.SUPPORT_EMAIL ? `<p>${esc(t(c.lang, 'help.line', { email: process.env.SUPPORT_EMAIL }))}</p>` : ''}${out}</footer></main></div></body></html>`;
 }
 
-export const loginPage = (c: Ctx, failed = false) => page(c, t(c.lang, 'login.title'),
-  `<h1>${esc(t(c.lang, 'login.title'))}</h1>${failed ? `<p class="banner error" role="alert">${esc(t(c.lang, 'login.error'))}</p>` : ''}`
-  + `<form method="post" action="/login"><p><label>${esc(t(c.lang, 'login.email'))}<input name="email" type="email" autocomplete="username" required></label></p>`
+// `next` is where to go after signing in: only ever a path inside Settings (the return from Google's consent screen), so a person who comes back from Google
+// without a session signs in once and the connection carries on instead of being lost.
+export const loginPage = (c: Ctx, failed = false, next?: string) => page(c, t(c.lang, 'login.title'),
+  `<h1>${esc(t(c.lang, 'login.title'))}</h1>${failed ? `<p class="banner error" role="alert">${esc(t(c.lang, 'login.error'))}</p>` : ''}${next ? `<p class="banner" role="status">${esc(t(c.lang, 'login.resume'))}</p>` : ''}`
+  + `<form method="post" action="/login">${next ? `<input type="hidden" name="next" value="${esc(next)}">` : ''}<p><label>${esc(t(c.lang, 'login.email'))}<input name="email" type="email" autocomplete="username" required></label></p>`
   + `<p><label>${esc(t(c.lang, 'login.password'))}<input name="password" type="password" autocomplete="current-password" required></label></p>`
   + `<p><label>${esc(t(c.lang, 'login.code'))}<input name="code" inputmode="numeric" autocomplete="one-time-code"></label></p>`
   + `<button class="primary">${esc(t(c.lang, 'login.submit'))}</button></form>`);

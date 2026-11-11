@@ -116,3 +116,46 @@ test('the session cookie is SameSite=Lax, so coming back from Google\'s sign-in 
     expect(cookie).not.toMatch(/SameSite=Strict/);
   } finally { s.server.close(); }
 });
+
+test('coming back from Google with no session sends the person to sign in and then carries on to the same address; nothing else is ever a place to go after signing in', async () => {
+  const s = await boot();
+  try {
+    const base = `http://127.0.0.1:${(s.server.address() as AddressInfo).port}`;
+    const back = '/settings/connect/oauth/callback?state=abc123&code=4/0AbCdEf-gh_ij&scope=email%20https://www.googleapis.com/auth/drive.readonly%20https://mail.google.com/&authuser=0&prompt=consent';
+    const anon = await fetch(base + back, { redirect: 'manual' }); // no cookie at all: what Strict cookies did to the return from Google
+    expect(anon.status).toBe(303);
+    const to = anon.headers.get('location')!;
+    expect(to).toBe(`/login?next=${encodeURIComponent(back)}`);
+    const page = await (await fetch(base + to)).text();
+    expect(page).toContain('Sign in to finish connecting');
+    expect(page).toContain('name="next"');
+    // signing in goes straight on to the callback, with the code and state intact
+    const signedIn = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ email: 'a@x.test', password: PW, code: totpNow(s.o.secret), next: back }) });
+    expect(signedIn.headers.get('location')).toBe(back);
+    // a wrong password keeps the destination
+    const wrong = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ email: 'a@x.test', password: 'wrong wrong wrong', next: back }) });
+    expect(wrong.status).toBe(401);
+    expect(await wrong.text()).toContain('name="next"');
+    // only a place inside Settings is accepted
+    for (const bad of ['https://evil.test/', '//evil.test', '/inbox', '/settings//evil.test', '/settings/x?a=<script>', '/settings/x\r\nset-cookie: a=b', '/settings/x?return=https://evil.test"onmouseover=']) {
+      const r = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ email: 'a@x.test', password: PW, code: totpNow(s.o.secret), next: bad }) });
+      expect(r.headers.get('location'), bad).toBe('/inbox');
+    }
+    // a post, or a page outside Settings, goes to plain sign-in
+    expect((await fetch(`${base}/inbox`, { redirect: 'manual' })).headers.get('location')).toBe('/login');
+  } finally { s.server.close(); }
+});
+
+test('on a computer, a visit by 127.0.0.1 is sent to the address registered with Google (localhost), because a browser keeps separate cookies for each name', async () => {
+  const s = await boot();
+  const before = process.env.OAUTH_REDIRECT_BASE_URL;
+  try {
+    const port = (s.server.address() as AddressInfo).port;
+    process.env.OAUTH_REDIRECT_BASE_URL = `http://localhost:${port}`;
+    const r = await fetch(`http://127.0.0.1:${port}/settings?x=1`, { redirect: 'manual' });
+    expect(r.status).toBe(307);
+    expect(r.headers.get('location')).toBe(`http://localhost:${port}/settings?x=1`);
+    process.env.OAUTH_REDIRECT_BASE_URL = 'https://app.example.test'; // a real address behind a proxy is never rewritten
+    expect((await fetch(`http://127.0.0.1:${port}/login`, { redirect: 'manual' })).status).toBe(200);
+  } finally { if (before === undefined) delete process.env.OAUTH_REDIRECT_BASE_URL; else process.env.OAUTH_REDIRECT_BASE_URL = before; s.server.close(); }
+});

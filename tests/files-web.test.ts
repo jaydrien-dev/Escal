@@ -78,3 +78,43 @@ test('Settings: files and calendar section connects, shows what is picked, reads
     for (const t of [page, sync.text, choose.text, cb.text, start.text]) expect(t).not.toMatch(/SECRET-ACCESS|SECRET-REFRESH/);
   } finally { server.close(); }
 });
+
+// The whole return trip through the real web server, with a stand-in for Google's token service: start, come back from Google signed in, and both connections exist.
+import { createServer } from 'node:http';
+import { listMailboxes } from '../integrations/mailbox.ts';
+import { listWorkplace } from '../integrations/files.ts';
+
+test('Connect with Google, end to end: the redirect to Google carries the right scopes, the return makes the mailbox and the files account, and the page says so', async () => {
+  const fake = createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ access_token: 'ACCESS-XYZ', refresh_token: 'REFRESH-XYZ', expires_in: 3600 })); }); });
+  await new Promise<void>((ok) => fake.listen(0, '127.0.0.1', ok));
+  const fakePort = (fake.address() as AddressInfo).port;
+  const saved2 = { t: process.env.GOOGLE_TOKEN_URL, h: process.env.NET_ALLOW_HOSTS };
+  process.env.GOOGLE_TOKEN_URL = `http://127.0.0.1:${fakePort}/token`; process.env.NET_ALLOW_HOSTS = '127.0.0.1';
+  const db = await appDb();
+  const o = await org(db);
+  const jev: Jev = { threshold: 0.7, client: { call: async () => { throw new Error('down'); } } };
+  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => '' } });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const jar: Record<string, string> = {};
+  const go = async (path: string, body?: Record<string, string>) => {
+    const res = await fetch(base + path, { method: body ? 'POST' : 'GET', redirect: 'manual', body: body && new URLSearchParams(body), headers: { cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ') } });
+    for (const c of res.headers.getSetCookie()) { const [kv] = c.split(';'); const i = kv.indexOf('='); jar[kv.slice(0, i)] = kv.slice(i + 1); }
+    return { res, text: await res.text() };
+  };
+  try {
+    await go('/login', { email: 'a@x.test', password: PW, code: totpNow(o.secret) });
+    const start = await go('/settings/connect/oauth/start', { provider: 'google', username: 'me@gmail.test' });
+    const google = new URL(start.res.headers.get('location')!);
+    expect(google.hostname).toBe('accounts.google.com');
+    const state = google.searchParams.get('state')!;
+    // Google sends the person back with a code and the same state
+    const back = await go(`/settings/connect/oauth/callback?code=4/0AfakeCode&state=${state}&scope=x`);
+    expect(back.res.status).toBe(303);
+    expect(back.res.headers.get('location')).toBe('/settings?ok=connect.done');
+    expect((await go('/settings?ok=connect.done')).text).toContain('Connected. Reading your mail has started.');
+    expect((await listMailboxes(o.actor.dal)).map((m) => [m.username, m.status])).toEqual([['me@gmail.test', 'connected']]);
+    expect((await listWorkplace(o.actor.dal)).map((w) => [w.username, w.status])).toEqual([['me@gmail.test', 'connected']]);
+    // the same return again does nothing: the state works once
+    expect((await go(`/settings/connect/oauth/callback?code=4/0AfakeCode&state=${state}`)).res.status).toBe(400);
+  } finally { server.close(); fake.close(); if (saved2.t === undefined) delete process.env.GOOGLE_TOKEN_URL; else process.env.GOOGLE_TOKEN_URL = saved2.t; if (saved2.h === undefined) delete process.env.NET_ALLOW_HOSTS; else process.env.NET_ALLOW_HOSTS = saved2.h; }
+});
