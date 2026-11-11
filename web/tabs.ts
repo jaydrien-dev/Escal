@@ -1,3 +1,4 @@
+import { proposePricesAll } from '../extraction/priceproposal.ts';
 import { handleUpload } from '../chat/meetings.ts';
 import { contextUsage } from '../agents/context.ts';
 import type { IncomingMessage } from 'node:http';
@@ -268,7 +269,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
         const up = await uploadDocument(a, r.storage, r.deps.jev, { filename: basename(file.name), bytes: Buffer.from(await file.arrayBuffer()) });
         const meeting = up.documentId ? await handleUpload(a, { jev: r.deps.jev, ask: r.deps.ask, writer: r.deps.writer, st: r.storage }, thr[1], { documentId: up.documentId }) : { handled: false };
         void meeting.finished?.catch(() => undefined); // the minutes are written while the person does something else
-        if (r.deps.assist && !meeting.handled) void processPending(a, r.storage, r.deps.assist).catch(() => undefined);
+        if (r.deps.assist && !meeting.handled) void processPending(a, r.storage, r.deps.assist).then(() => proposePricesAll(a.dal)).catch(() => undefined);
       }
       if (text || !hasFile) await send(a, r.deps, text, thr[1]);
       return hasFile ? done(`/chat/t/${thr[1]}`, 'chat.fileReceived') : { to: `/chat/t/${thr[1]}` };
@@ -280,7 +281,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       // The original is safe already. Reading it (and retrying anything that failed before) happens in the background.
       const meeting = u.documentId ? await handleUpload(a, { jev: r.deps.jev, ask: r.deps.ask, writer: r.deps.writer, st: r.storage }, thr[1], { documentId: u.documentId }) : { handled: false };
       void meeting.finished?.catch(() => undefined);
-      if (r.deps.assist && !meeting.handled) void processPending(a, r.storage, r.deps.assist).catch(() => undefined);
+      if (r.deps.assist && !meeting.handled) void processPending(a, r.storage, r.deps.assist).then(() => proposePricesAll(a.dal)).catch(() => undefined);
       return page('chat', { ok: t(c.lang, u.duplicate ? 'chat.uploadedAgain' : 'chat.received', { name: file.name }) }); // the same words whatever the privacy check decided
     }
     if (p === '/memory/privacy/categories') {
@@ -390,7 +391,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       try {
         const mail = (): MailDeps => {
           if (!r.deps.assist) throw new AccountError(t(c.lang, 'mail.noAssist'));
-          return { st: r.storage, assist: r.deps.assist, router: pendingRouter, jev: r.deps.jev, drafter: r.deps.drafter, writer: r.deps.writer };
+          return { st: r.storage, assist: r.deps.assist, router: pendingRouter, jev: r.deps.jev, drafter: r.deps.drafter, writer: r.deps.writer, quoter: r.deps.quoter };
         };
         if (p === '/settings/mailboxes/connect') {
           const f = await r.form();

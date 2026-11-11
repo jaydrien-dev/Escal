@@ -1,3 +1,4 @@
+import { proposePricesAll } from '../extraction/priceproposal.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -132,7 +133,8 @@ export async function setFolders(a: Actor, id: string, folders: string[]): Promi
 }
 
 // Which of the folders being read hold what people sent. Shadow mode compares the workflow's proposal with what appears there.
-export async function setSentFolders(a: Actor, id: string, folders: string[]): Promise<void> {
+export async function setSentFolders(a: Actor, id: string, rawFolders: string[]): Promise<void> {
+  const folders = rawFolders.filter((f) => f !== TEST_FOLDER_NAME); // the test folder is never a sent folder
   await requireAdmin(a);
   const [m] = await a.dal.find<Mailbox>('mailboxes', { connection_id: id });
   if (!m) throw new AccountError('No such mailbox.');
@@ -172,7 +174,7 @@ async function ingestOne(dal: TenantDal, id: string, m: Mailbox, folder: string,
   await dal.insert('mail_messages', { id: randomUUID(), connection_id: id, provider: m.host, folder, uid, message_id: mid, document_id: r.ingested.id, sender, thread_key: threadKey, ...(sentAt ? { sent_at: sentAt } : {}) });
   await appendAudit(dal, { actor: 'system:mailbox', action: 'mailbox.message_ingested', entity: `connection:${id}`, source: `source_document:${r.ingested.id}`, after: { provider: m.host, folder, message_id: mid } });
   // A new message in a folder people receive in is a real trigger. Older mail brought in by a search is not.
-  if (live && !m.sent_folders.includes(folder)) {
+  if (live && (!m.sent_folders.includes(folder) || folder === TEST_FOLDER_NAME)) { // the test folder holds inbound-style mail whatever the form says
     // Mail from a client opens or joins that client's chat (chat/intake.ts). Whether it is from a client is Jev's decision; a problem here never stops mail from being read.
     try { await intakeClientMail(dal, d.jev, { sender, senderName, subject, text: parseEml(raw).text, documentId: r.ingested.id, own: [m.username] }, d.writer ? { writer: d.writer, quoter: d.quoter } : undefined); }
     catch (e) { await appendAudit(dal, { actor: 'system:mailbox', action: 'mailbox.intake_failed', entity: `connection:${id}`, after: { reason: e instanceof AccountError ? e.message : 'could not open a client chat' } }); }
@@ -231,6 +233,7 @@ export async function pullMailbox(dal: TenantDal, id: string, d: MailDeps): Prom
       }
     });
   } catch (e) { error = say(e); }
+  if (imported) { try { await proposePricesAll(dal); } catch { /* the next pull tries again */ } } // prices read from the mail become cards to approve
   if ((await dal.find<{ status: string }>('integration_connections', { id }))[0]?.status === 'connected') {
     await dal.update('mailboxes', { last_pull_at: new Date().toISOString(), last_error: error ?? null }, { connection_id: id });
     // Then compare what people sent with what the workflow would have done. A problem there never makes the pull fail.
@@ -265,6 +268,7 @@ export function startPolling(db: Queryable, d: MailDeps, seconds: number): () =>
 
 // Synthetic test mail (founder, 11 Nov 2026): puts the built-in synthetic emails into a folder called Escal-test of a connected mailbox, so the pull has
 // safe messages to read while real mail is refused. The folder is the only place it ever writes (see integrations/imap.ts), admin only, audited.
+const TEST_FOLDER_NAME = 'Escal-test';
 const TEST_MAIL_DIR = join(import.meta.dirname, '..', 'fixtures', 'synthetic');
 const TEST_MAIL = ['multi-supplier', 'amendment', 'mid-validity-change', 'mixed-language', 'order-confirmation', 'client-enquiry', 'client-question', 'client-thanks'];
 export async function addTestMail(a: Actor, id: string, d: MailDeps): Promise<number> {
@@ -272,7 +276,12 @@ export async function addTestMail(a: Actor, id: string, d: MailDeps): Promise<nu
   let n = 0;
   await session(a.dal, id, d, async (t) => {
     await createTestFolder(t, 'Escal-test');
-    for (const name of TEST_MAIL) { await appendTestMessage(t, 'Escal-test', readFileSync(join(TEST_MAIL_DIR, `${name}.eml`))); n++; }
+    // Each run gives every message a new Message-ID, so a second run is read as new mail (an earlier run's copies stay in the folder).
+    const run = randomUUID().slice(0, 8);
+    for (const name of TEST_MAIL) {
+      const body = readFileSync(join(TEST_MAIL_DIR, `${name}.eml`), 'utf8').replace(/^Message-ID:.*\r?\n/im, '');
+      await appendTestMessage(t, 'Escal-test', Buffer.from(`Message-ID: <tm-${run}-${++n}@example.test>\n${body}`));
+    }
   });
   await appendAudit(a.dal, { actor: a.profileId, action: 'mailbox.test_mail_added', entity: `connection:${id}`, after: { folder: 'Escal-test', messages: n } });
   return n;

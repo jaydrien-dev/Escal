@@ -18,6 +18,7 @@ import { llmAsk, llmBrain, llmClientReader, llmQuoter } from '../agents/llm.ts';
 import { runQueued } from '../agents/team.ts';
 import { sweepQuietOften } from '../chat/followup.ts';
 import { proposeLessonsOften } from '../agents/lessons.ts';
+import { proposePricesOften } from '../extraction/priceproposal.ts';
 import { readPage } from '../integrations/webpage.ts';
 import { defaultJev } from '../decisions/jev.ts';
 import type { ChatDeps } from '../chat/chat.ts';
@@ -368,6 +369,7 @@ export const listen = (db: Queryable, storage: Storage, port = 0, deps?: ChatDep
         void (async () => {
           for (const id of await listTenantIds(db)) {
             const dal = new TenantDal(db, id);
+            await proposePricesOften(dal).catch(() => 0); // prices read from documents wait for a person as one card each
             await proposeLessonsOften(dal, d.jev).catch(() => 0); // the same kind of change made again and again becomes one proposal for a person
             await sweepQuietOften(dal).catch(() => 0); // an approved quote met by silence gets a follow-up drafted for one tap; nothing is sent
             await escalateOverdue(dal).catch(() => []); // past its deadline an approval escalates to a person; it is never approved by itself

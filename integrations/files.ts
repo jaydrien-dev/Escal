@@ -1,3 +1,4 @@
+import { proposePricesAll } from '../extraction/priceproposal.ts';
 import { randomUUID } from 'node:crypto';
 import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
@@ -335,6 +336,7 @@ export async function syncAccount(dal: TenantDal, id: string, d: FilesDeps): Pro
       }
     }
   } catch (e) { r.error = plain(e); }
+  if (r.files) { try { await proposePricesAll(dal); } catch { /* the next sync tries again */ } }
   if ((await dal.find<{ status: string }>('integration_connections', { id }))[0]?.status === 'connected') {
     await dal.update('workplace_accounts', { cursors, last_sync_at: started.toISOString(), last_error: r.error ?? null }, { connection_id: id });
   }

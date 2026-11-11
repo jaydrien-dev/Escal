@@ -31,6 +31,7 @@ export interface NewApproval {
   stepType: StepType;
   proposal: Proposal;
   deadline?: Date; // defaults to APPROVAL_CONFIG.defaultDeadlineHours from now
+  data?: unknown; // what a module applies once the card is approved (the price rows); kept apart from the card text so an edit of the text cannot change it
   escalateTo?: string; // 'admin' (default) or a profile id
   createdBy: string; // 'agent:ops', a profile id, ...
   modelVersion?: string;
@@ -92,7 +93,7 @@ async function insertApproval(
 // nothing here decides it, and no auto-approval path exists in this build.
 export async function createApproval(dal: TenantDal, n: NewApproval, now = new Date()): Promise<string> {
   if (!(STEP_TYPES as readonly string[]).includes(n.stepType)) fail(`unknown step type ${n.stepType}`);
-  return insertApproval(dal, 'change', n, null, now);
+  return insertApproval(dal, 'change', n, (n.data ?? null) as Payload, now);
 }
 
 const load = async (dal: TenantDal, id: string): Promise<ApprovalRow> =>
@@ -181,9 +182,14 @@ async function decide(
     after: { status: decision, reason: reason ?? null, via_delegation: via ?? null, ...(edited && { after: edited.after }) },
     source: ap.proposal.source.ref, ...versions(ap),
   });
+  if (decision === 'approved' && ap.kind === 'change') await appliers.get(ap.step)?.(a, ap);
   if (ap.kind === 'mode_change' && decision === 'approved') await applyMode(a, ap, now);
   if (ap.kind === 'activation' && decision === 'approved') await applyActivation(a, ap, now);
 }
+
+// What to do once a card of a given step is approved (the price book, for one). Registered by the module that knows how; run after the decision is recorded.
+const appliers = new Map<string, (a: Actor, ap: ApprovalRow) => Promise<void>>();
+export const onApproved = (step: string, f: (a: Actor, ap: ApprovalRow) => Promise<void>) => { appliers.set(step, f); };
 
 export const approve = (a: Actor, id: string, reason?: string, now = new Date()) => decide(a, id, 'approved', reason, now);
 // Approve with a changed value: the approver's version replaces the proposed 'after'. The original proposal is kept.

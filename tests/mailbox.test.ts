@@ -10,7 +10,7 @@ import { checkHost, netFetch } from '../integrations/net.ts';
 import { startOAuth } from '../integrations/oauth.ts';
 import { getCredentials, seal, unseal } from '../integrations/secrets.ts';
 import { fixture, fixtureAssist, storage } from './fixtures.ts';
-import { addMember, appDb, org, type Db } from './helpers.ts';
+import { addMember, allowPrivacy, appDb, org, type Db } from './helpers.ts';
 
 const ENV = { CREDENTIAL_KEY: randomBytes(32).toString('hex'), GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', MICROSOFT_CLIENT_ID: 'mid', MICROSOFT_CLIENT_SECRET: 'msecret', OAUTH_REDIRECT_BASE_URL: 'https://app.example.test' };
 const PASSWORD = 'hunter2-app-password';
@@ -318,4 +318,16 @@ test('by default a new mailbox reads its last 200 messages per folder, so a firs
   deps.maxPerPull = 1000;
   expect((await pullMailbox(a.dal, id, deps)).imported).toBe(200);
   expect((await a.dal.find<{ uid: number }>('mail_messages')).map((m) => m.uid).sort((x, y) => x - y)[0]).toBe(51); // the newest 200 of 250
+});
+
+// A mailbox folder named Escal-test holds the built-in test mail: it is read as inbound even if an earlier setting marked it as a sent folder.
+test('mail in the Escal-test folder opens a client session even when that folder was marked as sent', async () => {
+  const db = await appDb();
+  const client = Buffer.from('From: Mei Ling <mei@northwind.example.test>\r\nTo: sales@buyer.example.test\r\nSubject: Quote for WIDGET-A\r\nMessage-ID: <q1@northwind.example.test>\r\nContent-Type: text/plain\r\n\r\nPlease quote 300 WIDGET-A.\r\n');
+  const { actor: a, id, deps } = await setup(db, 'a@x.test', { 'Escal-test': { validity: 1, messages: [{ uid: 1, raw: client }] } });
+  await setFolders(a, id, ['Escal-test']);
+  await a.dal.update('mailboxes', { sent_folders: ['Escal-test'] }, { connection_id: id }); // what an earlier setting did
+  const jev = allowPrivacy({ threshold: 0.7, client: { call: async () => ({ model: 'jev-test-1', answers: { q: { type: 'choice', choice: 'client', confidence: 0.95 } } }) } });
+  await pullMailbox(a.dal, id, { ...deps, jev, assist: fixtureAssist(a, () => []) });
+  expect((await a.dal.find<{ name: string; email: string }>('counterparties', { type: 'client' })).map((c) => c.email)).toEqual(['mei@northwind.example.test']);
 });

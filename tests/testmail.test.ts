@@ -69,3 +69,22 @@ test('an admin adds the built-in test emails to a connected mailbox; it is audit
   const [aud] = await a.dal.find<{ after: { folder: string; messages: number } }>('audit_log', { action: 'mailbox.test_mail_added' });
   expect(aud.after).toEqual({ folder: 'Escal-test', messages: 8 });
 });
+
+import { setFolders, setSentFolders } from '../integrations/mailbox.ts';
+// --- what the first real try showed: the test folder was marked as a sent folder, so its mail was never treated as coming from a client -------------
+
+test('the test folder is never a sent folder, so its mail is read as inbound; a second run of the tool adds mail with new Message-IDs', async () => {
+  const db = await appDb();
+  const { actor: a } = await org(db);
+  const f = fake();
+  const id = await connectMailbox(a, { host: 'Mail.Example.Test', username: 'me@mail.example.test', password: 'pw-123456' }, ENV);
+  await setFolders(a, id, ['Escal-test', 'Sent']);
+  await setSentFolders(a, id, ['Escal-test', 'Sent']); // what ticking both boxes did
+  expect((await a.dal.find<{ sent_folders: string[] }>('mailboxes', { connection_id: id }))[0].sent_folders).toEqual(['Sent']);
+  const deps: MailDeps = { st: storage(), assist: fixtureAssist(a), router: pendingRouter, connect: f.connect, net: { env: ENV, fetch: vi.fn() as unknown as typeof fetch } };
+  await addTestMail(a, id, deps); await addTestMail(a, id, deps);
+  const ids = f.appended.map((m) => m.body.match(/^Message-ID: (.*)\r$/m)![1]);
+  expect(ids).toHaveLength(16);
+  expect(new Set(ids).size).toBe(16); // every message of both runs is its own mail
+  expect(ids.every((x) => /^<tm-[0-9a-f]{8}-\d+@example\.test>$/.test(x))).toBe(true);
+});
