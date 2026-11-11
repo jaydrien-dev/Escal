@@ -1,0 +1,15 @@
+From: Mei Ling <mei@northwind.example.test>
+To: sales@buyer.example.test
+Subject: Delivery of our order
+Date: Tue, 10 Nov 2026 14:40:00 +0800
+Message-ID: <question-1@northwind.example.test>
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi,
+
+When will our order of WIDGET-A arrive? We need to plan our warehouse.
+Also, can you confirm the payment terms?
+
+Regards,
+Mei Ling

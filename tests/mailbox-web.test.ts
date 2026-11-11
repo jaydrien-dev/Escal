@@ -39,6 +39,10 @@ test('Settings: connect, status, folders, pull, revoke work on the page, and no 
     // the network is offline in this test: the problem is shown in plain words, with no secret in it
     const pull = await go(`/settings/mailboxes/${conn.id}/pull`, {});
     expect(pull.text).toContain('Offline mode is on');
+    expect(page).toContain(`/settings/mailboxes/${conn.id}/testmail`); // the button that adds synthetic test emails to a folder called Escal-test
+    const testmail = await go(`/settings/mailboxes/${conn.id}/testmail`, {});
+    expect(testmail.res.status).toBe(400);
+    expect(testmail.text).toContain('Offline mode is on'); // nothing was written
     const folders = await go(`/settings/mailboxes/${conn.id}/folders/load`, {});
     expect(folders.res.status).toBe(400);
     expect((await go(`/settings/mailboxes/${conn.id}/folders/save`, { folder: 'INBOX' })).res.status).toBe(303);

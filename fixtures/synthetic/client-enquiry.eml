@@ -1,0 +1,16 @@
+From: Mei Ling <mei@northwind.example.test>
+To: sales@buyer.example.test
+Subject: Quote for WIDGET-A
+Date: Tue, 10 Nov 2026 09:15:00 +0800
+Message-ID: <enquiry-1@northwind.example.test>
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hello,
+
+We are looking for 300 units of WIDGET-A for delivery in December.
+Could you please send us a quote?
+
+Thank you,
+Mei Ling
+Northwind Traders

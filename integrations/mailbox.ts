@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
@@ -16,6 +18,7 @@ import { listTenantIds, TenantDal, type Queryable } from '../tenancy/dal.ts';
 import { fetchMessage, listFolders, login, openFolder, searchText, tlsTransport, uidsAfter, type Auth, type ImapTransport } from './imap.ts';
 import { open } from './integrations.ts';
 import type { FetchOpts } from './net.ts';
+import { appendTestMessage, createTestFolder } from './imap.ts';
 import { OAUTH, redeem, refresh, scopeOf, type OAuthProvider } from './oauth.ts';
 import { intakeClientMail } from '../chat/intake.ts';
 import type { QuoteParser } from '../chat/session.ts';
@@ -98,7 +101,7 @@ async function pickFolders(dal: TenantDal, id: string, t: ImapTransport, m: Mail
 }
 
 // One signed-in session. A revoked or unknown connection is refused here, on every call, so a revoke stops the next pull.
-async function session<T>(dal: TenantDal, id: string, d: MailDeps, fn: (t: ImapTransport, m: Mailbox) => Promise<T>): Promise<T> {
+export async function session<T>(dal: TenantDal, id: string, d: MailDeps, fn: (t: ImapTransport, m: Mailbox) => Promise<T>): Promise<T> {
   const [c] = await dal.find<{ status: string }>('integration_connections', { id, provider: 'mailbox' });
   if (!c || c.status !== 'connected') throw new AccountError('This mailbox is not connected.');
   const [m] = await dal.find<Mailbox>('mailboxes', { connection_id: id });
@@ -257,4 +260,20 @@ export function startPolling(db: Queryable, d: MailDeps, seconds: number): () =>
   const timer = setInterval(() => { if (!busy) { busy = true; pollOnce(db, d).catch(() => {}).finally(() => { busy = false; }); } }, seconds * 1000);
   timer.unref();
   return () => clearInterval(timer);
+}
+
+
+// Synthetic test mail (founder, 11 Nov 2026): puts the built-in synthetic emails into a folder called Escal-test of a connected mailbox, so the pull has
+// safe messages to read while real mail is refused. The folder is the only place it ever writes (see integrations/imap.ts), admin only, audited.
+const TEST_MAIL_DIR = join(import.meta.dirname, '..', 'fixtures', 'synthetic');
+const TEST_MAIL = ['multi-supplier', 'amendment', 'mid-validity-change', 'mixed-language', 'order-confirmation', 'client-enquiry', 'client-question', 'client-thanks'];
+export async function addTestMail(a: Actor, id: string, d: MailDeps): Promise<number> {
+  await requireAdmin(a);
+  let n = 0;
+  await session(a.dal, id, d, async (t) => {
+    await createTestFolder(t, 'Escal-test');
+    for (const name of TEST_MAIL) { await appendTestMessage(t, 'Escal-test', readFileSync(join(TEST_MAIL_DIR, `${name}.eml`))); n++; }
+  });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'mailbox.test_mail_added', entity: `connection:${id}`, after: { folder: 'Escal-test', messages: n } });
+  return n;
 }

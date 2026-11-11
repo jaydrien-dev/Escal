@@ -364,6 +364,8 @@
   "mail.lastPull": "Last pull",
   "mail.never": "never",
   "mail.error": "Problem",
+  "mail.testMail": "Add test emails",
+  "mail.testAdded": "Added {n} synthetic test emails to a folder called Escal-test in this mailbox (it is created if it is not there). Now press Choose folders, tick only Escal-test, untick the rest, Save, then Pull now. Real mail is refused in this early version, so keep the pull on that folder.",
   "mail.pull": "Pull now",
   "mail.pulled": "Pulled {n} new message(s).",
   "mail.pullProblem": "The pull stopped: {error}",

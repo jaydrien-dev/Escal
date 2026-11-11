@@ -311,3 +311,8 @@
 
 ## Microsoft switched off for now (11 Nov 2026, founder)
 - Only Google is offered. The code for Microsoft stays (adapters, tokens, tests) so nothing is lost; the switch is `SIGN_IN_PROVIDERS` in `config/asks.ts`. No Microsoft button shows even if its keys are set, its three sign-in routes refuse, the doctor says "switched off", and the setup guide moves it to Future additions.
+
+## Synthetic test mail for a real mailbox (11 Nov 2026, founder's choice A)
+- Stage A refuses any mail with a real address, so a real inbox cannot be pulled. Settings > Mailboxes has "Add test emails" (admin only): it puts the 8 built-in synthetic emails (5 supplier price and order mails, 3 from a made-up client) into a folder called Escal-test of the connected mailbox. The admin then chooses only that folder (Choose folders: tick Escal-test, untick the rest) and presses Pull now.
+- It is the one place that writes to a mailbox, so it is fenced: the folder must be exactly `Escal-test`, the text must pass the same real-data screen as an upload (a real address makes it refuse), admin only, audited (`mailbox.test_mail_added`), and no other mail command is ever sent. The guard (`refuseRealData`) is unchanged.
+- Gmail needs the Gmail label created; the tool creates it. Not yet tried against a real Gmail account.

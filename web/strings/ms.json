@@ -364,6 +364,8 @@
   "mail.lastPull": "TODO-TRANSLATE: Last pull",
   "mail.never": "TODO-TRANSLATE: never",
   "mail.error": "TODO-TRANSLATE: Problem",
+  "mail.testMail": "TODO-TRANSLATE: Add test emails",
+  "mail.testAdded": "TODO-TRANSLATE: Added {n} synthetic test emails to a folder called Escal-test in this mailbox (it is created if it is not there). Now press Choose folders, tick only Escal-test, untick the rest, Save, then Pull now. Real mail is refused in this early version, so keep the pull on that folder.",
   "mail.pull": "TODO-TRANSLATE: Pull now",
   "mail.pulled": "TODO-TRANSLATE: Pulled {n} new message(s).",
   "mail.pullProblem": "TODO-TRANSLATE: The pull stopped: {error}",

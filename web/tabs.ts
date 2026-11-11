@@ -17,7 +17,7 @@ import { draftText, addJob, addNote, bulkWaiting, prepareMessage, doAll, doIt, s
 import { messages, send, sessions, startSession, thread, type ChatDeps } from '../chat/chat.ts';
 import { FLAGS, isEnabled } from '../config/flags.ts';
 import { listConnections, revoke } from '../integrations/integrations.ts';
-import { availableFolders, connectMailbox, finishMailboxOAuth, listMailboxes, pullMailbox, pullOlder, setFolders, setSentFolders, type MailDeps } from '../integrations/mailbox.ts';
+import { availableFolders, connectMailbox, finishMailboxOAuth, listMailboxes, addTestMail, pullMailbox, pullOlder, setFolders, setSentFolders, type MailDeps } from '../integrations/mailbox.ts';
 import { browse, finishConnectOAuth, startConnectOAuth, finishWorkplaceOAuth, listWorkplace, pickById, setPicks, startWorkplaceOAuth, syncAccount, type FilesDeps } from '../integrations/files.ts';
 import { isOAuthProvider, startOAuth } from '../integrations/oauth.ts';
 import { SIGN_IN_PROVIDERS } from '../config/asks.ts';
@@ -402,13 +402,14 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
           if (!isOAuthProvider(provider) || !SIGN_IN_PROVIDERS.includes(provider)) throw new AccountError(t(c.lang, 'mail.noOauth'));
           return { to: await startOAuth(a, provider, (f.get('username') ?? '').trim()) };
         }
-        m = p.match(new RegExp(`^/settings/mailboxes/(${UUID})/(folders/load|folders/save|pull|older)$`));
+        m = p.match(new RegExp(`^/settings/mailboxes/(${UUID})/(folders/load|folders/save|pull|older|testmail)$`));
         if (m?.[2] === 'folders/load') return { status: 200, html: settingsPage(c, await settingsView(a, undefined, { id: id(m), folders: await availableFolders(a, id(m), mail()) })) };
         if (m?.[2] === 'folders/save') { const f = await r.form(); await setFolders(a, id(m), f.getAll('folder')); await setSentFolders(a, id(m), f.getAll('sent')); return done('/settings', 'mail.foldersSaved'); }
         if (m?.[2] === 'older') {
           const res = await pullOlder(a, id(m), (await r.form()).get('q') ?? '', mail());
           return page('settings', { ok: t(c.lang, 'mail.olderDone', { found: String(res.found), n: String(res.imported) }) });
         }
+        if (m?.[2] === 'testmail') { const n = await addTestMail(a, id(m), mail()); return page('settings', { ok: t(c.lang, 'mail.testAdded', { n: String(n) }) }); }
         if (m?.[2] === 'pull') {
           await requireAdmin(a);
           const res = await pullMailbox(a.dal, id(m), mail());
