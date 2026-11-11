@@ -1,4 +1,5 @@
 import { connect } from 'node:net';
+import { llmStatus } from '../agents/llm.ts';
 import { fileURLToPath } from 'node:url';
 
 // `npm run doctor`: checks the setup in .env, one integration at a time, and says what to do next. It prints no secret, only whether a value looks right
@@ -64,19 +65,14 @@ async function live(e: Env): Promise<Line[]> {
   const out: Line[] = [];
   if (/^sk-or-/.test((e.OPENROUTER_API_KEY ?? '').trim())) {
     try {
-      const r = await fetch(`${e.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1'}/key`, { headers: { authorization: `Bearer ${e.OPENROUTER_API_KEY!.trim()}` }, signal: AbortSignal.timeout(8000) });
-      const j = (await r.json().catch(() => ({}))) as { data?: { usage?: number; limit?: number | null } };
-      if (!r.ok) out.push({ area: 'Language model (live)', level: 'bad', text: `OpenRouter did not accept the key (HTTP ${r.status}).` });
+      const r = await llmStatus(e.OPENROUTER_API_KEY!.trim(), e.LLM_MODEL);
+      if (!r.accepted) out.push({ area: 'Language model (live)', level: 'bad', text: `The provider did not accept the key (HTTP ${r.status}).` });
       else {
-        const c = await (await fetch(`${e.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1'}/credits`, { headers: { authorization: `Bearer ${e.OPENROUTER_API_KEY!.trim()}` }, signal: AbortSignal.timeout(8000) })).json().catch(() => ({})) as { data?: { total_credits?: number; total_usage?: number } };
-        const left = c.data?.total_credits !== undefined ? c.data.total_credits - (c.data.total_usage ?? 0) : null;
-        out.push({ area: 'Language model (live)', level: left !== null && left < 2 ? 'bad' : 'ok', text: `OpenRouter accepts the key${left !== null ? `; about $${left.toFixed(2)} of credit left${left < 2 ? ': add credit' : ''}` : ''}${j.data?.limit ? `; this key is capped at $${j.data.limit}` : '. Consider a spending cap on the key.'}` });
-        if (e.LLM_MODEL) {
-          const m = (await (await fetch(`${e.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1'}/models`, { signal: AbortSignal.timeout(8000) })).json().catch(() => ({}))) as { data?: { id: string }[] };
-          if (m.data && !m.data.some((x) => x.id === e.LLM_MODEL)) out.push({ area: 'Language model (live)', level: 'bad', text: `OpenRouter has no model called ${e.LLM_MODEL}.` });
-        }
+        const left = r.creditLeft;
+        out.push({ area: 'Language model (live)', level: left !== null && left < 2 ? 'bad' : 'ok', text: `The provider accepts the key${left !== null ? `; about $${left.toFixed(2)} of credit left${left < 2 ? ': add credit' : ''}` : ''}${r.cap ? `; this key is capped at $${r.cap}` : '. Consider a spending cap on the key.'}` });
+        if (r.modelKnown === false) out.push({ area: 'Language model (live)', level: 'bad', text: `The provider has no model called ${e.LLM_MODEL}.` });
       }
-    } catch { out.push({ area: 'Language model (live)', level: 'bad', text: 'Could not reach OpenRouter from here.' }); }
+    } catch { out.push({ area: 'Language model (live)', level: 'bad', text: 'Could not reach the model provider from here.' }); }
   }
   if (has(e, 'SMTP_HOST')) {
     const ok = await new Promise<boolean>((done) => { const s = connect({ host: e.SMTP_HOST!, port: Number(e.SMTP_PORT || 587), timeout: 6000 }, () => { s.destroy(); done(true); }); s.on('error', () => done(false)); s.on('timeout', () => { s.destroy(); done(false); }); });

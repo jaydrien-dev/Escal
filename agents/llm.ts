@@ -141,3 +141,14 @@ ${text}`, maxTokens: 1000, strict: true, effort: 'low' });
 
 // One plain question to the model for a typed reader that parses the answer itself (the Secretary's minutes). Strict: a cut-off answer is an error.
 export const llmAsk = (prompt: string) => complete({ user: prompt, maxTokens: 8000, strict: true });
+
+// For `npm run doctor`: does the provider accept this key, how much credit is left, is there a cap on the key, and does the model exist. Reads only.
+export async function llmStatus(key: string, model?: string): Promise<{ accepted: boolean; status: number; creditLeft: number | null; cap: number | null; modelKnown: boolean | null }> {
+  const base = process.env.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1', h = { authorization: `Bearer ${key}` }, signal = () => AbortSignal.timeout(8000);
+  const r = await fetch(`${base}/key`, { headers: h, signal: signal() });
+  if (!r.ok) return { accepted: false, status: r.status, creditLeft: null, cap: null, modelKnown: null };
+  const k = (await r.json().catch(() => ({}))) as { data?: { limit?: number | null } };
+  const c = (await (await fetch(`${base}/credits`, { headers: h, signal: signal() })).json().catch(() => ({}))) as { data?: { total_credits?: number; total_usage?: number } };
+  const m = model ? ((await (await fetch(`${base}/models`, { signal: signal() })).json().catch(() => ({}))) as { data?: { id: string }[] }).data : undefined;
+  return { accepted: true, status: 200, creditLeft: c.data?.total_credits !== undefined ? c.data.total_credits - (c.data.total_usage ?? 0) : null, cap: k.data?.limit ?? null, modelKnown: m ? m.some((x) => x.id === model) : null };
+}
