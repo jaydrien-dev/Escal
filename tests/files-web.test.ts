@@ -35,6 +35,8 @@ test('Settings: files and calendar section connects, shows what is picked, reads
     expect(page).toContain('Connect your mail, files and calendar');
     expect(page).toContain('action="/settings/connect/oauth/start"');
     process.env.MICROSOFT_CLIENT_ID = 'mid'; process.env.MICROSOFT_CLIENT_SECRET = 'ms'; // set, but Microsoft is switched off for now
+    // The browser follows the redirect to the provider's sign-in page only if the page's policy allows forms to go there (it did not, and the button did nothing).
+    expect((await go('/settings')).res.headers.get('content-security-policy')).toMatch(/form-action 'self' [^;]*https:\/\/accounts\.google\.com/);
     expect((await go('/settings')).text).not.toContain('Connect with Microsoft');
     for (const path of ['/settings/connect/oauth/start', '/settings/mailboxes/oauth/start', '/settings/workplace/oauth/start']) expect((await go(path, { provider: 'microsoft', username: 'me@work.example.test' })).res.status, path).toBe(400);
     delete process.env.MICROSOFT_CLIENT_ID; delete process.env.MICROSOFT_CLIENT_SECRET;
