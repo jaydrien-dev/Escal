@@ -1,0 +1,11 @@
+[00:03] Dana Lim: Thanks everyone for joining. This is the follow-up on the Northwind order.
+[00:10] Mei Ling: Yes. We want 800 units of WIDGET-A, but only if you can hold 4.70 per unit.
+[00:19] Dana Lim: I can hold 4.70 for the first 500 units. For the other 300 I need to check with the supplier and come back to you.
+[00:31] Mei Ling: Fine. Delivery has to be before the 20th of December, that is a hard date for us.
+[00:41] Dana Lim: Understood. Sam, can you confirm the production slot with the factory by next Wednesday?
+[00:53] Sam Tan: Sure, I will contact the factory today and tell you by Wednesday.
+[01:01] Mei Ling: Also, Raj Patel in our accounts team will handle invoices. Please send them to him, not to me.
+[01:13] Dana Lim: Noted. And Mei Ling, can you send us the signed order form by Friday the 20th of November?
+[01:21] Mei Ling: Yes, I will have it signed this week.
+[01:27] Mei Ling: One more thing, we have not decided about payment terms, maybe thirty days, we will see.
+[01:35] Dana Lim: Okay, let's leave payment terms open for now.
