@@ -1,4 +1,7 @@
-# Setup only you can do (6 Nov 2026)
+# Setup only you can do
+
+**The full, current guide is `docs/INTEGRATIONS.md`** (all three redirect addresses, every scope, the Google verification limits, Microsoft admin consent, SMTP, voice, WhatsApp). Run `npm run doctor` to check your `.env`. The notes below are the first version and are out of date for the redirect addresses and APIs.
+
 
 Everything below is optional. Without it, the platform falls back to the slower way (shown in brackets). Put values in `.env` (never in the repo); `.env.example` lists every name.
 
