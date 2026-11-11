@@ -32,7 +32,7 @@
   "inbox.position": "Card {i} of {n}",
   "inbox.notNow": "Not now",
   "inbox.showEvery": "Show all {n}",
-  "inbox.oneByOne": "One at a time",
+  "inbox.oneByOne": "Go through one by one",
   "export.title": "Take your data with you",
   "export.intro": "One file with your memory, prices, quotes, workflows, approvals, chats and the full history. It is yours, and leaving never needs our help. Original uploaded files are not in it; the text read from them is. The download is recorded.",
   "export.button": "Download everything",
@@ -709,5 +709,13 @@
   "owner.src.approvals": "approvals",
   "owner.src.tasks": "tasks",
   "owner.src.payments": "payment marks",
-  "owner.src.quotes": "quotes"
+  "owner.src.quotes": "quotes",
+  "inbox.glance": "Inbox overview",
+  "inbox.glance.decide": "to decide",
+  "inbox.glance.work": "questions and to-dos",
+  "inbox.glance.notes": "notes and tidy-ups",
+  "inbox.glance.done": "done for you today",
+  "inbox.lane.decide": "Needs your decision",
+  "inbox.lane.work": "Questions and to-dos",
+  "inbox.lane.notes": "Notes and tidy-ups"
 }

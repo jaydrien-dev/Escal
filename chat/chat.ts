@@ -169,6 +169,16 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
   // In a client's chat, "quote him ..." or "write the confirmation" makes a preview with one button, not a reply (founder, 8 Nov 2026).
   if (open.client_id) {
     const q = await decide(a, d.jev, 'routing', ACTION_QUESTION, { request: text });
+    // The helper just asked what it needs to make a quote ("which supplier?"). A reply that is not a new request of its own is the answer:
+    // it is read together with what was asked before, so "alpha" is not lost. Jev unsure or down: nothing is assumed.
+    if (d.quoter && q.ok && q.label === 'other' && last?.role === 'agent' && last.label === 'question' && last.agent === 'sales' && !last.approval_id) {
+      const mine: string[] = [];
+      for (const m of [...all].reverse()) { if (m.role === 'user') mine.unshift(m.content); else if (m.label !== 'question') break; }
+      await say(a, threadId, 'user', text, 'sales');
+      await audit(a, 'sales', 'jev', threadId);
+      await prepareQuote(a, d.quoter, threadId, [...mine.slice(-4), text].join('\n').slice(-4000));
+      return { status: 'handled', agent: 'sales', routedBy: 'jev' };
+    }
     if (q.ok && q.label !== 'other') {
       await say(a, threadId, 'user', text, 'sales');
       await audit(a, 'sales', 'jev', threadId);
@@ -201,12 +211,16 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
   // After "tell me more", Jev sees the earlier message too, so a short answer can still be routed.
   const earlier = last?.role === 'agent' && last.label === 'question' && last.agent === null ? all.slice(0, -1).reverse().find((m) => m.role === 'user')?.content : undefined;
   const r = await decide(a, d.jev, 'routing', ROUTE_QUESTION, earlier ? { request: text, earlier } : { request: text });
-  if (!r.ok) {
+  // Jev was not sure which helper (founder, 11 Nov 2026): the Admin helper takes it, and the audit says why. If Jev is unavailable or not set up
+  // it is still not asked of anyone else: a person is asked to say more.
+  const unsure = !r.ok && !r.unavailable && r.confidence !== undefined;
+  if (!r.ok && !unsure) {
     await say(a, threadId, 'user', text, null);
     await say(a, threadId, 'agent', UNSURE_TEXT, null, 'question');
     return { status: 'unsure', reason: r.reason };
   }
-  const agent = r.label as ChatAgent;
+  const agent: ChatAgent = r.ok ? r.label as ChatAgent : 'admin';
+  if (!r.ok) { await audit(a, 'admin', 'jev', threadId, `unsure, so the Admin helper took it: ${r.reason}`); await dispatch(a, d, 'admin', text, false, threadId); return { status: 'handled', agent: 'admin', routedBy: 'jev' }; }
   let work = false;
   if (agent === 'builder') {
     const k = await decide(a, d.jev, 'routing', BUILDER_KIND, { request: text });

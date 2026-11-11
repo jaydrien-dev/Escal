@@ -97,12 +97,13 @@ test('Chat routes a workflow request to the builder and shows the routing; other
   } finally { s.server.close(); }
 });
 
-test('an unsure Jev gets one plain question and nobody is picked for the person; the next message is routed again. If Jev is down, nothing is guessed', async () => {
+test('an unsure Jev hands the message to the Admin helper and nobody is picked for the person; the next message is routed again. If Jev is down, nothing is guessed', async () => {
   const s = await boot();
   try {
     const path = await s.chat('maybe change how we handle things');
     let page = (await s.go(path)).text;
-    expect(page).toContain('I am not sure who should take this yet');
+    expect(page).toContain('From the Admin agent');
+    expect(page).not.toContain('I am not sure who should take this yet');
     expect(page).not.toContain('name="agent"'); // no agent buttons or pickers anywhere
     expect((await s.go('/chat')).text).not.toContain('name="agent"');
     expect((s.deps.drafter as ReturnType<typeof drafter>).calls).toHaveLength(0); // nothing built on a guess
@@ -823,7 +824,7 @@ test('Inbox items have tick boxes: only the ticked ones are approved, in one go'
     const emp = await (await import('../accounts/accounts.ts')).authenticate(s.db, e.token);
     const jev = allowPrivacy({ threshold: 0.7, client: { call: async () => ({ model: 'jev-test-1', answers: { q: choice('general', 0.95) } }) } });
     for (const f of ['one', 'two', 'three']) await addItem(emp, jev, { type: 'fact', entityKey: 'event:x', field: f, value: f, sourceReference: 'calendar_event:google:c/' + f });
-    expect((await s.go('/inbox')).text).not.toContain('form="memsel"'); // one card at a time has nothing to tick
+    expect((await s.go('/inbox?one=1')).text).not.toContain('form="memsel"'); // one card at a time has nothing to tick
     const page = (await s.go('/inbox?all=1')).text;
     expect(page.match(/form="memsel"/g)).toHaveLength(3);
     expect(page).toContain('action="/inbox/memory/approve-selected"');
@@ -1058,7 +1059,7 @@ test('the Inbox shows one card at a time: "Not now" moves on without deciding, "
     const wf = await createWorkflow(s.o.actor, 'Check');
     const proposal = (change: string) => ({ change, before: { a: 1 }, after: { b: 2 }, source: { type: 'x', ref: 'x:1', link: '/inbox' }, confidence: { score: 0.5, reason: 'r' }, suggested_action: 'approve' as const });
     for (const [i, by] of ['agent:builder', 'agent:sales'].entries()) await createApproval(s.o.actor.dal, { workflowId: wf, step: `s${i}`, stepType: 'compare', createdBy: by, proposal: proposal(`Change number ${i}.`) });
-    const one = (await s.go('/inbox')).text, two = (await s.go('/inbox?at=1')).text;
+    const one = (await s.go('/inbox?one=1')).text, two = (await s.go('/inbox?at=1')).text;
     expect(one).toContain('Card 1 of 2'); expect(two).toContain('Card 2 of 2');
     expect(one.match(/class="card"/g)).toHaveLength(1 + 1); /* the card, and the getting-started card above it */
     expect(one).not.toBe(two);
@@ -1169,5 +1170,21 @@ test('client pages: adding a client, the stage and job and note forms, a preview
     // a stage name that is no longer in the list does not break the client page
     expect((await s.go(path)).res.status).toBe(200);
     expect((await s.go('/settings')).text).toContain('Settings');
+  } finally { s.server.close(); }
+});
+
+test('the Inbox opens as an overview: tiles that count each lane, the lanes themselves, and one-by-one still one link away', async () => {
+  const s = await boot();
+  try {
+    const { createApproval, createWorkflow } = await import('../approvals/approvals.ts');
+    const wf = await createWorkflow(s.o.actor, 'Check');
+    const proposal = (change: string) => ({ change, before: { a: 1 }, after: { b: 2 }, source: { type: 'x', ref: 'x:1', link: '/inbox' }, confidence: { score: 0.5, reason: 'r' }, suggested_action: 'approve' as const });
+    for (const [i, by] of ['agent:builder', 'agent:sales'].entries()) await createApproval(s.o.actor.dal, { workflowId: wf, step: `s${i}`, stepType: 'compare', createdBy: by, proposal: proposal(`Change number ${i}.`) });
+    const page = (await s.go('/inbox')).text;
+    expect(page).toContain('class="glance"');
+    expect(page).toMatch(/<a href="#lane-decide"[^>]*><b>2<\/b>to decide<\/a>/);
+    expect(page).toContain('id="lane-decide"');
+    expect(page).not.toContain('Card 1 of');
+    expect(page).toContain('href="/inbox?one=1"');
   } finally { s.server.close(); }
 });

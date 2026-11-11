@@ -709,5 +709,13 @@
   "owner.src.approvals": "TODO-TRANSLATE: approvals",
   "owner.src.tasks": "TODO-TRANSLATE: tasks",
   "owner.src.payments": "TODO-TRANSLATE: payment marks",
-  "owner.src.quotes": "TODO-TRANSLATE: quotes"
+  "owner.src.quotes": "TODO-TRANSLATE: quotes",
+  "inbox.glance": "TODO-TRANSLATE: Ringkasan Peti Masuk",
+  "inbox.glance.decide": "TODO-TRANSLATE: untuk diputuskan",
+  "inbox.glance.work": "TODO-TRANSLATE: soalan dan tugas",
+  "inbox.glance.notes": "TODO-TRANSLATE: nota dan kemas",
+  "inbox.glance.done": "TODO-TRANSLATE: siap untuk anda hari ini",
+  "inbox.lane.decide": "TODO-TRANSLATE: Perlu keputusan anda",
+  "inbox.lane.work": "TODO-TRANSLATE: Soalan dan tugas",
+  "inbox.lane.notes": "TODO-TRANSLATE: Nota dan kemas"
 }

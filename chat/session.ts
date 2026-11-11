@@ -29,8 +29,8 @@ async function sessionThread(a: Actor, threadId: string): Promise<ThreadRow> {
   return th as ThreadRow;
 }
 
-const post = (a: Actor, threadId: string, role: 'user' | 'agent', content: string, approvalId?: string) =>
-  a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, agent: 'sales', thread_id: threadId, approval_id: approvalId ?? null });
+const post = (a: Actor, threadId: string, role: 'user' | 'agent', content: string, approvalId?: string, label: 'question' | null = null) =>
+  a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label, agent: 'sales', thread_id: threadId, approval_id: approvalId ?? null });
 
 // --- Small jobs and notes inside a session ------------------------------------------------------------------------------------
 export interface SessionJob { id: string; title: string; status: 'open' | 'done' }
@@ -84,17 +84,27 @@ interface PriceRow { id: string; item: string; value: string | number; currency:
 const day = (d: Date | string | null) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 const money = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
+// A supplier is named by its whole name, or by its distinctive words ("alpha" for "Supplier Alpha"); generic words do not count.
+const GENERIC = new Set(['supplier', 'suppliers', 'ltd', 'sdn', 'bhd', 'co', 'company', 'inc', 'llc', 'trading', 'the', 'and', 'limited', 'corp', 'enterprise', 'enterprises']);
+const mentions = (text: string, name: string) => {
+  const t = text.toLowerCase(), n = name.toLowerCase();
+  if (t.includes(n)) return true;
+  const words = new Set(t.match(/[a-z0-9]+/g));
+  const key = n.match(/[a-z0-9]+/g)?.filter((w) => !GENERIC.has(w)) ?? [];
+  return key.length > 0 && key.every((w) => words.has(w));
+};
+
 export async function prepareQuote(a: Actor, parse: QuoteParser, threadId: string, text: string, now = new Date()): Promise<void> {
   const th = await sessionThread(a, threadId);
   const client = await getClient(a, th.client_id);
-  const say = (m: string, approvalId?: string) => post(a, threadId, 'agent', m, approvalId);
+  const say = (m: string, approvalId?: string, label: 'question' | null = null) => post(a, threadId, 'agent', m, approvalId, label);
   const prices = await a.dal.find<PriceRow>('prices');
   const known = [...new Set(prices.map((p) => p.item))];
   const suppliers = new Map((await a.dal.find<{ id: string; name: string }>('counterparties')).map((c) => [c.id, c.name]));
   const parsed = known.length ? await parse(text, known) : null;
   if (!parsed?.lines.length) return void await say(known.length
     ? `I could not tell what to quote. I can only quote items that have a price on record, and nothing here matched one. On record: ${known.slice(0, 8).join(', ')}${known.length > 8 ? ' and more' : ''}. Say which item, how many, and either the price or how much over cost, for example "500 of ${known[0]} at 12% over cost". If this job has no price on record yet, add its rate in Memory first, then ask again.`
-    : 'There are no prices on record yet, so I cannot quote anything. Add them in Memory first.');
+    : 'There are no prices on record yet, so I cannot quote anything. Add them in Memory first.', undefined, known.length ? 'question' : null);
   const today = now.toISOString().slice(0, 10);
   const lines: QuoteLine[] = [], problems: string[] = [], old: string[] = [];
   for (const l of parsed.lines) {
@@ -102,7 +112,7 @@ export async function prepareQuote(a: Actor, parse: QuoteParser, threadId: strin
     if (!rows.length) { problems.push(`There is no price on record for ${l.item} that is valid today.`); continue; }
     let use = rows;
     if (rows.length > 1) { // naming the supplier ("from Mill") picks one; otherwise it is asked, never guessed
-      const named = rows.filter((p) => suppliers.get(p.counterparty_id) && text.toLowerCase().includes(suppliers.get(p.counterparty_id)!.toLowerCase()));
+      const named = rows.filter((p) => suppliers.get(p.counterparty_id) && mentions(text, suppliers.get(p.counterparty_id)!));
       if (named.length === 1) use = named;
       else { problems.push(`There is more than one price on record for ${l.item}, from ${[...new Set(rows.map((p) => suppliers.get(p.counterparty_id) ?? 'a supplier'))].join(' and ')}. Say which supplier, for example "from ${suppliers.get(rows[0].counterparty_id) ?? 'the supplier'}".`); continue; }
     }
@@ -110,9 +120,9 @@ export async function prepareQuote(a: Actor, parse: QuoteParser, threadId: strin
     if (use[0].confirmed_at && now.getTime() - new Date(use[0].confirmed_at).getTime() > PRICE_STALE_DAYS * 86_400_000) old.push(l.item);
     lines.push({ item: l.item, priceId: use[0].id, quantity: l.quantity, ...(l.sell !== undefined ? { sell: l.sell } : { markup: l.markup }) });
   }
-  if (problems.length) return void await say(`I did not make a quote. ${problems.join(' ')}`);
+  if (problems.length) return void await say(`I did not make a quote. ${problems.join(' ')}`, undefined, 'question');
   const r = await draftQuote(a, { clientId: th.client_id, lines }, now);
-  if (r.status === 'incomplete') return void await say(`I did not make a quote. ${r.problems.join(' ')}`);
+  if (r.status === 'incomplete') return void await say(`I did not make a quote. ${r.problems.join(' ')}`, undefined, 'question');
   await attach(a, th.client_id, 'quote', r.quoteId, `quote:${r.quoteId}`);
   const [q] = await a.dal.find<{ items: { item: string; sell: number; quantity: number; currency: string; unit: string | null }[] }>('quotes', { id: r.quoteId });
   const verdict = r.check.status === 'below' ? ' This is BELOW your margin threshold.' : r.check.status === 'threshold_not_set' ? ' No margin threshold is set, so it is yours to judge.' : '';

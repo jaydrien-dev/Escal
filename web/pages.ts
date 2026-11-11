@@ -115,7 +115,7 @@ function card(c: Ctx, d: CardData): string {
 }
 
 export type Flash = { kind: string; id: string } | { error: string } | { ok: string };
-export interface InboxExtras { memory: MemoryCard[]; offer: boolean; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
+export interface InboxExtras { memory: MemoryCard[]; offer: boolean; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
 
 const TIERS = ['money', 'commitments', 'identity', 'general'];
 function memoryCard(c: Ctx, m: MemoryCard): string {
@@ -189,25 +189,38 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
   // Nothing waiting is a result, not an error: say so, and say what got done without the person.
   const clear = `<article class="card clear"><p class="summary">${esc(t(c.lang, 'inbox.allClear'))}</p>`
     + ((extra.away ?? []).length ? `<p class="muted">${esc(t(c.lang, 'inbox.away'))}</p><ul class="list">${extra.away!.map((x) => `<li>${esc(t(c.lang, x.key, { n: x.n }))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t(c.lang, 'inbox.empty'))}</p>`) + '</article>';
-  const cards = [
+  // Three quiet lanes instead of one stack: decisions first, then questions and to-dos, then notes and tidy-ups. Same cards, same buttons; only the grouping changed.
+  const mem = extra.memory, quiet = (m: MemoryCard) => !!m.routine || m.kind === 'tidy_up';
+  const bulk = (n: number, key: string, action: string, btn: string) => `<article class="card"><p class="summary">${esc(t(c.lang, key, { n }))}</p><form method="post" action="${action}" class="actions"><button class="primary">${esc(t(c.lang, btn))}</button></form></article>`;
+  const decide = [
     ...(extra.offer ? [`<article class="card"><p class="summary">${esc(t(c.lang, 'inbox.mem.offer'))}</p><form method="post" action="/settings/offer/accept"><button class="primary">${esc(t(c.lang, 'members.accept'))}</button></form></article>`] : []),
-    ...(extra.memory.filter((m) => m.routine).length > 1 ? [`<article class="card"><p class="summary">${esc(t(c.lang, 'inbox.mem.routineAll', { n: extra.memory.filter((m) => m.routine).length }))}</p><form method="post" action="/inbox/memory/approve-routine" class="actions"><button class="primary">${esc(t(c.lang, 'inbox.mem.approveRoutine'))}</button></form></article>`] : []),
-    ...(extra.memory.filter((m) => m.kind === 'tidy_up').length > 1 ? [`<article class="card"><p class="summary">${esc(t(c.lang, 'inbox.mem.tidyAll', { n: extra.memory.filter((m) => m.kind === 'tidy_up').length }))}</p><form method="post" action="/inbox/tidy/archive-all" class="actions"><button class="primary">${esc(t(c.lang, 'inbox.mem.archiveAll'))}</button></form></article>`] : []),
-    ...(extra.memory.filter((m) => m.kind === 'memory_approval' && !m.needsTier).length > 1 ? [`<article class="card"><form id="memsel" method="post" action="/inbox/memory/approve-selected" class="actions"><button class="primary">${esc(t(c.lang, 'inbox.mem.approveSelected'))}</button></form>${extra.all ? '' : `<p><a href="/inbox?all=1">${esc(t(c.lang, 'inbox.mem.tickSome'))}</a></p>`}</article>`] : []),
-    ...(extra.tasks ?? []).map((k) => taskCard(c, k, !!extra.admin)),
-    ...(extra.work ?? []).map((w) => workCard(c, w)),
-    ...extra.memory.map((m) => memoryCard(c, m)),
+    ...mem.filter((m) => !quiet(m)).map((m) => memoryCard(c, m)),
     ...rows,
   ];
-  // One card at a time (the laziness rule): decide it and the next one is there. "Not now" moves on without deciding anything. An error
-  // shows everything, so the message sits next to what it is about.
-  const one = cards.length > 1 && !extra.all && !(flash && 'error' in flash);
+  const work = [...(extra.tasks ?? []).map((k) => taskCard(c, k, !!extra.admin)), ...(extra.work ?? []).map((w) => workCard(c, w))];
+  const notes = [
+    ...(mem.filter((m) => m.routine).length > 1 ? [bulk(mem.filter((m) => m.routine).length, 'inbox.mem.routineAll', '/inbox/memory/approve-routine', 'inbox.mem.approveRoutine')] : []),
+    ...(mem.filter((m) => m.kind === 'tidy_up').length > 1 ? [bulk(mem.filter((m) => m.kind === 'tidy_up').length, 'inbox.mem.tidyAll', '/inbox/tidy/archive-all', 'inbox.mem.archiveAll')] : []),
+    ...(mem.filter((m) => m.kind === 'memory_approval' && !m.needsTier).length > 1 ? [`<article class="card"><form id="memsel" method="post" action="/inbox/memory/approve-selected" class="actions"><button class="primary">${esc(t(c.lang, 'inbox.mem.approveSelected'))}</button></form>${extra.all ? '' : `<p><a href="/inbox?all=1">${esc(t(c.lang, 'inbox.mem.tickSome'))}</a></p>`}</article>`] : []),
+    ...mem.filter(quiet).map((m) => memoryCard(c, m)),
+  ];
+  const cards = [...decide, ...work, ...notes];
+  // The overview: one tile per lane (tap to jump), a warm number when something is overdue or was passed on, and what got done without anyone.
+  const hot = items.some((i) => i.ap.status === 'escalated');
+  const doneN = (extra.away ?? []).reduce((s, x) => s + x.n, 0);
+  const tile = (id: string, n: number, key: string, warn = false) => n ? `<a href="#${id}"${warn ? ' class="hot"' : ''}><b>${n}</b>${esc(t(c.lang, key))}</a>` : '';
+  const glance = cards.length ? `<nav class="glance" aria-label="${esc(t(c.lang, 'inbox.glance'))}">${tile('lane-decide', decide.length, 'inbox.glance.decide', hot)}${tile('lane-work', work.length, 'inbox.glance.work', (extra.tasks ?? []).some((k) => k.overdue))}${tile('lane-notes', notes.length, 'inbox.glance.notes')}${doneN ? `<span><b>${doneN}</b>${esc(t(c.lang, 'inbox.glance.done'))}</span>` : ''}</nav>` : '';
+  const lane = (id: string, key: string, list: string[], lead = false) => list.length ? `<section class="lane${lead ? ' lead' : ''}" id="${id}" aria-labelledby="${id}-h"><h2 id="${id}-h">${esc(t(c.lang, key))}</h2>${list.join('')}</section>` : '';
+  // "Go through one by one" keeps the laziness rule for people who prefer it: decide a card and the next one is there; "Not now" moves on without deciding.
+  // An error shows everything, so the message sits next to what it is about.
+  const one = cards.length > 1 && !!extra.one && !extra.all && !(flash && 'error' in flash);
   const at = cards.length ? ((extra.at ?? 0) % cards.length + cards.length) % cards.length : 0;
   const list = !cards.length ? clear : one
     ? `<p class="muted" role="status">${esc(t(c.lang, 'inbox.position', { i: at + 1, n: cards.length }))}</p>${cards[at]}`
       + `<p class="actions"><a class="btn" href="/inbox?at=${at + 1}">${esc(t(c.lang, 'inbox.notNow'))}</a><a href="/inbox?all=1">${esc(t(c.lang, 'inbox.showEvery', { n: cards.length }))}</a></p>`
-    : cards.join('') + (cards.length > 1 && !(flash && 'error' in flash) ? `<p><a href="/inbox">${esc(t(c.lang, 'inbox.oneByOne'))}</a></p>` : '');
-  return page(c, t(c.lang, 'inbox.title'), `<div data-live-zone="inbox" data-live-topics="inbox,chat"><h1>${esc(t(c.lang, 'inbox.title'))}</h1>${banner}${waiting ? `<p class="muted" role="status">${esc(t(c.lang, 'inbox.waiting', { n: waiting }))}</p>` : ''}${extra.ownerHtml ? extra.ownerHtml(c) : ''}${next}${list}</div><script>${PUSH_SCRIPT}</script>`, 'inbox');
+    : lane('lane-decide', 'inbox.lane.decide', decide, true) + lane('lane-work', 'inbox.lane.work', work) + lane('lane-notes', 'inbox.lane.notes', notes)
+      + (cards.length > 1 && !(flash && 'error' in flash) ? `<p><a href="/inbox?one=1">${esc(t(c.lang, 'inbox.oneByOne'))}</a></p>` : '');
+  return page(c, t(c.lang, 'inbox.title'), `<div data-live-zone="inbox" data-live-topics="inbox,chat"><h1>${esc(t(c.lang, 'inbox.title'))}</h1>${banner}${glance}${extra.ownerHtml ? extra.ownerHtml(c) : ''}${next}${list}</div><script>${PUSH_SCRIPT}</script>`, 'inbox');
 }
 
 export interface TrailEntry { action: string; actor: string; at: Date | string; after: Record<string, unknown> | null }

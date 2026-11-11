@@ -709,5 +709,13 @@
   "owner.src.approvals": "TODO-TRANSLATE: approvals",
   "owner.src.tasks": "TODO-TRANSLATE: tasks",
   "owner.src.payments": "TODO-TRANSLATE: payment marks",
-  "owner.src.quotes": "TODO-TRANSLATE: quotes"
+  "owner.src.quotes": "TODO-TRANSLATE: quotes",
+  "inbox.glance": "TODO-TRANSLATE: 收件箱概览",
+  "inbox.glance.decide": "TODO-TRANSLATE: 待决定",
+  "inbox.glance.work": "TODO-TRANSLATE: 问题和待办",
+  "inbox.glance.notes": "TODO-TRANSLATE: 笔记和整理",
+  "inbox.glance.done": "TODO-TRANSLATE: 今天已替您完成",
+  "inbox.lane.decide": "TODO-TRANSLATE: 需要您决定",
+  "inbox.lane.work": "TODO-TRANSLATE: 问题和待办",
+  "inbox.lane.notes": "TODO-TRANSLATE: 笔记和整理"
 }

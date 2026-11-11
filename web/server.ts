@@ -107,12 +107,11 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
 
   const extras = async (a: Actor) => {
     const x = { memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), tasks: await taskInbox(a), admin: a.role === 'admin' };
-    const empty = !x.memory.length && !x.work.length && !x.tasks.length && !x.offer;
     // The closing lines and the next getting-started step are only worked out when they can show (an empty Inbox, an admin who is not set up yet).
     const ov = await ownerView(a);
     const bv = await briefView(a);
     const tv = await todayView(a, await dailyBrief(a));
-    return { ...x, ownerHtml: ov || bv || tv ? (c: Ctx) => (tv ? todayHtml(c, tv) : '') + (bv ? briefHtml(c, bv) : '') + (ov ? ownerHtml(c, ov) : '') : undefined, away: empty ? await awayLines(a.dal) : undefined, next: x.admin ? nextStep(await onboardingSteps(a)) : undefined };
+    return { ...x, ownerHtml: ov || bv || tv ? (c: Ctx) => (tv ? todayHtml(c, tv) : '') + (bv ? briefHtml(c, bv) : '') + (ov ? ownerHtml(c, ov) : '') : undefined, away: await awayLines(a.dal), next: x.admin ? nextStep(await onboardingSteps(a)) : undefined };
   };
 
   // The number on the Inbox tab and in the browser tab title, on every page. ponytail: recounted per page view; cache it if a tenant gets big.
@@ -222,7 +221,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         const flash: Flash | undefined = kind && ['approved', 'rejected', 'edited'].includes(kind) && new RegExp(`^${UUID}$`).test(id) ? { kind, id } : undefined;
         const ok = url.searchParams.get('ok');
         const note: Flash | undefined = flash ?? (ok === 'inbox.groupDone' ? { ok: t(lang, ok, { n: String(Number(url.searchParams.get('n')) || 0) }) } : ok === 'members.offerAccepted' || ok === 'inbox.mem.done' || ok === 'inbox.task.closed' ? { ok: t(lang, ok) } : undefined);
-        return send(res, 200, inboxPage(c, await inbox(a), note, { ...(await extras(a)), all: url.searchParams.get('all') === '1', at: Number(url.searchParams.get('at')) || 0 }), setLang);
+        return send(res, 200, inboxPage(c, await inbox(a), note, { ...(await extras(a)), all: url.searchParams.get('all') === '1', one: url.searchParams.get('one') === '1' || url.searchParams.has('at'), at: Number(url.searchParams.get('at')) || 0 }), setLang);
       }
       if (post && url.pathname === '/chat/transcribe') {
         // Voice input: a recording in, the words out (JSON). The cookie is SameSite=Lax (not sent on a post from another site) and only an audio content type is accepted, so another site cannot post here.

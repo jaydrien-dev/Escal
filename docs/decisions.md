@@ -324,3 +324,4 @@
   3. The "Pull now" button built its dependencies without the quote reader (the scheduled pull had it). Fixed.
 - "Add test emails" now gives every message a new Message-ID, so pressing it again adds mail that is read as new.
 - 11 Nov: /jobs/ was never routed in web/server.ts (404 on request links); fixed. Jev for client mail now gets the mail text (suite 12/12 live); chat shows the mail body excerpt.
+- 11 Nov: Inbox is an overview (tiles per lane, three lanes, soft raise on the first decision); one-by-one is a link (?one=1). Presentation only; no new tokens (uses shadow-raised and the existing TODO status names).

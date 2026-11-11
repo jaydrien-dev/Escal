@@ -676,3 +676,20 @@ test('the chat shows what the client wrote, not only that mail arrived', async (
   expect(first).toContain('When will our order of WIDGET-A arrive?');
   expect(first).toContain('can you confirm the payment terms?');
 });
+
+test('a short answer to the helper\'s question ("alpha") is read with the request it answers, and names the supplier by its distinctive word', async () => {
+  const { admin, employee } = await setup();
+  const sup2 = randomUUID();
+  await admin.dal.insert('counterparties', { id: sup2, type: 'supplier', name: 'Supplier Alpha', terms: {} });
+  await priced(admin, [{ item: 'silk', cost: 30 }]); // from "Mill"
+  await admin.dal.insert('prices', { id: randomUUID(), counterparty_id: sup2, item: 'silk', value: 25, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#2' });
+  const mine = await createClient(employee, 'Mine');
+  let n = 0; // the first message is a quote request; the short answer after it is not a request of its own
+  const jev: Jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: n++ === 0 ? 'quote' : 'other', confidence: 0.95 } } }; } } });
+  await send(employee, dep(jev), 'quote him 10 silk at 10%', mine.threadId);
+  expect((await messages(employee, mine.threadId)).at(-1)!.content).toContain('Say which supplier');
+  await send(employee, dep(jev), 'alpha', mine.threadId);
+  const done = (await messages(employee, mine.threadId)).at(-1)!;
+  expect(done.content).toContain('10 × silk at 27.5 USD per kg');
+  expect(done.approval_id).toBeTruthy();
+});
