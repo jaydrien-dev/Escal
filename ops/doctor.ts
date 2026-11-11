@@ -45,7 +45,7 @@ export function checkEnv(e: Env): Line[] {
   // models
   if (!has(e, 'OPENROUTER_API_KEY')) add('Language model', 'todo', 'OPENROUTER_API_KEY is empty.');
   else if (!/^sk-or-/.test(e.OPENROUTER_API_KEY!.trim())) add('Language model', 'bad', 'OPENROUTER_API_KEY should start with sk-or-.');
-  else add('Language model', has(e, 'LLM_MODEL') ? 'ok' : 'todo', has(e, 'LLM_MODEL') ? `OpenRouter key is set; model ${e.LLM_MODEL}${e.LLM_EFFORT ? `, effort ${e.LLM_EFFORT}` : ''}.` : 'LLM_MODEL is empty (for example anthropic/claude-haiku-5.5).');
+  else add('Language model', has(e, 'LLM_MODEL') ? 'ok' : 'todo', has(e, 'LLM_MODEL') ? `OpenRouter key is set; model ${e.LLM_MODEL}${e.LLM_EFFORT ? `, effort ${e.LLM_EFFORT}` : ''}.` : 'LLM_MODEL is empty (an OpenRouter model id, see docs/INTEGRATIONS.md).');
   add('Jev', has(e, 'TYPESAFE_API_KEY') ? 'ok' : 'todo', has(e, 'TYPESAFE_API_KEY') ? 'TYPESAFE_API_KEY is set.' : 'TYPESAFE_API_KEY is empty. Without it a person decides everything Jev would decide.');
   add('Voice input', has(e, 'STT_API_KEY') ? 'ok' : 'later', has(e, 'STT_API_KEY') ? 'STT_API_KEY is set.' : 'Optional: STT_API_KEY turns the microphone on.');
 
