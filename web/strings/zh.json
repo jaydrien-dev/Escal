@@ -119,7 +119,7 @@
   "chat.helper": "TODO-TRANSLATE: the helper",
   "chat.handledBy": "TODO-TRANSLATE: Handled by {agent}",
   "chat.unverified": "TODO-TRANSLATE: Unverified",
-  "chat.intro": "TODO-TRANSLATE: Tell me what you want. I pass it to the Builder (creates or changes workflows) or the Strategy agent (looks at and plans the business), and I always say which one has it.",
+  "chat.intro": "TODO-TRANSLATE: Tell me what you want. I pass it to the Builder (creates or changes workflows) or the Admin agent (looks after the back office and plans the business), and I always say which one has it.",
   "chat.typing": "TODO-TRANSLATE: Thinking…",
   "chat.offline": "TODO-TRANSLATE: That did not send. Check your connection and try again.",
   "chat.history": "TODO-TRANSLATE: Conversation",
