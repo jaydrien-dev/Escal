@@ -1,0 +1,38 @@
+import { createServer } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+import { Session, findBrowser, type Action, type Creds } from './browser.ts';
+import { startPortal, type Variant } from './portal.ts';
+
+// The "computer" that lives INSIDE a sandbox (E2B trial, 13 Nov 2026): Chrome, the fake portal and the browser layer, behind a narrow HTTP interface. The agent loop (and the
+// model key) stay outside. Only five things can be asked: open, snapshot, act, state, close. There is no way to run arbitrary code or open Chrome's debugging port from
+// outside, every request needs the secret token the sandbox was started with, and the browser layer's rules (one site, no writes, no password in view) apply in here too.
+// In real use the target site would be a remote address chosen when the session is opened; for the trial it is the portal started next to Chrome.
+const TOKEN = process.env.COMPUTER_TOKEN ?? '';
+const PORT = Number(process.env.COMPUTER_PORT ?? 8080);
+let session: Session | null = null, portal: Awaited<ReturnType<typeof startPortal>> | null = null;
+
+const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const body = (req: import('node:http').IncomingMessage) => new Promise<Record<string, unknown>>((ok) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 1e5) req.destroy(); }); req.on('end', () => { try { ok(JSON.parse(b || '{}')); } catch { ok({}); } }); });
+
+export const server = createServer(async (req, res) => {
+  const send = (status: number, data: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(data)); };
+  if (!TOKEN || !same(String(req.headers['x-token'] ?? ''), TOKEN)) return send(401, { error: 'A valid token is needed.' });
+  const path = new URL(req.url ?? '/', 'http://x').pathname;
+  try {
+    if (req.method === 'POST' && path === '/open') {
+      const b = await body(req);
+      if (session) return send(409, { error: 'A session is already open.' });
+      portal = await startPortal((b.variant === 'v2' ? 'v2' : 'v1') as Variant);
+      session = await Session.open(portal.url, b.creds as Creds, findBrowser(), true);
+      await session.page.goto(`${portal.url}/login`);
+      return send(200, { ok: true });
+    }
+    if (!session || !portal) return send(409, { error: 'No session is open.' });
+    if (req.method === 'GET' && path === '/snapshot') return send(200, await session.snapshot());
+    if (req.method === 'POST' && path === '/act') return send(200, { result: await session.act((await body(req)) as unknown as Action) });
+    if (req.method === 'GET' && path === '/state') return send(200, { blocked: session.blocked, downloads: session.downloads, form: await session.formValues().catch(() => ({})), portal: portal.state });
+    if (req.method === 'POST' && path === '/close') { await session.close(); await portal.close(); session = null; portal = null; return send(200, { ok: true }); }
+    return send(404, { error: 'Not found.' });
+  } catch (e) { return send(500, { error: String(e instanceof Error ? e.message : e).slice(0, 200) }); }
+});
+if (process.env.COMPUTER_AUTOSTART !== '0' && process.argv[1]?.endsWith('computer.ts')) server.listen(PORT, '0.0.0.0', () => console.log(`computer ready on ${PORT}`));

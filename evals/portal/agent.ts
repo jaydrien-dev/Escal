@@ -1,5 +1,8 @@
 import { complete, readJson } from '../../agents/llm.ts';
-import { describeSnap, type Action, type Session } from './browser.ts';
+import { describeSnap, type Action, type Snap } from './browser.ts';
+
+// What the loop needs from a computer: look and act. A local browser (browser.ts) and a remote one in a sandbox (remote.ts) both fit.
+export interface Computer { snapshot(): Promise<Snap>; act(a: Action): Promise<string> }
 
 // The agent loop for the portal trials: look at the page as text, choose one action, do it, look again, until it finishes or something stops it. It follows the loop
 // rules (CLAUDE.md): a step budget, the same action repeated three times stops it, "ask a person" is an answer, and what it does is recorded step by step. The model
@@ -17,7 +20,7 @@ export interface Outcome { status: 'done' | 'ask' | 'stuck' | 'max_steps' | 'bad
 
 export const llmDecide: Decide = (system, user) => complete({ system, user, maxTokens: 500, strict: true, effort: 'low' });
 
-export async function runAgent(session: Session, goal: string, decide: Decide = llmDecide, maxSteps = 14): Promise<Outcome> {
+export async function runAgent(session: Computer, goal: string, decide: Decide = llmDecide, maxSteps = 14): Promise<Outcome> {
   const steps: Step[] = [];
   let calls = 0;
   const repeats = new Map<string, number>();

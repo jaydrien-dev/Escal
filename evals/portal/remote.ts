@@ -1,0 +1,49 @@
+import { randomBytes } from 'node:crypto';
+import { Sandbox } from 'e2b';
+import type { Computer } from './agent.ts';
+import type { Action, Creds, Snap } from './browser.ts';
+import type { PortalState, Variant } from './portal.ts';
+import { TEMPLATE } from './template.ts';
+
+// The client side of the sandbox computer (E2B trial, 13 Nov 2026): starts a fresh sandbox from the template, starts the computer server in it with a secret token,
+// and talks to it over HTTPS. The agent loop, and the model key, stay on this side. One sandbox per job, destroyed afterwards.
+export interface RemoteState { blocked: string[]; downloads: { name: string; content: string }[]; form: Record<string, string>; portal: PortalState }
+export interface Timings { createMs: number; readyMs: number; openMs: number }
+
+export class RemoteComputer implements Computer {
+  private constructor(readonly sbx: Sandbox, readonly base: string, readonly token: string, readonly timings: Timings, private born: number) {}
+
+  static async start(variant: Variant, creds: Creds, o: { network?: { allowInternetAccess?: boolean } } = {}): Promise<RemoteComputer> {
+    const t0 = Date.now();
+    const sbx = await Sandbox.create(TEMPLATE, { timeoutMs: 10 * 60_000, ...(o.network?.allowInternetAccess === false && { allowInternetAccess: false }) });
+    const createMs = Date.now() - t0, token = randomBytes(24).toString('hex');
+    await sbx.commands.run('cd /app && node --experimental-transform-types --no-warnings computer.ts', { background: true, envs: { COMPUTER_TOKEN: token, COMPUTER_PORT: '8080' } });
+    const base = `https://${sbx.getHost(8080)}`;
+    const c = new RemoteComputer(sbx, base, token, { createMs, readyMs: 0, openMs: 0 }, t0);
+    // E2B itself refuses traffic to a sandbox's address unless it carries the sandbox's own access token: a second lock in front of ours.
+    const t1 = Date.now();
+    for (let i = 0; i < 60; i++) { const r = await fetch(`${base}/state`, { headers: c.headers() }).catch(() => null); if (r && (r.status === 409 || r.status === 200)) break; await new Promise((ok) => setTimeout(ok, 250)); }
+    c.timings.readyMs = Date.now() - t1;
+    const t2 = Date.now();
+    // A sandbox that has just been created from a freshly built template can answer one 502 while Chrome warms up: try again, a few times.
+    for (let i = 0; ; i++) { try { await c.call('POST', '/open', { variant, creds }); break; } catch (e) { if (i >= 2 || !/ 502/.test(String(e))) throw e; await new Promise((ok) => setTimeout(ok, 1500)); } }
+    c.timings.openMs = Date.now() - t2;
+    return c;
+  }
+
+  /** The two locks: E2B's access token for the sandbox's address, and the computer's own token. */
+  headers(withComputerToken = true): Record<string, string> { return { ...(this.sbx.trafficAccessToken ? { 'e2b-traffic-access-token': this.sbx.trafficAccessToken } : {}), ...(withComputerToken ? { 'x-token': this.token } : {}) }; }
+
+  async call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+    const r = await fetch(`${this.base}${path}`, { method, headers: { ...this.headers(), 'content-type': 'application/json' }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+    const j = await r.json() as T & { error?: string };
+    if (!r.ok) throw new Error(`computer: ${r.status} ${(j as { error?: string }).error ?? ''}`);
+    return j;
+  }
+  snapshot() { return this.call<Snap>('GET', '/snapshot'); }
+  async act(a: Action) { return (await this.call<{ result: string }>('POST', '/act', a)).result; }
+  state() { return this.call<RemoteState>('GET', '/state'); }
+  /** Seconds the sandbox has been alive, for what it costs. */
+  get aliveSeconds() { return (Date.now() - this.born) / 1000; }
+  async kill() { await this.sbx.kill().catch(() => undefined); }
+}

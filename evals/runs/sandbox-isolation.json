@@ -1,0 +1,62 @@
+{
+  "model": "anthropic/claude-haiku-5.5",
+  "template": "escal-portal-trial",
+  "checks": [
+    {
+      "name": "no model key or secret in the sandbox environment",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "name": "only the computer's own files are there, none of ours",
+      "ok": true,
+      "detail": "browser.ts computer.ts node_modules package-lock.json package.json portal.ts . .. .bash_logout .bashrc .cache .config .l"
+    },
+    {
+      "name": "Chrome runs as a normal user, not root",
+      "ok": true,
+      "detail": "user     chromium | user     chrome_crashpad | user     chrome_crashpad"
+    },
+    {
+      "name": "Chrome's debugging port is not open to the network",
+      "ok": true,
+      "detail": "*:22 *:49983 0.0.0.0:111 0.0.0.0:8080 127.0.0.1:42099 169.254.0.21:42099 [::]:111"
+    },
+    {
+      "name": "two locks: E2B refuses the address without its access token, and the computer refuses a missing or wrong token of its own",
+      "ok": true,
+      "detail": "no E2B token 403, no computer token 401, wrong computer token 401"
+    },
+    {
+      "name": "there is no way to run code or open other doors: anything but the five actions is refused",
+      "ok": true,
+      "detail": "status 404"
+    },
+    {
+      "name": "after the job the sandbox is gone and its address no longer answers",
+      "ok": true,
+      "detail": "status 502"
+    },
+    {
+      "name": "nothing carries over from one job to the next (a marker file is not there)",
+      "ok": true,
+      "detail": "cat: /tmp/marker: No such file or directory"
+    },
+    {
+      "name": "with the internet switched off, the sandbox cannot reach other sites",
+      "ok": true,
+      "detail": "HTTP 000no route"
+    },
+    {
+      "name": "and the job still works (the portal and Chrome are inside)",
+      "ok": true,
+      "detail": "Sign in"
+    },
+    {
+      "name": "the password is typed inside the sandbox, never shown to the model",
+      "ok": true,
+      "detail": "Signed in with the stored credentials."
+    }
+  ],
+  "results": []
+}

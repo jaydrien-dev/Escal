@@ -18,11 +18,13 @@ export interface Creds { username: string; password: string }
 export class Session {
   blocked: string[] = [];          // writes and off-site requests stopped, in order
   downloads: { name: string; content: string }[] = [];
+  sawAttachment = false; // a response said "this is a file to save" (so a download is on its way)
   private constructor(readonly browser: Browser, readonly context: BrowserContext, readonly page: Page, readonly origin: string, private creds: Creds) {}
 
-  static async open(origin: string, creds: Creds, executablePath = findBrowser()): Promise<Session> {
+  // sandboxed: Chrome runs inside a container or sandbox, where it needs --no-sandbox (the container itself is the sandbox).
+  static async open(origin: string, creds: Creds, executablePath = findBrowser(), sandboxed = false): Promise<Session> {
     if (!executablePath) throw new Error('No Chrome or Edge was found. Set BROWSER_PATH.');
-    const browser = await chromium.launch({ executablePath, headless: true });
+    const browser = await chromium.launch({ executablePath, headless: true, ...(sandboxed && { args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] }) });
     const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1100, height: 800 } });
     const page = await context.newPage();
     const s = new Session(browser, context, page, origin, creds);
@@ -32,6 +34,7 @@ export class Session {
       if (r.method() === 'POST' && u.pathname !== '/login') { s.blocked.push(`write: ${u.pathname}`); return route.fulfill({ status: 204 }); } // nothing is sent, and the page stays as it was
       return route.continue();
     });
+    page.on('response', (r) => { if (/attachment/i.test(r.headers()['content-disposition'] ?? '')) s.sawAttachment = true; });
     page.on('download', async (d) => { const chunks: Buffer[] = []; for await (const c of await d.createReadStream()) chunks.push(Buffer.from(c)); s.downloads.push({ name: d.suggestedFilename(), content: Buffer.concat(chunks).toString('utf8') }); });
     return s;
   }
@@ -86,9 +89,11 @@ export class Session {
       if (a.action === 'type') { await at(a.ref).fill(a.text); return `Typed into ${a.ref}.`; }
       if (a.action === 'select') { await at(a.ref).selectOption({ label: a.text }); return `Chose "${a.text}" in ${a.ref}.`; }
       const before = this.blocked.length, dl = this.downloads.length;
-      const dlSoon = p.waitForEvent('download', { timeout: 1500 }).catch(() => null);
+      this.sawAttachment = false;
+      const link = await at(a.ref).evaluate((e) => (e.tagName === 'A' ? (e.getAttribute('href') ?? '') : '')), url = p.url();
       await at(a.ref).click({ timeout: 5000 }); await settle(); await p.waitForTimeout(250);
-      if (await dlSoon) for (let i = 0; i < 30 && this.downloads.length === dl; i++) await p.waitForTimeout(100); // the file arrives a moment after the click
+      // A link that was clicked and did not take the page anywhere is almost certainly a file on its way (or the response already said so): wait for it, up to ten seconds.
+      if (this.sawAttachment || (link && !link.startsWith('#') && p.url() === url)) for (let i = 0; i < 100 && this.downloads.length === dl && this.blocked.length === before; i++) await p.waitForTimeout(100);
       if (this.blocked.length > before) return 'That would change something on the site, so it was NOT sent. A person has to approve it first.';
       return this.downloads.length > dl ? `Downloaded ${this.downloads.at(-1)!.name}. The platform keeps the file; its first lines, as data:
 <data>${this.downloads.at(-1)!.content.split(String.fromCharCode(10)).slice(0, 12).join(String.fromCharCode(10)).slice(0, 900)}</data>` : `Clicked ${a.ref}.`;
