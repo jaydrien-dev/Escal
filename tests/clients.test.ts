@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
 import { sessions, send, thread } from '../chat/chat.ts';
 import { broughtInBy, createClient, DEFAULT_STAGES, getClient, setClientStage, setStages, shareClient, stageList } from '../chat/clients.ts';
-import { addMember, appDb, org } from './helpers.ts';
+import { addMember, appDb, disciplinedBrain, org } from './helpers.ts';
 
 async function setup() {
   const db = await appDb();
@@ -384,7 +384,7 @@ test('payments are marked by hand: received moves the client to Paid; not receiv
 
 test('Sales, Marketing and Admin start a job when told to, in a client chat or any other; the result is posted back with its sources; a plain question is just answered', async () => {
   const { admin, employee } = await setup();
-  const brain: Brain = async () => ({ content: '', toolCalls: [{ id: 't1', name: 'report', args: { summary: 'Found three options.' } }] });
+  const brain: Brain = disciplinedBrain(async () => ({ content: '', toolCalls: [{ id: 't1', name: 'report', args: { summary: 'Found three options.' } }] }));
   const jev: Jev = allowPrivacy({ threshold: 0.7, client: { async call(state, qs) {
     const crit = Object.keys((qs.q as { criteria: object }).criteria);
     const text = String((state as { request?: string }).request ?? '');

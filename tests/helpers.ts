@@ -42,3 +42,16 @@ export const allowPrivacy = (j: Jev): Jev => ({
   client: { call: async (state, qs) => ('allowed' in ((qs.q as { criteria?: object }).criteria ?? {})
     ? { model: 'jev-test-1', answers: { q: { type: 'choice', choice: 'allowed', confidence: 0.95 } } } : j.client.call(state, qs)) },
 });
+
+// A helper now works by the loop rules (CLAUDE.md, Loop Engineering): a plan first, and an outcome for every step in its report. A scripted model in a test
+// speaks that way through this wrapper; the tests of the rules themselves (tests/discipline.test.ts) use scripts that do not.
+import type { Brain, ChatMsg, ModelTurn } from '../agents/llm.ts';
+export function disciplined(t: ModelTurn, history: ChatMsg[]): ModelTurn {
+  if (!t.toolCalls.length) return t;
+  const calls = t.toolCalls.map((c) => c.name === 'report' && !('steps' in c.args)
+    ? { ...c, args: { ...c.args, steps: [{ n: 1, outcome: Array.isArray(c.args.evidence) && c.args.evidence.length ? 'found' : 'not_found', refs: Array.isArray(c.args.evidence) ? c.args.evidence.map((e: { ref: string }) => e.ref) : [] }] } } : c);
+  const planned = history.some((m) => (m as { tool_calls?: { function: { name: string } }[] }).tool_calls?.some((x) => x.function.name === 'plan'));
+  if (!planned && !calls.some((c) => c.name === 'plan' || c.name === 'ask_person')) calls.unshift({ id: 'c-plan-auto', name: 'plan', args: { steps: ['Do what the job asks'] } });
+  return { ...t, toolCalls: calls };
+}
+export const disciplinedBrain = (b: Brain): Brain => async (req) => disciplined(await b(req), req.messages);

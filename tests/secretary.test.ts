@@ -9,7 +9,7 @@ import { doIt } from '../chat/session.ts';
 import type { Jev } from '../decisions/jev.ts';
 import { addItem, listItems, uploadDocument } from '../memory/memory.ts';
 import { storage } from './fixtures.ts';
-import { addMember, allowPrivacy, appDb, org } from './helpers.ts';
+import { addMember, allowPrivacy, appDb, disciplinedBrain, org } from './helpers.ts';
 
 // The Secretary reads a meeting transcript uploaded in a session chat and writes minutes, decisions and action items that each cite the lines they come
 // from; it finds free time on the connected calendars and says what is on today. It reads and drafts: it never books or sends.
@@ -254,9 +254,9 @@ test('a Secretary job finds free time with its own tool, cites the events it rea
     return { content: '', toolCalls: [{ id: 'c3', name: 'report', args: { summary: 'Free: see the slots.', evidence: [{ ref: events[0].ref, note: 'a busy block it avoided' }] } }] };
   };
   const id = await startTask(s.admin, 'secretary', 'Find an hour for a supplier call this week');
-  const t = await runTask(s.admin, { brain, st: s.st, jev }, id);
+  const t = await runTask(s.admin, { brain: disciplinedBrain(brain), st: s.st, jev }, id);
   expect(t.status).toBe('done');
-  expect(seen[0].sort()).toEqual(['find_free_slots', 'read_document', 'report', 'search_memory']);
+  expect(seen[0].sort()).toEqual(['ask_person', 'find_free_slots', 'plan', 'read_document', 'report', 'search_memory']);
   expect(seen[0]).not.toContain('read_page');
   expect(t.tools_used).toMatchObject({ find_free_slots: 1, report: 1 });
   expect(t.result!.evidence[0].ref).toMatch(/^memory_item:/);

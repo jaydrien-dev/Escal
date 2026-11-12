@@ -29,3 +29,19 @@
 - Working days and holidays per organisation (business days are Monday to Friday only).
 - Which model-using checks, if any, to add next (each would be off until an admin turns it on).
 - ms and zh strings are marked TODO-TRANSLATE.
+
+## Update (12 Nov 2026, later): the same framework for jobs a helper does when asked
+Where each rule lives, by kind of work:
+
+| Rule | Standing checks (`agents/loops.ts`) | Jobs when asked (`agents/team.ts`) | Chat answers (`agents/chatloop.ts`) | Builder drafts (`workflows/builder.ts`) |
+|---|---|---|---|---|
+| 1 Plan and state | `loop_runs`, step by step | `plan` tool first, saved in `agent_tasks.plan` | one short turn: not applicable | the draft is saved as a version |
+| 2 Execute and observe | read-only toolbox, alerts read back | tool results recorded by the platform; sources it really read | tool results recorded | schema validation of every definition |
+| 3 Maker-checker | source must be a real record | report checked: step outcomes, a source behind each "found", no unseen source; figures traced (note) | figures traced (note) | evidence coverage; schema check |
+| 4 Circuit breakers | two failures stop it; NeedsPerson | `ask_person`; same failing call twice is blocked; 4 failures in a row stop; two rejected reports stop | same failing call twice is blocked; failure streak ends the answer | validation retried a fixed number of times |
+| 5 Memory | "Not useful" mutes a finding | caught mistakes become rules read by the next job | the same rules are read | not changed |
+
+- A job's report now needs `steps` (an outcome for each plan step). Two rejected reports end the job as "Not verified"; what the helper said is kept and marked.
+- New: `agents/discipline.ts` (shared), `agent_tasks.plan`, `agent.lesson` audit entries, `tests/discipline.test.ts` (8). Existing scripted-model tests use `disciplined` in `tests/helpers.ts`.
+- Not changed on purpose: the Builder's draft path and the strategy workspace already validate and propose; they were left as they are.
+- Not tested: a real model following the procedure (a model that ignores `plan` costs one bounce, then the job stops). Watch the first real jobs; if models bounce a lot, the turn budgets (research 10, builder 8, others 6) may need to rise.

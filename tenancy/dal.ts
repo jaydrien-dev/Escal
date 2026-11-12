@@ -48,7 +48,7 @@ const TABLES: Record<string, string[]> = {
   document_chunks: ['id', 'document_id', 'seq', 'first_line', 'body'],
   chat_summaries: ['id', 'thread_id', 'upto_seq', 'content', 'tokens_before', 'tokens_after', 'auto', 'calls', 'created_at'],
   chat_threads: ['id', 'title', 'agent', 'client_id', 'workflow_id', 'created_by'],
-  agent_tasks: ['id', 'thread_id', 'agent', 'goal', 'parent_id', 'status', 'context', 'transcript', 'result', 'turns', 'model_calls', 'tools_used', 'node_id', 'created_by', 'finished_at'],
+  agent_tasks: ['id', 'thread_id', 'agent', 'goal', 'parent_id', 'status', 'context', 'transcript', 'result', 'turns', 'model_calls', 'tools_used', 'plan', 'node_id', 'created_by', 'finished_at'],
   research_jobs: ['id', 'topic', 'node_id', 'status', 'summary', 'created_by'],
   observations: ['id', 'workflow_id', 'workflow_version_id', 'issue_type', 'key', 'evidence', 'explanation', 'proposed_fix', 'status'],
   integration_connections: ['id', 'provider', 'scopes', 'secret_hash', 'status'],

@@ -119,3 +119,7 @@ export const UNANSWERED_AFTER_BUSINESS_DAYS = 2;
 export const QUIET_CLIENT_BUSINESS_DAYS = 5;
 export const PRICE_ENDS_WITHIN_DAYS = 7;
 export const FAILED_JOB_FLAG_DAYS = 3;
+// How many learned rules a helper reads at the start of a job or chat answer (Loop Engineering rule 5), and how long a job may run before a restart is assumed. Placeholders.
+export const MAX_LESSONS_IN_PROMPT = 5;
+export const STALE_JOB_MINUTES = 30;
+export const MAX_FAILURE_STREAK = 4;

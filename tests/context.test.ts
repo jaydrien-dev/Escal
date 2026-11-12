@@ -10,7 +10,7 @@ import type { Jev } from '../decisions/jev.ts';
 import { addItem, approveItem } from '../memory/memory.ts';
 import { usageToday } from '../workflows/usage.ts';
 import { storage } from './fixtures.ts';
-import { addMember, allowPrivacy, appDb, org } from './helpers.ts';
+import { addMember, allowPrivacy, appDb, disciplinedBrain, org } from './helpers.ts';
 
 // The helpers have a working memory like a context window: a chat or a job holds up to a limit, then the older part is compacted into a summary,
 // by itself or when a person types /compact. Nothing is deleted, and the summary is a record anyone can read.
@@ -125,7 +125,7 @@ test('inside a long job the middle is folded into a summary, the goal and the la
     if (turn < 6) return { content: big, toolCalls: [{ id: `c${turn}`, name: 'search_memory', args: { query: 'supplier lead time' } }] };
     return { content: '', toolCalls: [{ id: 'cr', name: 'report', args: { summary: 'Supplier A: 14 days.', evidence: [{ ref: `memory_item:${r.id}`, note: 'the lead time' }] } }] };
   };
-  const deps: TeamDeps = { brain, st: storage(), jev, contextWindow: 700 };
+  const deps: TeamDeps = { brain: disciplinedBrain(brain), st: storage(), jev, contextWindow: 700 };
   const id = await startTask(admin, 'research', 'Find the lead time for supplier A');
   const t = await runTask(admin, deps, id);
   expect(t.status).toBe('done');

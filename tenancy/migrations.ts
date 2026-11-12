@@ -388,6 +388,10 @@ GRANT UPDATE (status, steps, found, raised, error, ended_at) ON loop_runs TO esc
 CREATE INDEX IF NOT EXISTS loop_runs_by_loop ON loop_runs (tenant_id, loop, seq);
 `,
   },
+  {
+    name: 'a recorded plan on every helper job, 12 Nov 2026',
+    sql: `ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS plan jsonb NOT NULL DEFAULT '[]';`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

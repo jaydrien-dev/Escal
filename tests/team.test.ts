@@ -6,7 +6,7 @@ import { runResearch, startResearch } from '../agents/research.ts';
 import type { Jev, JevQuestion } from '../decisions/jev.ts';
 import { addItem, approveItem } from '../memory/memory.ts';
 import { setDailyLimit, usageToday } from '../workflows/usage.ts';
-import { allowPrivacy, appDb, org } from './helpers.ts';
+import { allowPrivacy, appDb, disciplined, org } from './helpers.ts';
 import { storage } from './fixtures.ts';
 
 // The helpers are real agents: each in its own loop with its own prompt, tools, context and budget, several at once. The model here is a script,
@@ -18,7 +18,7 @@ function brain(replies: Reply[], log: { system: string; messages: ChatMsg[]; too
   return async (req) => {
     const i = n++;
     log.push({ system: req.system, messages: structuredClone(req.messages), tools: req.tools.map((t) => t.name), at: Date.now() });
-    return replies[Math.min(i, replies.length - 1)]({ system: req.system, messages: req.messages, toolNames: req.tools.map((t) => t.name) }, i);
+    return disciplined(await replies[Math.min(i, replies.length - 1)]({ system: req.system, messages: req.messages, toolNames: req.tools.map((t) => t.name) }, i), req.messages);
   };
 }
 const call = (name: string, args: object, id = `c-${name}-${Math.random().toString(36).slice(2, 7)}`): ModelTurn => ({ content: '', toolCalls: [{ id, name, args: args as Record<string, unknown> }] });
@@ -67,7 +67,7 @@ test('a source the helper never read is refused, a job with no source says so, a
   const stubborn = brain([() => call('report', invented)]);
   const bad = await runTask(s.admin, s.deps(stubborn), await startTask(s.admin, 'research', 'Lead time again?'));
   expect(bad.status).toBe('stopped');
-  expect(bad.result!.summary).toContain('without reporting');
+  expect(bad.result!.summary).toContain('Not verified'); // two rejected reports: not tried a third time
   expect(bad.result!.evidence).toEqual([]);
   // Finding nothing is reportable, and the platform itself says no record backs it
   const empty = await runTask(s.admin, s.deps(brain([() => call('report', { summary: 'I found nothing on this.' })])), await startTask(s.admin, 'research', 'Anything on unicorn pricing?'));
@@ -115,7 +115,7 @@ test('the Builder hands jobs to other helpers and they work at the same time, ea
   const log: Parameters<typeof brain>[1] = [];
   const spans: Record<string, { start: number; end: number }> = {};
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const b: Brain = async (req) => {
+  const raw: Brain = async (req) => {
     const first = String((req.messages[0] as { content: string }).content);
     const who = req.system.includes('Builder agent') ? 'builder' : first.includes('PRICES') ? 'sales' : 'admin';
     const turn = req.messages.filter((m) => m.role === 'assistant').length;
@@ -131,6 +131,7 @@ test('the Builder hands jobs to other helpers and they work at the same time, ea
     spans[who].end = Date.now();
     return call('report', { summary: `${who} is done.` });
   };
+  const b: Brain = async (req) => disciplined(await raw(req), req.messages);
   const t = await runTask(s.admin, s.deps(b), await startTask(s.admin, 'builder', 'Prepare for the supplier meeting'));
   expect(t.status).toBe('done');
   expect(spans.sales.start).toBeLessThan(spans.admin.end);
@@ -191,7 +192,7 @@ test('jobs left waiting are picked up and run side by side; another organisation
   const theirs = await startTask(other.actor, 'admin', 'Not yours');
   let live = 0, peak = 0;
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const deps = s.deps(async () => { live++; peak = Math.max(peak, live); await wait(60); live--; return call('report', { summary: 'Done.' }); });
+  const deps = s.deps(async () => { live++; peak = Math.max(peak, live); await wait(60); live--; return disciplined(call('report', { summary: 'Done.' }), []); });
   expect(await runQueued(s.admin.dal, deps)).toBe(2);
   expect(peak).toBe(2); // both at once
   const rows = await s.admin.dal.find<{ id: string; status: string }>('agent_tasks');

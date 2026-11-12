@@ -567,6 +567,7 @@ CREATE TABLE agent_tasks (
   turns integer NOT NULL DEFAULT 0,
   model_calls integer NOT NULL DEFAULT 0,
   tools_used jsonb NOT NULL DEFAULT '{}',
+  plan jsonb NOT NULL DEFAULT '[]', -- the steps the helper set itself, and what each came to (Loop Engineering rule 1): recorded as the job goes
   node_id uuid,
   created_by uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),

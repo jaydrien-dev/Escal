@@ -72,3 +72,9 @@ Built so far: one sign-in for mail, files and calendar; the day-one brief; sugge
 
 ## Microsoft 365 sign-in (switched off, founder, 11 Nov 2026)
 Mail over IMAP, OneDrive and SharePoint files, and Calendar for Microsoft accounts. It is built and tested (adapters, sign-in with the per-service tokens Microsoft needs, the one sign-in for all three) and switched off: no button, and its sign-in routes refuse (`SIGN_IN_PROVIDERS` in `config/asks.ts`). To turn it on: add `'microsoft'` there, register the app in Microsoft Entra (steps in `docs/INTEGRATIONS.md`, "Future additions"), and set `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`. Company accounts need their admin to approve the app and to have IMAP enabled; publisher verification is advisable. Not yet tried against a real Microsoft account.
+
+## Model-using standing checks (founder, 12 Nov 2026: "ok for now, but keep in future additions")
+- A weekly Admin review of margins and quotes that need a decision, written as an approval item.
+- Drafted nudges for unpaid orders and open supplier questions (the quote chaser already does this for quiet quotes).
+- Reading attachments (invoices, delivery notes) and matching them to orders, with every value cited.
+Each would be a check in `agents/standing.ts` with `usesModel: true`: off until an admin turns it on, under the daily ceiling, recorded before it starts.
