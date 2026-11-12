@@ -90,7 +90,7 @@ const EMAIL = /[^\s@<>,;()"']+@[^\s@<>,;()"']+\.[^\s@<>,;()"'.]+/;
 const JOBBERS: ChatAgent[] = ['sales', 'marketing', 'admin', 'secretary'];
 export const UNSURE_TEXT = 'I am not sure who should take this yet. Could you tell me a little more about what you need?';
 
-interface Msg { id: string; seq: number | string; created_at: Date | string; role: 'user' | 'agent'; content: string; label: string | null; agent: ChatAgent | null; thread_id: string | null; approval_id: string | null }
+interface Msg { id: string; seq: number | string; created_at: Date | string; role: 'user' | 'agent'; content: string; label: string | null; agent: ChatAgent | null; thread_id: string | null; approval_id: string | null; author: string | null }
 export interface Thread { id: string; title: string; agent: ChatAgent | null; client_id: string | null; workflow_id: string | null; created_by: string; created_at: Date | string }
 const fail = (m: string): never => { throw new AccountError(m); };
 const isAgent = (x: string): x is ChatAgent => (AGENTS as readonly string[]).includes(x);

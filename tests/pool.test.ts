@@ -111,3 +111,26 @@ test('an ordinary chat is not a client, so nothing is picked up there; an admin 
     expect(await s.o.actor.dal.find('audit_log', { action: 'client.picked_up' })).toHaveLength(0);
   } finally { s.server.close(); }
 });
+
+test('what another person wrote in a client\'s chat shows like a group chat: on the left with their name, no notice; your own stay on the right; the sessions stay separate', async () => {
+  const s = await boot();
+  try {
+    const c = await createClient(s.A, 'Alice Client', { email: 'ac@client.example.test' });
+    const own = await createClient(s.B, 'Bob Client', { email: 'bc@client.example.test' });
+    const say = (client: typeof c, who: typeof s.A, text: string) => s.o.actor.dal.insert('chat_messages', { id: randomUUID(), role: 'user', author: who.profileId, content: text, thread_id: client.threadId, agent: null });
+    await say(c, s.A, 'Alice here: quote him 300 please.');
+    await say(c, s.B, 'Bob here: I will take the delivery date.');
+    await say(own, s.B, 'A private note in my own client.');
+    const alice = await s.login('alice@x.test');
+    const page = (await alice(`/chat/t/${c.threadId}`)).text;
+    expect(page).toMatch(/class="b user"[^>]*><div class="bubble"><p class="msg-text">Alice here: quote him 300 please\./); // her own words: the usual right-hand bubble
+    expect(page).toMatch(/class="b agent person"[\s\S]*?<p class="msg-meta">bob@x\.test<\/p><p class="msg-text">Bob here: I will take the delivery date\./); // Bob's: left, with his name
+    expect(page).not.toContain('A private note in my own client.'); // another client's chat is another session
+    // Bob sees his own words on the right and Alice's on the left
+    const bob = await s.login('bob@x.test');
+    const bobPage = (await bob(`/chat/t/${c.threadId}`)).text;
+    expect(bobPage).toMatch(/class="b user"[^>]*><div class="bubble"><p class="msg-text">Bob here:/);
+    expect(bobPage).toMatch(/class="b agent person"[\s\S]*?alice@x\.test<\/p>/);
+    expect(bobPage).not.toMatch(/notif|toast|alert\(/i);
+  } finally { s.server.close(); }
+});
