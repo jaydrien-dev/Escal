@@ -1,0 +1,62 @@
+[
+    {
+        "counterparty":  {
+                             "value":  "Supplier Echo",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "WIDGET-E",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  3.6,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "每个",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-05",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-05",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Echo",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "WIDGET-F",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  5.6,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "MYR",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "setiap unit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-05",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-05",
+                         "location":  "image"
+                     }
+    }
+]

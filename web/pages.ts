@@ -258,9 +258,9 @@ export function auditPage(c: Ctx, trail: TrailEntry[], names: Map<string, string
     + `<p><a href="/inbox">${esc(t(c.lang, 'audit.back'))}</a></p>`, 'inbox');
 }
 
-export const sourcePage = (c: Ctx, filename: string, text?: string) => page(c, t(c.lang, 'source.title'),
+export const sourcePage = (c: Ctx, filename: string, text?: string, copied = false) => page(c, t(c.lang, 'source.title'),
   `<h1>${esc(t(c.lang, 'source.title'))}</h1><p>${esc(t(c.lang, 'source.file', { name: filename }))}</p>`
-  + (text === undefined ? `<p>${esc(t(c.lang, 'source.notShown'))}</p>` : `<pre>${esc(text)}</pre>`)
+  + (text === undefined ? `<p>${esc(t(c.lang, 'source.notShown'))}</p>` : `${copied ? `<p class="muted">${esc(t(c.lang, 'source.copied'))}</p>` : ''}<pre>${esc(text)}</pre>`)
   + `<p><a href="/inbox">${esc(t(c.lang, 'audit.back'))}</a></p>`, 'inbox');
 
 export const errorPage = (c: Ctx, message: string, ref?: string) =>

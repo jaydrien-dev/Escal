@@ -24,8 +24,8 @@ export function chunkLines(lines: string[]): { first: number; body: string }[] {
   return out.slice(0, MAX_CHUNKS);
 }
 
-export async function indexDocument(a: Actor, st: Storage, doc: { id: string; type: string; file_path: string }): Promise<number> {
-  if (!['text', 'eml', 'xlsx'].includes(doc.type)) return 0;
+export async function indexDocument(a: Actor, st: Storage, doc: { id: string; type: string; file_path: string; transcript?: string | null }): Promise<number> {
+  if (!['text', 'eml', 'xlsx'].includes(doc.type) && !doc.transcript) return 0; // a picture or PDF is searchable once it has been copied into text
   try {
     if ((await a.dal.find('document_chunks', { document_id: doc.id })).length) return 0;
     const src = sourceOf(doc, await readFile(join(st.root, doc.file_path))).src;

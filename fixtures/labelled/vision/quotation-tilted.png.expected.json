@@ -1,0 +1,92 @@
+[
+    {
+        "counterparty":  {
+                             "value":  "Harbor Components Sdn Bhd",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "VALVE-12",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  1250,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "MYR",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per unit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-10",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-11-24",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Harbor Components Sdn Bhd",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "PUMP-3B",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  8400.5,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "MYR",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per unit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-10",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-11-24",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Harbor Components Sdn Bhd",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SEAL-KIT",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  96.9,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "MYR",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per kit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-10",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-11-24",
+                         "location":  "image"
+                     }
+    }
+]

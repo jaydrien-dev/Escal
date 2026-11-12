@@ -19,7 +19,7 @@ test('a client gets its own chat with a stage, listed apart from other chats and
   expect((await thread(admin, threadId)).client_id).toBe(clientId);
   const list = await sessions(admin);
   expect(list).toHaveLength(1); // listed even though nothing was said yet
-  expect(list[0].client).toEqual({ id: clientId, stage: DEFAULT_STAGES[0] });
+  expect(list[0].client).toEqual({ id: clientId, stage: DEFAULT_STAGES[0], by: expect.any(String), mine: true }); // the person who opened it handles it
   await expect(createClient(admin, 'acme trading')).rejects.toThrow(/already/);
 });
 

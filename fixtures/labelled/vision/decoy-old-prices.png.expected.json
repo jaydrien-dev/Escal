@@ -1,0 +1,62 @@
+[
+    {
+        "counterparty":  {
+                             "value":  "Supplier Hotel",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "WIDGET-G",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  8.4,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per unit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-12",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-12",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Hotel",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "WIDGET-H",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  15,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per unit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-12",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-12",
+                         "location":  "image"
+                     }
+    }
+]

@@ -341,10 +341,10 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
 
       const s = url.pathname.match(new RegExp(`^/sources/(${UUID})$`));
       if (s && !post) {
-        const [doc] = await a.dal.find<{ type: string; filename: string; file_path: string }>('source_documents', { id: s[1] });
+        const [doc] = await a.dal.find<{ type: string; filename: string; file_path: string; transcript: string | null }>('source_documents', { id: s[1] });
         if (!doc) return send(res, 404, errorPage(c, 'We could not find that source.', await report(a, new AccountError('404'))));
-        const text = ['text', 'eml', 'xlsx'].includes(doc.type) ? sourceOf(doc, await readFile(join(storage.root, doc.file_path))).text : undefined;
-        return send(res, 200, sourcePage(c, doc.filename, text), setLang);
+        const text = ['text', 'eml', 'xlsx'].includes(doc.type) || doc.transcript ? sourceOf(doc, await readFile(join(storage.root, doc.file_path))).text : undefined;
+        return send(res, 200, sourcePage(c, doc.filename, text, !!doc.transcript), setLang);
       }
       return send(res, 404, errorPage(c, 'We could not find that page.', await report(a, new AccountError('404'))));
     } catch (e) {

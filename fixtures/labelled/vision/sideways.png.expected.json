@@ -1,0 +1,62 @@
+[
+    {
+        "counterparty":  {
+                             "value":  "Supplier November Drums",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "DRUM-50L",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  31,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per drum",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-10",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-10",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier November Drums",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "DRUM-200L",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  98.5,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per drum",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-10",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-10",
+                         "location":  "image"
+                     }
+    }
+]

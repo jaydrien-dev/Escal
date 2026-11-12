@@ -258,17 +258,21 @@ async function openClientFromChat(a: Actor, read: ClientReader, threadId: string
 // --- Sessions -------------------------------------------------------------------------------
 // What the Chat tab lists: every session with something in it, newest activity first, and the agents that took part.
 // client is set for a client's chat: the stage the client is at. A client's chat is listed even before anything is said in it.
-export interface Session { id: string; title: string; last: Date | string; agents: ChatAgent[]; client?: { id: string; stage: string } }
+// by: who brought the client in (null: an email from the client opened it). mine: this person handles it already; if not, working on it makes it theirs.
+export interface Session { id: string; title: string; last: Date | string; agents: ChatAgent[]; client?: { id: string; stage: string; by: string | null; mine: boolean } }
 export async function sessions(a: Actor): Promise<Session[]> {
   const activity = new Map((await a.dal.threadActivity()).map((x) => [x.thread_id, x]));
   const stages = new Map((await a.dal.find<{ id: string; stage: string | null }>('counterparties')).map((c) => [c.id, c.stage]));
   const first = (await stageList(a))[0];
+  const mineSet = new Set((await a.dal.find<{ counterparty_id: string; profile_id: string; revoked_at: Date | null }>('client_access')).filter((x) => x.profile_id === a.profileId && !x.revoked_at).map((x) => x.counterparty_id));
+  const byMail = new Set((await a.dal.find<{ entity: string }>('audit_log', { action: 'client.opened_from_email' })).map((e) => e.entity.slice(e.entity.indexOf(':') + 1)));
+  const who = new Map((await a.dal.find<{ id: string; name: string }>('profiles')).map((p) => [p.id, p.name]));
   const out: Session[] = [];
   for (const th of await threads(a)) {
     const act = activity.get(th.id);
     if (!act && !th.client_id) continue;
     const seen = new Set(act?.agents ?? []);
-    const client = th.client_id ? { id: th.client_id, stage: stages.get(th.client_id) ?? first } : undefined;
+    const client = th.client_id ? { id: th.client_id, stage: stages.get(th.client_id) ?? first, by: byMail.has(th.client_id) ? null : who.get(th.created_by) ?? null, mine: mineSet.has(th.client_id) } : undefined;
     out.push({ id: th.id, title: th.title, last: act?.last ?? th.created_at, agents: AGENTS.filter((g) => seen.has(g) || (g === 'admin' && seen.has('strategy' as ChatAgent))), ...(client && { client }) });
   }
   return out.sort((x, y) => +new Date(y.last) - +new Date(x.last));

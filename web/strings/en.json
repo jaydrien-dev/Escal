@@ -779,5 +779,10 @@
   "inbox.found.line": "{mail} emails read, {clients} clients opened, {prices} price lists waiting for you.",
   "inbox.found.start": "Start with the first card below.",
   "inbox.myday": "My day",
-  "inbox.keys": "Tip: press J and K to move between cards."
+  "inbox.keys": "Tip: press J and K to move between cards.",
+  "chat.otherClients": "Brought in by others",
+  "chat.otherClientsHint": "Open one and say what you need. It becomes yours too, with everything you can do on your own clients.",
+  "chat.byName": "brought in by {name}",
+  "chat.byMail": "came in by email",
+  "source.copied": "This is the text the platform copied from the picture or PDF. The line numbers are the ones every value cites. Check it against the original."
 }

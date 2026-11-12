@@ -29,7 +29,7 @@ const TABLES: Record<string, string[]> = {
   order_confirmations: ['id', 'order_reference', 'quote_reference', 'price_used', 'confirmed_price', 'unit', 'quantity', 'valid_from', 'valid_to', 'status', 'source'],
   quotes: ['id', 'client_id', 'items', 'margin', 'status'],
   glossary_entries: ['id', 'term', 'meaning', 'language', 'origin', 'status', 'proposed_by', 'reviewed_by', 'source_reference'],
-  source_documents: ['id', 'type', 'filename', 'parent_id', 'file_path', 'extracted_content', 'processing', 'text_hash', 'duplicate_of', 'content_hash', 'received_at'],
+  source_documents: ['id', 'type', 'filename', 'parent_id', 'file_path', 'extracted_content', 'processing', 'text_hash', 'duplicate_of', 'content_hash', 'received_at', 'transcript'],
   workflows: ['id', 'name', 'active_version_id', 'approval_mode', 'dry_run'],
   workflow_versions: ['id', 'workflow_id', 'version', 'definition', 'created_by', 'approved_by', 'status'],
   runs: ['id', 'workflow_version_id', 'trigger', 'steps', 'status', 'outputs', 'sandbox', 'dry_run', 'model_calls', 'cost'],
@@ -158,9 +158,9 @@ export class TenantDal {
     return r.rows;
   }
   // Stored documents that have text to search but no pieces yet (older ones, or ones whose indexing was interrupted).
-  async unindexedDocuments(limit = 5): Promise<{ id: string; type: string; file_path: string; filename: string | null }[]> {
-    const r = await this.db.query<{ id: string; type: string; file_path: string; filename: string | null }>(
-      "SELECT id, type, file_path, filename FROM source_documents d WHERE tenant_id = $1 AND type IN ('text', 'eml', 'xlsx') AND processing <> 'duplicate' AND NOT EXISTS (SELECT 1 FROM document_chunks c WHERE c.tenant_id = d.tenant_id AND c.document_id = d.id) ORDER BY received_at DESC LIMIT $2", [this.tenantId, limit]);
+  async unindexedDocuments(limit = 5): Promise<{ id: string; type: string; file_path: string; filename: string | null; transcript: string | null }[]> {
+    const r = await this.db.query<{ id: string; type: string; file_path: string; filename: string | null; transcript: string | null }>(
+      "SELECT id, type, file_path, filename, transcript FROM source_documents d WHERE tenant_id = $1 AND (type IN ('text', 'eml', 'xlsx') OR (type IN ('pdf', 'image') AND transcript IS NOT NULL)) AND processing <> 'duplicate' AND NOT EXISTS (SELECT 1 FROM document_chunks c WHERE c.tenant_id = d.tenant_id AND c.document_id = d.id) ORDER BY received_at DESC LIMIT $2", [this.tenantId, limit]);
     return r.rows;
   }
 

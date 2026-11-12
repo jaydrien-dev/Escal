@@ -1,0 +1,92 @@
+[
+    {
+        "counterparty":  {
+                             "value":  "Supplier India Fasteners",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "CLAMP-S",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  2.1,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per piece",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-08",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-08",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier India Fasteners",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "CLAMP-M",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  2.9,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per piece",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-08",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-08",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier India Fasteners",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "CLAMP-L",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  3.75,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per piece",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-08",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-08",
+                         "location":  "image"
+                     }
+    }
+]

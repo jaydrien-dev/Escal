@@ -1,0 +1,80 @@
+[
+    {
+        "counterparty":  {
+                             "value":  "Supplier Foxtrot",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "CABLE-5M",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  3.4,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per roll",
+                     "location":  "image"
+                 },
+        "valid_to":  {
+                         "value":  "2026-12-15",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Foxtrot",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "CABLE-10M",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  6.1,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per roll",
+                     "location":  "image"
+                 },
+        "valid_to":  {
+                         "value":  "2026-12-15",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Foxtrot",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "PLUG-EU",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  1.15,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per piece",
+                     "location":  "image"
+                 },
+        "valid_to":  {
+                         "value":  "2026-12-15",
+                         "location":  "image"
+                     }
+    }
+]

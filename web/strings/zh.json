@@ -779,5 +779,10 @@
   "inbox.found.line": "TODO-TRANSLATE: 已读取 {mail} 封邮件，开启 {clients} 位客户，{prices} 份价格单等你处理。",
   "inbox.found.start": "TODO-TRANSLATE: 从下面第一张卡开始。",
   "inbox.myday": "TODO-TRANSLATE: 我的一天",
-  "inbox.keys": "TODO-TRANSLATE: 小提示：按 J 和 K 在卡片之间移动。"
+  "inbox.keys": "TODO-TRANSLATE: 小提示：按 J 和 K 在卡片之间移动。",
+  "chat.otherClients": "TODO-TRANSLATE: 其他人带来的客户",
+  "chat.otherClientsHint": "TODO-TRANSLATE: 打开一位客户并说出你的需求，他也会成为你的客户，你可以像处理自己的客户一样处理他。",
+  "chat.byName": "TODO-TRANSLATE: 由 {name} 带来",
+  "chat.byMail": "TODO-TRANSLATE: 通过邮件进来",
+  "source.copied": "TODO-TRANSLATE: 这是平台从图片或 PDF 中抄下的文字。每个数值引用的就是这里的行号。请与原件核对。"
 }

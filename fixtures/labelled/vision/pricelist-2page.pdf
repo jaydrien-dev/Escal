@@ -1,0 +1,44 @@
+%PDF-1.4
+%ту
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 268 >>
+stream
+BT /F1 13 Tf 50 740 Td 20 TL (Supplier Juliet Packaging - Price list (page 1 of 2)) Tj T* () Tj T* (PACK-S    1.20 USD    per box) Tj T* (PACK-M    1.85 USD    per box) Tj T* (PACK-L    2.60 USD    per box) Tj T* () Tj T* (Valid from 2026-11-01 to 2026-12-31) Tj T* ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>
+endobj
+6 0 obj
+<< /Length 299 >>
+stream
+BT /F1 13 Tf 50 740 Td 20 TL (Supplier Juliet Packaging - Price list (page 2 of 2)) Tj T* () Tj T* (TAPE-48    0.95 USD    per roll) Tj T* (TAPE-72    1.40 USD    per roll) Tj T* (LABEL-A4    7.30 USD    per pack) Tj T* () Tj T* (Prices on this page are valid from 2026-11-15 to 2026-12-15) Tj T* ET
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000013 00000 n 
+0000000062 00000 n 
+0000000125 00000 n 
+0000000251 00000 n 
+0000000570 00000 n 
+0000000696 00000 n 
+0000001046 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1116
+%%EOF

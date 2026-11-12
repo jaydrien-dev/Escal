@@ -1,0 +1,62 @@
+[
+    {
+        "counterparty":  {
+                             "value":  "Supplier Mike Hardware",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "NUT-M8",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  0.12,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per piece",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-11-30",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Mike Hardware",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "NUT-M10",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  0.18,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per piece",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-11-30",
+                         "location":  "image"
+                     }
+    }
+]

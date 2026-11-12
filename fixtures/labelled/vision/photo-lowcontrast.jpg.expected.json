@@ -1,0 +1,92 @@
+[
+    {
+        "counterparty":  {
+                             "value":  "Supplier Golf Metals",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "ROD-STEEL",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  5.8,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "GBP",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per metre",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-03",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-03",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Golf Metals",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "ROD-ALU",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  4.35,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "GBP",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per metre",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-03",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-03",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Golf Metals",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "ROD-BRASS",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  9.9,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "GBP",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per metre",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-03",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-03",
+                         "location":  "image"
+                     }
+    }
+]

@@ -65,6 +65,18 @@ async function grant(a: Actor, clientId: string, profileId: string) {
   await appendAudit(a.dal, { actor: a.profileId, action: 'client.access_granted', entity: `counterparty:${clientId}`, after: { profile: profileId } });
 }
 
+// Anyone may take on a client someone else brought in, just by working on it (founder, 13 Nov 2026: an easy way to pass work around). The first thing they do in
+// its chat (say something, prepare a quote, press Do it) makes them one of the people who handle it, so from then on it is theirs in every way, quotes and
+// messages included. Nobody loses the client; it is audited with who brought it in.
+export async function pickUp(a: Actor, clientId: string): Promise<boolean> {
+  await getClient(a, clientId);
+  if ((await a.dal.find<{ counterparty_id: string; profile_id: string; revoked_at: Date | null }>('client_access')).some((x) => x.counterparty_id === clientId && x.profile_id === a.profileId && !x.revoked_at)) return false;
+  const from = await broughtInBy(a, clientId);
+  await grant(a, clientId, a.profileId);
+  await appendAudit(a.dal, { actor: a.profileId, action: 'client.picked_up', entity: `counterparty:${clientId}`, after: { brought_in_by: from } });
+  return true;
+}
+
 // Opens a client and its chat. The person who opens it can see it; an admin can share it with others. A client opened by an incoming
 // email (chat/intake.ts) has an address, and everyone on the team handles it, since nobody opened it.
 export async function createClient(a: Actor, name: string, o: { email?: string; everyone?: boolean; threadId?: string } = {}): Promise<{ clientId: string; threadId: string }> {

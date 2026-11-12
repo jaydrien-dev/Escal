@@ -14,7 +14,7 @@ import { setMarginThreshold } from '../agents/sales.ts';
 import { recentTasks } from '../agents/team.ts';
 import { sttEnabled } from '../chat/transcribe.ts';
 import { clientJobs, draftStatusUpdate, getJob, jobLinks, jobTimes, moveClient, whatBlocksClosing } from '../chat/jobs.ts';
-import { LOST, broughtInBy, getClient, peopleWithAccess, setClientEmail, setStages, shareClient, stageList, unshareClient } from '../chat/clients.ts';
+import { LOST, broughtInBy, getClient, peopleWithAccess, pickUp, setClientEmail, setStages, shareClient, stageList, unshareClient } from '../chat/clients.ts';
 import { draftText, addJob, addNote, bulkWaiting, prepareMessage, doAll, doIt, sendingOn, setSending, finishJob, listJobs, listNotes, listPayments, markPayment, checkPayment, notThis, paymentsNeedCheck, promoteNote, setPaymentsNeedCheck, waitingApprovals } from '../chat/session.ts';
 import { messages, send, sessions, startSession, thread, type ChatDeps } from '../chat/chat.ts';
 import { FLAGS, isEnabled } from '../config/flags.ts';
@@ -250,6 +250,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
   if (!homeKey) return undefined;
   const home = homeKey === 'operations' ? 'business' : homeKey;
   try {
+    if (thr && thr[2] && thr[2] !== 'share' && thr[2] !== 'unshare') { const cid = (await a.dal.find<{ client_id: string | null }>('chat_threads', { id: thr[1] }))[0]?.client_id; if (cid) await pickUp(a, cid); } // working on a client makes it yours too
     if (jobDone) { await finishJob(a, jobDone[1], jobDone[2]); return { to: `/chat/t/${jobDone[1]}` }; }
     if (thr?.[2] === 'do' || thr?.[2] === 'no') {
       const f2 = await r.form(), approval = f2.get('approval') ?? '';

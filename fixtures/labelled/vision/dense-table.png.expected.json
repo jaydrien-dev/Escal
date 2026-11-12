@@ -1,0 +1,332 @@
+[
+    {
+        "counterparty":  {
+                             "value":  "Supplier Kilo Industrial",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SKU-40718",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  14.2,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per unit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2027-01-31",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Kilo Industrial",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SKU-40719",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  14.85,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per unit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2027-01-31",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Kilo Industrial",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SKU-51302",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  3.05,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per unit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2027-01-31",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Kilo Industrial",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SKU-51303",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  3.4,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per unit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2027-01-31",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Kilo Industrial",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SKU-60077",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  118,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per box",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2027-01-31",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Kilo Industrial",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SKU-60078",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  121.5,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per box",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2027-01-31",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Kilo Industrial",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SKU-72210",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  0.62,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per piece",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2027-01-31",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Kilo Industrial",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SKU-72211",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  0.67,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per piece",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2027-01-31",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Kilo Industrial",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SKU-80015",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  45.9,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per set",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2027-01-31",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Kilo Industrial",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SKU-80016",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  47.25,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per set",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2027-01-31",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Kilo Industrial",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "SKU-90001",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  9.99,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per unit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2027-01-31",
+                         "location":  "image"
+                     }
+    }
+]

@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
-import { sourceOf, validateRecord, type Assist, type ExtractedRecord, type RawRecord, type Source } from '../extraction/extract.ts';
+import { sourceOf, transcriptLines, validateRecord, type Assist, type ExtractedRecord, type RawRecord, type Source } from '../extraction/extract.ts';
 
 // Scores extraction against labelled documents (spec 11.3, M7). A labelled document is a file plus
 // `<file>.expected.json`: the records a correct extraction returns. Locations in the labels are not
@@ -97,12 +97,18 @@ export async function runExtraction(dir: string, assist: Assist, opts: RunOption
     const bytes = readFileSync(join(dir, file));
     const kind = TYPES[extname(file).toLowerCase()];
     if (!kind) throw new Error(`${file}: unknown document type`);
-    const { src, text, mediaType } = sourceOf({ type: kind }, bytes);
+    // The same path as production: a picture or PDF is copied into text first when the assist can, and what it reads is checked against that copy.
+    let transcript: string | null = null;
+    if ((kind === 'pdf' || kind === 'image') && assist.transcribe) {
+      try { transcript = transcriptLines(await assist.transcribe({ kind, bytes, mediaType: bytes[0] === 0xff ? 'image/jpeg' : 'image/png' })).join(String.fromCharCode(10)).trim() || null; }
+      catch (e) { if (String(e).includes('HTTP 402')) bump(failures, 'HTTP 402'); }
+    }
+    const { src, text, mediaType } = sourceOf({ type: kind, transcript }, bytes);
     const expected = JSON.parse(readFileSync(join(dir, `${file}.expected.json`), 'utf8')) as RawRecord[];
     const got: ExtractedRecord[] = [];
     let rejected = 0, failed = false;
     try {
-      const raws = await assist.extract({ target: 'prices', documentId: file, kind, text, mediaType, glossary: [], bytes: kind === 'pdf' || kind === 'image' ? bytes : undefined });
+      const raws = await assist.extract({ target: 'prices', documentId: file, kind: transcript ? 'text' : kind, text, mediaType, glossary: [], transcript: transcript ? true : undefined, bytes: !transcript && (kind === 'pdf' || kind === 'image') ? bytes : undefined });
       for (const raw of raws) {
         const r = validateRecord(file, 'prices', raw, src);
         if (typeof r === 'string') rejected++; else got.push(r);

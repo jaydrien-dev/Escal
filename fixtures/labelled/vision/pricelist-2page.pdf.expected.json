@@ -1,0 +1,182 @@
+[
+  {
+    "counterparty": {
+      "value": "Supplier Juliet Packaging",
+      "location": "page 1, line 1"
+    },
+    "item": {
+      "value": "PACK-S",
+      "location": "page 1"
+    },
+    "value": {
+      "value": 1.2,
+      "location": "page 1"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "page 1"
+    },
+    "unit": {
+      "value": "per box",
+      "location": "page 1"
+    },
+    "valid_from": {
+      "value": "2026-11-01",
+      "location": "page 1"
+    },
+    "valid_to": {
+      "value": "2026-12-31",
+      "location": "page 1"
+    }
+  },
+  {
+    "counterparty": {
+      "value": "Supplier Juliet Packaging",
+      "location": "page 1, line 1"
+    },
+    "item": {
+      "value": "PACK-M",
+      "location": "page 1"
+    },
+    "value": {
+      "value": 1.85,
+      "location": "page 1"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "page 1"
+    },
+    "unit": {
+      "value": "per box",
+      "location": "page 1"
+    },
+    "valid_from": {
+      "value": "2026-11-01",
+      "location": "page 1"
+    },
+    "valid_to": {
+      "value": "2026-12-31",
+      "location": "page 1"
+    }
+  },
+  {
+    "counterparty": {
+      "value": "Supplier Juliet Packaging",
+      "location": "page 1, line 1"
+    },
+    "item": {
+      "value": "PACK-L",
+      "location": "page 1"
+    },
+    "value": {
+      "value": 2.6,
+      "location": "page 1"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "page 1"
+    },
+    "unit": {
+      "value": "per box",
+      "location": "page 1"
+    },
+    "valid_from": {
+      "value": "2026-11-01",
+      "location": "page 1"
+    },
+    "valid_to": {
+      "value": "2026-12-31",
+      "location": "page 1"
+    }
+  },
+  {
+    "counterparty": {
+      "value": "Supplier Juliet Packaging",
+      "location": "page 1, line 1"
+    },
+    "item": {
+      "value": "TAPE-48",
+      "location": "page 1"
+    },
+    "value": {
+      "value": 0.95,
+      "location": "page 1"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "page 1"
+    },
+    "unit": {
+      "value": "per roll",
+      "location": "page 1"
+    },
+    "valid_from": {
+      "value": "2026-11-15",
+      "location": "page 1"
+    },
+    "valid_to": {
+      "value": "2026-12-15",
+      "location": "page 1"
+    }
+  },
+  {
+    "counterparty": {
+      "value": "Supplier Juliet Packaging",
+      "location": "page 1, line 1"
+    },
+    "item": {
+      "value": "TAPE-72",
+      "location": "page 1"
+    },
+    "value": {
+      "value": 1.4,
+      "location": "page 1"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "page 1"
+    },
+    "unit": {
+      "value": "per roll",
+      "location": "page 1"
+    },
+    "valid_from": {
+      "value": "2026-11-15",
+      "location": "page 1"
+    },
+    "valid_to": {
+      "value": "2026-12-15",
+      "location": "page 1"
+    }
+  },
+  {
+    "counterparty": {
+      "value": "Supplier Juliet Packaging",
+      "location": "page 1, line 1"
+    },
+    "item": {
+      "value": "LABEL-A4",
+      "location": "page 1"
+    },
+    "value": {
+      "value": 7.3,
+      "location": "page 1"
+    },
+    "currency": {
+      "value": "USD",
+      "location": "page 1"
+    },
+    "unit": {
+      "value": "per pack",
+      "location": "page 1"
+    },
+    "valid_from": {
+      "value": "2026-11-15",
+      "location": "page 1"
+    },
+    "valid_to": {
+      "value": "2026-12-15",
+      "location": "page 1"
+    }
+  }
+]

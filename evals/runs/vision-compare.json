@@ -1,0 +1,562 @@
+[
+  {
+    "model": "anthropic/claude-haiku-5.5",
+    "documents": 16,
+    "f1": 1,
+    "value": {
+      "recall": 1,
+      "precision": 1
+    },
+    "item": {
+      "recall": 1,
+      "precision": 1
+    },
+    "spuriousRecords": 0,
+    "wrongValues": 0,
+    "missed": 0,
+    "rejected": 0,
+    "failed": 0,
+    "perDocument": [
+      {
+        "file": "decoy-old-prices.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "dense-table.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "handwriting.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "mixed-language.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "no-prices-note.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "photo-lowcontrast.jpg",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "pricelist-2page.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "pricelist-clean.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "quotation-tilted.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "scan-source.jpg",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "scan.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "screenshot-small.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "shaded.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "sideways.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "tiny-soft.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "two-currencies.png",
+        "ok": true,
+        "errors": {}
+      }
+    ],
+    "seconds": 63.141,
+    "calls": 16,
+    "input": 13670,
+    "output": 12577,
+    "cost": 0.0076555
+  },
+  {
+    "model": "openai/gpt-6-luna",
+    "documents": 16,
+    "f1": 1,
+    "value": {
+      "recall": 1,
+      "precision": 1
+    },
+    "item": {
+      "recall": 1,
+      "precision": 1
+    },
+    "spuriousRecords": 0,
+    "wrongValues": 0,
+    "missed": 0,
+    "rejected": 0,
+    "failed": 0,
+    "perDocument": [
+      {
+        "file": "decoy-old-prices.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "dense-table.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "handwriting.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "mixed-language.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "no-prices-note.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "photo-lowcontrast.jpg",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "pricelist-2page.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "pricelist-clean.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "quotation-tilted.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "scan-source.jpg",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "scan.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "screenshot-small.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "shaded.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "sideways.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "tiny-soft.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "two-currencies.png",
+        "ok": true,
+        "errors": {}
+      }
+    ],
+    "seconds": 91.207,
+    "calls": 16,
+    "input": 8169,
+    "output": 9340,
+    "cost": 0.005486899999999999
+  },
+  {
+    "model": "google/gemini-2.5-flash-lite",
+    "documents": 16,
+    "f1": 0.44282238442822386,
+    "value": {
+      "recall": 0.2962962962962963,
+      "precision": 1
+    },
+    "item": {
+      "recall": 0.2962962962962963,
+      "precision": 1
+    },
+    "spuriousRecords": 0,
+    "wrongValues": 2,
+    "missed": 38,
+    "rejected": 38,
+    "failed": 0,
+    "perDocument": [
+      {
+        "file": "decoy-old-prices.png",
+        "ok": false,
+        "errors": {
+          "rejected": 2,
+          "missed_record": 2
+        }
+      },
+      {
+        "file": "dense-table.png",
+        "ok": false,
+        "errors": {
+          "rejected": 11,
+          "missed_record": 11
+        }
+      },
+      {
+        "file": "handwriting.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "mixed-language.png",
+        "ok": false,
+        "errors": {
+          "wrong_value": 2
+        }
+      },
+      {
+        "file": "no-prices-note.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "photo-lowcontrast.jpg",
+        "ok": false,
+        "errors": {
+          "rejected": 3,
+          "missed_record": 3
+        }
+      },
+      {
+        "file": "pricelist-2page.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "pricelist-clean.png",
+        "ok": false,
+        "errors": {
+          "rejected": 4,
+          "missed_record": 4
+        }
+      },
+      {
+        "file": "quotation-tilted.png",
+        "ok": false,
+        "errors": {
+          "rejected": 3,
+          "missed_record": 3
+        }
+      },
+      {
+        "file": "scan-source.jpg",
+        "ok": false,
+        "errors": {
+          "rejected": 3,
+          "missed_record": 3
+        }
+      },
+      {
+        "file": "scan.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "screenshot-small.png",
+        "ok": false,
+        "errors": {
+          "rejected": 3,
+          "missed_record": 3
+        }
+      },
+      {
+        "file": "shaded.png",
+        "ok": false,
+        "errors": {
+          "rejected": 3,
+          "missed_record": 3
+        }
+      },
+      {
+        "file": "sideways.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "tiny-soft.png",
+        "ok": false,
+        "errors": {
+          "rejected": 2,
+          "missed_record": 2
+        }
+      },
+      {
+        "file": "two-currencies.png",
+        "ok": false,
+        "errors": {
+          "rejected": 4,
+          "missed_record": 4
+        }
+      }
+    ],
+    "seconds": 91.657,
+    "calls": 16,
+    "input": 7410,
+    "output": 23177,
+    "cost": 0.0100118
+  },
+  {
+    "model": "qwen/qwen3.8-flash",
+    "documents": 16,
+    "f1": 0.970873786407767,
+    "value": {
+      "recall": 0.9444444444444444,
+      "precision": 1
+    },
+    "item": {
+      "recall": 0.9444444444444444,
+      "precision": 1
+    },
+    "spuriousRecords": 0,
+    "wrongValues": 0,
+    "missed": 3,
+    "rejected": 3,
+    "failed": 0,
+    "perDocument": [
+      {
+        "file": "decoy-old-prices.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "dense-table.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "handwriting.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "mixed-language.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "no-prices-note.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "photo-lowcontrast.jpg",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "pricelist-2page.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "pricelist-clean.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "quotation-tilted.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "scan-source.jpg",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "scan.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "screenshot-small.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "shaded.png",
+        "ok": false,
+        "errors": {
+          "rejected": 3,
+          "missed_record": 3
+        }
+      },
+      {
+        "file": "sideways.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "tiny-soft.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "two-currencies.png",
+        "ok": true,
+        "errors": {}
+      }
+    ],
+    "seconds": 253.789,
+    "calls": 16,
+    "input": 7481,
+    "output": 20896,
+    "cost": 0.01094327
+  },
+  {
+    "model": "anthropic/claude-sonnet-5.5",
+    "documents": 16,
+    "f1": 1,
+    "value": {
+      "recall": 1,
+      "precision": 1
+    },
+    "item": {
+      "recall": 1,
+      "precision": 1
+    },
+    "spuriousRecords": 0,
+    "wrongValues": 0,
+    "missed": 0,
+    "rejected": 0,
+    "failed": 0,
+    "perDocument": [
+      {
+        "file": "decoy-old-prices.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "dense-table.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "handwriting.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "mixed-language.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "no-prices-note.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "photo-lowcontrast.jpg",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "pricelist-2page.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "pricelist-clean.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "quotation-tilted.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "scan-source.jpg",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "scan.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "screenshot-small.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "shaded.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "sideways.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "tiny-soft.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "two-currencies.png",
+        "ok": true,
+        "errors": {}
+      }
+    ],
+    "seconds": 69.95,
+    "calls": 16,
+    "input": 13670,
+    "output": 9893,
+    "cost": 0.12627
+  }
+]

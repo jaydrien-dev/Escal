@@ -5,6 +5,7 @@ import { appendAudit } from '../audit/audit.ts';
 import { complete, modelName, readJson } from '../agents/llm.ts';
 import { parseEml } from '../ingestion/eml.ts';
 import { readXlsx } from '../ingestion/xlsx.ts';
+import { refuseRealData } from '../config/stage.ts';
 import { activeGlossary } from './glossary.ts';
 
 export const PROMPT_VERSION = 'extract-v1';
@@ -30,9 +31,13 @@ export interface AssistRequest {
   text?: string; // eml / text / xlsx: one numbered line per row
   bytes?: Buffer; // pdf / image
   mediaType?: string;
+  transcript?: boolean; // the text is a copy of a picture or PDF: cite the printed line number, counted through the whole copy
   glossary: { term: string; meaning: string }[];
 }
-export interface Assist { model: string; promptVersion: string; extract(req: AssistRequest): Promise<RawRecord[]> }
+// transcribe (optional): a vision model copies a picture or a PDF into plain text, line by line. With it, what is read from a picture is checked against
+// real text like any other document (a number must be on the line it was cited from), and every helper can search what the picture says.
+export interface TranscribeRequest { kind: 'pdf' | 'image'; bytes: Buffer; mediaType?: string }
+export interface Assist { model: string; promptVersion: string; extract(req: AssistRequest): Promise<RawRecord[]>; transcribe?(req: TranscribeRequest): Promise<string> }
 
 // A stored field always carries its source. Confidence is 'pending' until Jev scores it (scoreExtraction).
 export type Confidence = 'pending' | { score: number; reason: string };
@@ -45,6 +50,7 @@ export interface Extraction {
   records: ExtractedRecord[];
   rejected: { reason: string; raw: unknown }[];
   reason?: string; // when failed
+  via?: 'transcript'; // read from the transcript of a picture or PDF, so each cited line is a line of that transcript
 }
 
 const isNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
@@ -100,10 +106,17 @@ export function validateRecord(documentId: string, target: Target, raw: RawRecor
   return { fields };
 }
 
-interface Doc { id: string; type: string; file_path: string; filename: string | null }
+interface Doc { id: string; type: string; file_path: string; filename: string | null; transcript?: string | null }
 
 // Lines the assist can cite, and the same lines we later use to check what it cited.
-export function sourceOf(doc: Pick<Doc, 'type'>, bytes: Buffer): { src: Source; text?: string; mediaType?: string } {
+// The lines of a transcript: tidy, numbered from 1, and capped. A model sometimes wraps its answer in code fences; those are not part of the document.
+export function transcriptLines(text: string): string[] {
+  return text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => !/^\s*```/.test(l)).slice(0, MAX_TRANSCRIPT_LINES);
+}
+const MAX_TRANSCRIPT_LINES = 3000;
+
+export function sourceOf(doc: Pick<Doc, 'type' | 'transcript'>, bytes: Buffer): { src: Source; text?: string; mediaType?: string } {
+  if ((doc.type === 'pdf' || doc.type === 'image') && doc.transcript) { const lines = transcriptLines(doc.transcript); return { src: { kind: 'text', lines }, text: number(lines) }; }
   if (doc.type === 'text') {
     const lines = bytes.toString('utf8').replace(/\r\n/g, '\n').split('\n');
     return { src: { kind: 'text', lines }, text: number(lines) };
@@ -131,13 +144,19 @@ export async function extractDocument(a: Actor, st: Storage, assist: Assist, doc
   // Kept, not read: there is no reader for it yet, and its state stays "unreadable" so a later reader can pick it up.
   if (doc.type === 'opaque') return { status: 'failed', target, model: assist.model, records: [], rejected: [], reason: 'No reader for this kind of file yet. The original is kept.' };
   const bytes = await readFile(join(st.root, doc.file_path));
-  const { src, text, mediaType } = sourceOf(doc, bytes);
   const glossary = await activeGlossary(a.dal);
   const out: Extraction = { status: 'extracted', target, model: assist.model, records: [], rejected: [] };
   try {
+    // A picture or a PDF is copied into text first (once; kept with the document), so what is read from it is checked against real lines and every helper
+    // can search it. If the copy cannot be made (no vision model, or it failed), the picture goes to the model directly, as before.
+    let transcript = doc.transcript ?? null;
+    if ((doc.type === 'pdf' || doc.type === 'image') && !transcript && assist.transcribe) transcript = await transcribe(a, st, assist, doc, bytes);
+    const { src, text, mediaType } = sourceOf({ type: doc.type, transcript }, bytes);
+    const viaTranscript = !!transcript;
+    if (viaTranscript) out.via = 'transcript';
     const raws = await assist.extract({
-      target, documentId, kind: doc.type, text, mediaType, glossary,
-      bytes: doc.type === 'pdf' || doc.type === 'image' ? bytes : undefined,
+      target, documentId, kind: viaTranscript ? 'text' : doc.type, text, mediaType, glossary, transcript: viaTranscript || undefined,
+      bytes: !viaTranscript && (doc.type === 'pdf' || doc.type === 'image') ? bytes : undefined,
     });
     for (const raw of raws) {
       const r = validateRecord(documentId, target, raw, src);
@@ -158,11 +177,31 @@ export async function extractDocument(a: Actor, st: Storage, assist: Assist, doc
   return out;
 }
 
+// Copies a picture or a PDF into text, once, and keeps the copy with the document. Real personal data is refused here too: a picture cannot be screened until it
+// has been read, and this build takes synthetic data only. Returns null when the model gave back nothing readable (the picture then goes to the model directly).
+async function transcribe(a: Actor, st: Storage, assist: Assist, doc: Doc, bytes: Buffer): Promise<string | null> {
+  let raw: string;
+  try { raw = await assist.transcribe!({ kind: doc.type as 'pdf' | 'image', bytes, mediaType: bytes[0] === 0xff ? 'image/jpeg' : 'image/png' }); }
+  catch (e) { if (e instanceof Error && /HTTP 402/.test(e.message)) throw e; return null; } // out of credit is said plainly; any other failure falls back to the direct read
+  const lines = transcriptLines(raw);
+  const text = lines.join(String.fromCharCode(10)).trim();
+  if (!text) return null;
+  try { refuseRealData(text); } catch { throw new AccountError('This early version accepts synthetic test data only. The picture seems to contain a real email address, so its text was not kept.'); }
+  await a.dal.update('source_documents', { transcript: text }, { id: doc.id });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'document.transcribed', entity: `source_document:${doc.id}`, source: `source_document:${doc.id}`, model_version: assist.model, after: { lines: lines.length, chars: text.length } });
+  return text;
+}
+
+const TRANSCRIBE_PROMPT = 'Copy this document into plain text exactly as it is written, in reading order, one line of text per line of the document. '
+  + "Put a table's rows on separate lines with the cells separated by ' | '. Keep every number, code, date, currency sign and unit exactly as printed: do not correct, round, convert or translate anything. "
+  + 'Text in any language stays in that language. A crossed-out value is written as [crossed out: value]. Write [unreadable] for anything you cannot read; never guess. '
+  + "For a PDF with several pages put a line '--- page N ---' before each page. Reply with the copy only: no commentary, no markdown, no code fences.";
+
 const PROMPT = (r: AssistRequest) => `Extract ${r.target === 'prices' ? 'price records' : 'the order confirmation'} from the document.
 Reply with JSON only: an array of records. Each record maps a field name to {"value": ..., "location": ...}.
 Fields (unit is what the value is per, as written, for example "per unit" or "per hour"): ${[...REQUIRED[r.target], ...OPTIONAL[r.target]].join(', ')}. Dates as YYYY-MM-DD. Numbers as JSON numbers, currency as a 3-letter code.
 "location" says where you saw the value: "line N" for numbered text, a cell address like "Sheet1!C4" for spreadsheets, "page N" or "page N, line M" for a PDF, "image" for a picture.
-Leave out any field you cannot find. Never guess a value. Never include a value without a location.
+${r.transcript ? 'The document below is a copy of a picture or PDF. Always cite "line N" using the number printed at the start of the line, counted through the whole copy: never "page" numbers and never numbers per page.\n' : ''}Leave out any field you cannot find. Never guess a value. Never include a value without a location.
 Tenant glossary (local terms): ${JSON.stringify(r.glossary)}
 ${r.text ? `Document:\n${r.text}` : ''}`;
 
@@ -172,6 +211,9 @@ ${r.text ? `Document:\n${r.text}` : ''}`;
 export function llmAssist(): Assist {
   return {
     get model() { return modelName(); }, promptVersion: PROMPT_VERSION,
+    async transcribe(req) {
+      return complete({ user: TRANSCRIBE_PROMPT, maxTokens: 8192, strict: true, media: { kind: req.kind, bytes: req.bytes, mediaType: req.mediaType } });
+    },
     async extract(req) {
       const raw = await complete({ user: PROMPT(req), maxTokens: 8192, strict: true, media: req.bytes ? { kind: req.kind === 'pdf' ? 'pdf' : 'image', bytes: req.bytes, mediaType: req.mediaType } : undefined });
       const records = readJson(raw);

@@ -18,7 +18,7 @@ const field = (c: Ctx, key: string, input: string) => `<p><label>${esc(t(c.lang,
 
 export interface ChatView {
   mode: 'home' | 'all' | 'session' | 'client'; hasMore: boolean; voice: boolean; prefill?: string;
-  sessions: { id: string; title: string; last: Date | string; agents: string[]; client?: { id: string; stage: string } }[];
+  sessions: { id: string; title: string; last: Date | string; agents: string[]; client?: { id: string; stage: string; by?: string | null; mine?: boolean } }[];
   messages: { role: 'user' | 'agent'; content: string; label: string | null; agent: string | null; waiting?: string | null; editText?: string | null; bulk?: boolean }[];
   current: { id: string | null; title: string | null; context?: { percent: number; used: number; limit: number }; client?: { by: string | null; email: string | null; stage: string; stages: string[]; undo?: string | null; people: { id: string; name: string }[]; jobs: { id: string; title: string; status: 'open' | 'done' }[]; requests: { id: string; reference: string; title: string; stage: string; status: string }[]; notes: { id: string; text: string }[]; access: { id: string; name: string }[]; payments: { id: string; amount: string | number | null; currency: string | null; note: string | null; status: string }[]; admin: boolean } };
 }
@@ -28,14 +28,17 @@ const AGENT_KEYS = ['builder', 'sales', 'admin', 'secretary', 'marketing', 'rese
 // One dot per agent, coloured by a placeholder token (the colours are not approved yet). The name is always available as text.
 const dot = (c: Ctx, k: string) => `<span class="adot a-${k}" role="img" aria-label="${esc(agentName(c, k))}" title="${esc(agentName(c, k))}"></span>`;
 const stageTag = (x: ChatView['sessions'][number]) => x.client ? ` <span class="stage">${esc(x.client.stage)}</span>` : '';
+const byTag = (c: Ctx, x: ChatView['sessions'][number]) => x.client && x.client.mine === false ? ` <span class="muted">${esc(x.client.by ? t(c.lang, 'chat.byName', { name: x.client.by }) : t(c.lang, 'chat.byMail'))}</span>` : '';
 const sessionRow = (c: Ctx, x: ChatView['sessions'][number]) =>
-  `<li><a href="/chat/t/${x.id}">${esc(x.title)}</a>${stageTag(x)} <span class="adots">${x.agents.map((k) => dot(c, k)).join('')}</span><br><span class="muted">${esc(t(c.lang, 'chat.lastActive', { when: when(c, x.last) }))}</span></li>`;
+  `<li><a href="/chat/t/${x.id}">${esc(x.title)}</a>${stageTag(x)}${byTag(c, x)} <span class="adots">${x.agents.map((k) => dot(c, k)).join('')}</span><br><span class="muted">${esc(t(c.lang, 'chat.lastActive', { when: when(c, x.last) }))}</span></li>`;
 
 // Clients first, with their stage, then the other chats, each under its own heading so the two never mix.
 const groups = (c: Ctx, list: ChatView['sessions'], row: (x: ChatView['sessions'][number]) => string, cls = 'list') => {
-  const cl = list.filter((x) => x.client), other = list.filter((x) => !x.client);
+  const cl = list.filter((x) => x.client && x.client.mine !== false), others = list.filter((x) => x.client && x.client.mine === false), other = list.filter((x) => !x.client);
   const block = (key: string, xs: typeof list) => `<h2>${esc(t(c.lang, key))}</h2>` + (xs.length ? `<ul class="${cls}">${xs.map(row).join('')}</ul>` : `<p class="muted">${esc(t(c.lang, key === 'chat.clients' ? 'chat.noClients' : 'chat.noSessions'))}</p>`);
-  return block('chat.clients', cl) + block('chat.otherChats', other);
+  // Clients someone else brought in sit in their own part, with who brought each one. Opening one and saying what you need makes it yours as well.
+  const pool = others.length ? `<h2>${esc(t(c.lang, 'chat.otherClients'))}</h2><p class="muted">${esc(t(c.lang, 'chat.otherClientsHint'))}</p><ul class="${cls}">${others.map(row).join('')}</ul>` : '';
+  return block('chat.clients', cl) + pool + block('chat.otherChats', other);
 };
 
 export function chatPage(c: Ctx, v: ChatView, n?: Notice): string {

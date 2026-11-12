@@ -314,6 +314,7 @@ CREATE TABLE source_documents (
   text_hash text,
   duplicate_of uuid,
   content_hash text NOT NULL,
+  transcript text, -- a picture or PDF copied into text by the vision model (extraction/extract.ts); null for anything that has text of its own
   received_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, id),
   UNIQUE (tenant_id, content_hash),
@@ -943,7 +944,7 @@ GRANT SELECT, INSERT ON source_documents, glossary_entries, delegations, runs, w
   observations, integration_connections, correction_events, approvals, memory_items TO escal_app;
 GRANT UPDATE (status, approved_by) ON workflow_versions TO escal_app;
 GRANT UPDATE (status, steps, outputs, model_calls, cost) ON runs TO escal_app;
-GRANT UPDATE (extracted_content, processing) ON source_documents TO escal_app;
+GRANT UPDATE (extracted_content, processing, transcript) ON source_documents TO escal_app;
 GRANT UPDATE (status, reviewed_by) ON glossary_entries TO escal_app;
 GRANT UPDATE (status) ON strategy_recommendations, observations, integration_connections TO escal_app;
 GRANT SELECT, INSERT ON connection_secrets, mailboxes, mail_messages, oauth_states TO escal_app;

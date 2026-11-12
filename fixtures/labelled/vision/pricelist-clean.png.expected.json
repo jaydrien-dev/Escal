@@ -1,0 +1,122 @@
+[
+    {
+        "counterparty":  {
+                             "value":  "Supplier Delta Trading",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "WIDGET-A",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  4.2,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per unit",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-11-30",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Delta Trading",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "WIDGET-B",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  12.75,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per kg",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-11-30",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Delta Trading",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "GASKET-9",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  0.85,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per piece",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-01",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-31",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Delta Trading",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "BRACKET-L",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  22,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "per set",
+                     "location":  "image"
+                 },
+        "valid_from":  {
+                           "value":  "2026-11-15",
+                           "location":  "image"
+                       },
+        "valid_to":  {
+                         "value":  "2026-12-15",
+                         "location":  "image"
+                     }
+    }
+]

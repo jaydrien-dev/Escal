@@ -397,6 +397,11 @@ CREATE INDEX IF NOT EXISTS loop_runs_by_loop ON loop_runs (tenant_id, loop, seq)
     sql: `ALTER TABLE digest_links DROP CONSTRAINT IF EXISTS digest_links_action_check;
 ALTER TABLE digest_links ADD CONSTRAINT digest_links_action_check CHECK (action IN ('approve_routine', 'approve_safe', 'task_candidate'));`,
   },
+  {
+    name: 'the text of a picture or PDF, kept with the document, 13 Nov 2026',
+    sql: `ALTER TABLE source_documents ADD COLUMN IF NOT EXISTS transcript text;
+GRANT UPDATE (transcript) ON source_documents TO escal_app;`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

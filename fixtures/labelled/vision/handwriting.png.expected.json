@@ -1,0 +1,80 @@
+[
+    {
+        "counterparty":  {
+                             "value":  "Supplier Lima",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "WIDGET-K",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  7.5,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "each",
+                     "location":  "image"
+                 },
+        "valid_to":  {
+                         "value":  "2026-12-20",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Lima",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "WIDGET-L",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  11.2,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "each",
+                     "location":  "image"
+                 },
+        "valid_to":  {
+                         "value":  "2026-12-20",
+                         "location":  "image"
+                     }
+    },
+    {
+        "counterparty":  {
+                             "value":  "Supplier Lima",
+                             "location":  "image"
+                         },
+        "item":  {
+                     "value":  "WIDGET-M",
+                     "location":  "image"
+                 },
+        "value":  {
+                      "value":  19,
+                      "location":  "image"
+                  },
+        "currency":  {
+                         "value":  "USD",
+                         "location":  "image"
+                     },
+        "unit":  {
+                     "value":  "each",
+                     "location":  "image"
+                 },
+        "valid_to":  {
+                         "value":  "2026-12-20",
+                         "location":  "image"
+                     }
+    }
+]

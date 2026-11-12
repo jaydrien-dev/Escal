@@ -14,6 +14,7 @@
     "check": "npm run lint && npm run typecheck && npm test",
     "evals:jev": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings evals/routing.ts"
   },
+    "evals:vision": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings evals/vision.ts evals/runs/vision-latest.json",
   "devDependencies": {
     "@electric-sql/pglite": "0.3.14",
     "@types/node": "^24.0.0",

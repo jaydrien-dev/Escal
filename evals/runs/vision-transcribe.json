@@ -1,0 +1,108 @@
+[
+  {
+    "mode": "transcribe",
+    "model": "anthropic/claude-haiku-5.5",
+    "documents": 16,
+    "f1": 1,
+    "value": {
+      "recall": 1,
+      "precision": 1
+    },
+    "item": {
+      "recall": 1,
+      "precision": 1
+    },
+    "spuriousRecords": 0,
+    "wrongValues": 0,
+    "missed": 0,
+    "rejected": 0,
+    "failed": 0,
+    "perDocument": [
+      {
+        "file": "decoy-old-prices.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "dense-table.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "handwriting.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "mixed-language.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "no-prices-note.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "photo-lowcontrast.jpg",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "pricelist-2page.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "pricelist-clean.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "quotation-tilted.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "scan-source.jpg",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "scan.pdf",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "screenshot-small.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "shaded.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "sideways.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "tiny-soft.png",
+        "ok": true,
+        "errors": {}
+      },
+      {
+        "file": "two-currencies.png",
+        "ok": true,
+        "errors": {}
+      }
+    ],
+    "seconds": 119.747,
+    "calls": 32,
+    "input": 20323,
+    "output": 20113,
+    "cost": 0.0120888
+  }
+]
