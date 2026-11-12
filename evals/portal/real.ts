@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { meter, modelName, modelPrices } from '../../agents/llm.ts';
 import { llmDecide, runAgent } from './agent.ts';
-import { Session, describeSnap, findBrowser } from './browser.ts';
+import { READ_POST, Session, describeSnap, findBrowser } from './browser.ts';
 import { RemoteComputer } from './remote.ts';
 
 // Trial 1 (founder, 13 Nov 2026): the same text-reading browser agent on ONE REAL portal the founder is allowed to use, READ-ONLY. Run locally first, so no third party
@@ -19,7 +19,7 @@ if (!url) throw new Error('Set PORTAL_URL (the login page) in .env.');
 const site = new URL(url);
 const extra = (process.env.PORTAL_EXTRA_ORIGINS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 // Some sites fetch what they show with POST. A POST whose name starts like a read (Get, List, Search, Find, Query, Check, Should, Has, Is, Count, Load) may pass and is LISTED at the end; every other POST is stopped.
-const READ = /^(Get|List|Search|Find|Query|Check|Should|Has|Is|Count|Load)/;
+const READ = READ_POST;
 const open = (creds = { username: '', password: '' }) => Session.open(site.origin, creds, findBrowser(), false, { loginPaths: [site.pathname], extraOrigins: extra, slowMs: 1500, readPost: READ });
 const recon = process.argv.includes('--recon');
 

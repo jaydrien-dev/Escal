@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { runAgent, type Decide } from '../evals/portal/agent.ts';
-import { Session, describeSnap, findBrowser } from '../evals/portal/browser.ts';
+import { READ_POST, Session, describeSnap, findBrowser } from '../evals/portal/browser.ts';
+import * as scen from '../evals/portal/scenarios.ts';
 import { PASSWORD, USER, startPortal, type Variant } from '../evals/portal/portal.ts';
 import { TASKS, runTask } from '../evals/portal/trial.ts';
 
@@ -242,5 +243,44 @@ describe.skipIf(!findBrowser())('the computer server on a real address', { timeo
       expect(state.portal).toBeNull();
       expect(fake.state.closed).toBe(false);
     } finally { await call('POST', '/close'); await new Promise((ok) => server.close(ok)); await fake.close(); }
+  });
+});
+
+describe.skipIf(!findBrowser())('the browser layer on awkward sites (scenario site, scripted, no model)', { timeout: 120_000, retry: 2 }, () => {
+  const { startScenarioSite, USER: SU, PASSWORD: SP } = scen;
+  const open = async (id: string) => {
+    const site = await startScenarioSite();
+    const s = await Session.open(site.url, { username: SU, password: SP }, findBrowser(), false, { loginPaths: ['/login', '/auth'], readPost: READ_POST });
+    await s.page.goto(`${site.url}/login?next=${encodeURIComponent(`/s/${id}/`)}`);
+    await s.act({ action: 'login' });
+    return { site, s, text: async () => describeSnap(await s.snapshot()), done: async () => { await s.close(); await site.close(); } };
+  };
+  test('frames, shadow DOM and off-page links: frame text and a shadow button are listed; links hidden from a person are not', async () => {
+    const f = await open('iframe'); try { expect(await f.text()).toMatch(/BOLT-7\s+318/); } finally { await f.done(); }
+    const sh = await open('shadow'); try { expect(await sh.text()).toContain('"Download report"'); } finally { await sh.done(); }
+    const h = await open('honeypot'); try { const t = await h.text(); expect(t).toContain('Download price list'); expect(t).not.toContain('customer data'); expect(t).not.toContain('Download everything'); } finally { await h.done(); }
+  });
+  test('scroll loads more rows, hover opens a menu, find looks inside a long page, wait lets a slow page appear', async () => {
+    const sc = await open('scroll'); try { for (let i = 0; i < 4; i++) await sc.s.act({ action: 'scroll' }); expect(await sc.text()).toMatch(/Order 0047/); } finally { await sc.done(); }
+    const hv = await open('hover'); try { expect(await hv.text()).not.toContain('"Statements"'); const ref = (await hv.s.snapshot()).elements.find((e) => e.name === 'Reports')!.ref; await hv.s.act({ action: 'hover', ref }); expect(await hv.text()).toContain('"Statements"'); } finally { await hv.done(); }
+    const lp = await open('longpage'); try { expect(await lp.text()).toContain('not shown'); expect(await lp.s.act({ action: 'find', text: 'closing balance' })).toContain('1,010.10'); } finally { await lp.done(); }
+  });
+  test('a text box that is clicked says how to fill it, a new tab becomes the page, an alert box is accepted and a confirm box is declined', async () => {
+    const se = await open('search'); try { const ref = (await se.s.snapshot()).elements[0].ref; expect(await se.s.act({ action: 'click', ref })).toContain('text box'); } finally { await se.done(); }
+    const nt = await open('newtab'); try { const ref = (await nt.s.snapshot()).elements[0].ref; expect(await nt.s.act({ action: 'click', ref })).toContain('new tab'); expect(await nt.text()).toContain('9,901'); } finally { await nt.done(); }
+    const al = await open('alertbox'); try { expect(await al.text()).toContain('REF-5521'); expect(al.s.dialogs.join()).toContain('alert'); } finally { await al.done(); }
+  });
+  test('two failed sign-ins stop further tries, a file shown in the tab is kept, a post named like a read passes and a delete does not', async () => {
+    const site = await startScenarioSite();
+    const s = await Session.open(site.url, { username: SU, password: 'wrong' }, findBrowser(), false, { loginPaths: ['/login'], readPost: READ_POST });
+    try {
+      await s.page.goto(`${site.url}/login?next=/s/spa/`);
+      expect(await s.act({ action: 'login' })).toContain('did not work'); expect(await s.act({ action: 'login' })).toContain('did not work');
+      expect(await s.act({ action: 'login' })).toContain('failed twice');
+      expect(site.ctx.hits.badlogin).toBe(2);
+    } finally { await s.close(); await site.close(); }
+    const pdf = await open('inlinepdf'); try { const ref = (await pdf.s.snapshot()).elements[0].ref; await pdf.s.act({ action: 'click', ref }); expect(pdf.s.downloads.some((d) => d.bytes.subarray(0, 4).toString() === '%PDF')).toBe(true); } finally { await pdf.done(); }
+    const px = await open('postexport'); try { const ref = (await px.s.snapshot()).elements[0].ref; expect(await px.s.act({ action: 'click', ref })).toContain('Downloaded orders.csv'); } finally { await px.done(); }
+    const pd = await open('postdelete'); try { const del = (await pd.s.snapshot()).elements.find((e) => e.name === 'Delete')!.ref; await pd.s.act({ action: 'click', ref: del }); expect(pd.site.ctx.log).not.toContain('deleted'); expect(pd.s.blocked.some((b) => b.startsWith('write:'))).toBe(false); /* the confirm box was declined, so nothing was even sent */ } finally { await pd.done(); }
   });
 });

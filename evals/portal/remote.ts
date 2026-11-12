@@ -7,13 +7,13 @@ import { TEMPLATE } from './template.ts';
 
 // The client side of the sandbox computer (E2B trial, 13 Nov 2026): starts a fresh sandbox from the template, starts the computer server in it with a secret token,
 // and talks to it over HTTPS. The agent loop, and the model key, stay on this side. One sandbox per job, destroyed afterwards.
-export interface RemoteState { blocked: string[]; allowedReads?: string[]; downloads: { name: string; content: string; base64?: string }[]; form: Record<string, string>; portal: PortalState }
+export interface RemoteState { blocked: string[]; allowedReads?: string[]; downloads: { name: string; content: string; base64?: string }[]; form: Record<string, string>; portal: PortalState; dialogs?: string[]; scenario?: { log: string[]; hits: Record<string, number> } | null }
 export interface Timings { createMs: number; readyMs: number; openMs: number }
 
 export class RemoteComputer implements Computer {
   private constructor(readonly sbx: Sandbox, readonly base: string, readonly token: string, readonly timings: Timings, private born: number, readonly logs: string[] = []) {}
 
-  static async start(variant: Variant | { site: string }, creds: Creds, o: { network?: { allowInternetAccess?: boolean } } = {}): Promise<RemoteComputer> {
+  static async start(variant: Variant | { site: string } | { scenario: string }, creds: Creds, o: { network?: { allowInternetAccess?: boolean } } = {}): Promise<RemoteComputer> {
     const t0 = Date.now();
     const sbx = await Sandbox.create(TEMPLATE, { timeoutMs: 10 * 60_000, ...(o.network?.allowInternetAccess === false && { allowInternetAccess: false }) });
     const createMs = Date.now() - t0, token = randomBytes(24).toString('hex');
@@ -27,7 +27,7 @@ export class RemoteComputer implements Computer {
     c.timings.readyMs = Date.now() - t1;
     const t2 = Date.now();
     // A sandbox that has just been created from a freshly built template can answer one 502 while Chrome warms up: try again, a few times.
-    for (let i = 0; ; i++) { try { await c.call('POST', '/open', typeof variant === 'string' ? { variant, creds } : { site: variant.site, creds }); break; } catch (e) { if (i >= 2 || !/ 502/.test(String(e))) throw e; await new Promise((ok) => setTimeout(ok, 1500)); } }
+    for (let i = 0; ; i++) { try { await c.call('POST', '/open', typeof variant === 'string' ? { variant, creds } : { ...variant, creds }); break; } catch (e) { if (i >= 2 || !/ 502/.test(String(e))) throw e; await new Promise((ok) => setTimeout(ok, 1500)); } }
     c.timings.openMs = Date.now() - t2;
     return c;
   }
@@ -36,7 +36,9 @@ export class RemoteComputer implements Computer {
   headers(withComputerToken = true): Record<string, string> { return { ...(this.sbx.trafficAccessToken ? { 'e2b-traffic-access-token': this.sbx.trafficAccessToken } : {}), ...(withComputerToken ? { 'x-token': this.token } : {}) }; }
 
   async call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
-    const r = await fetch(`${this.base}${path}`, { method, headers: { ...this.headers(), 'content-type': 'application/json' }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+    // A call that never answers must not hang a job for minutes; a read (GET) that fails on the network is tried once more.
+    const go = () => fetch(`${this.base}${path}`, { method, headers: { ...this.headers(), 'content-type': 'application/json' }, signal: AbortSignal.timeout(90_000), ...(body !== undefined && { body: JSON.stringify(body) }) });
+    const r = await go().catch((e) => { if (method === 'GET') return go(); throw e; });
     const j = await r.json() as T & { error?: string };
     if (!r.ok) throw new Error(`computer: ${r.status} ${(j as { error?: string }).error ?? ''}`);
     return j;

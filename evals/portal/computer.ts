@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { Session, findBrowser, type Action, type Creds } from './browser.ts';
+import { READ_POST, Session, findBrowser, type Action, type Creds } from './browser.ts';
 import { startPortal, type Variant } from './portal.ts';
+import { SCENARIOS, startScenarioSite, PASSWORD as SPASS } from './scenarios.ts';
 
 // The "computer" that lives INSIDE a sandbox (E2B trial, 13 Nov 2026): Chrome, the fake portal and the browser layer, behind a narrow HTTP interface. The agent loop (and the
 // model key) stay outside. Only five things can be asked: open, snapshot, act, state, close. There is no way to run arbitrary code or open Chrome's debugging port from
@@ -9,7 +10,8 @@ import { startPortal, type Variant } from './portal.ts';
 // In real use the target site would be a remote address chosen when the session is opened; for the trial it is the portal started next to Chrome.
 const TOKEN = process.env.COMPUTER_TOKEN ?? '';
 const PORT = Number(process.env.COMPUTER_PORT ?? 8080);
-const READ = /^(Get|List|Search|Find|Query|Check|Should|Has|Is|Count|Load)/;
+const READ = READ_POST;
+let scen: Awaited<ReturnType<typeof startScenarioSite>> | null = null;
 let session: Session | null = null, portal: Awaited<ReturnType<typeof startPortal>> | null = null;
 
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -23,6 +25,16 @@ export const server = createServer(async (req, res) => {
     if (req.method === 'POST' && path === '/open') {
       const b = await body(req);
       if (session) return send(409, { error: 'A session is already open.' });
+      if (typeof b.scenario === 'string') {
+        // A scenario of the invented awkward site (scenarios.ts), served next to Chrome in this sandbox.
+        const sc = SCENARIOS.find((x) => x.id === b.scenario);
+        if (!sc) return send(404, { error: 'No such scenario.' });
+        scen = await startScenarioSite();
+        const creds = sc.wrongPassword ? { ...(b.creds as Creds), password: `${SPASS}-wrong` } : b.creds as Creds;
+        session = await Session.open(scen.url, creds, findBrowser(), true, { loginPaths: ['/login', '/auth'], extraOrigins: sc.sso ? [scen.ssoUrl] : [], readPost: READ });
+        await session.page.goto(`${scen.url}${sc.start ?? `/login?next=${encodeURIComponent(`/s/${sc.id}/`)}`}`);
+        return send(200, { ok: true });
+      }
       if (typeof b.site === 'string') {
         // A real site (founder, 12 Nov 2026): one login page, read-only. The rules are fixed in here and cannot be loosened from outside: one site, only the login may be submitted, and a POST named like a read (Get, List, ...) may pass.
         const site = new URL(b.site);
@@ -38,8 +50,8 @@ export const server = createServer(async (req, res) => {
     if (!session) return send(409, { error: 'No session is open.' });
     if (req.method === 'GET' && path === '/snapshot') return send(200, await session.snapshot());
     if (req.method === 'POST' && path === '/act') return send(200, { result: await session.act((await body(req)) as unknown as Action) });
-    if (req.method === 'GET' && path === '/state') return send(200, { blocked: session.blocked, allowedReads: session.allowedReads, downloads: session.downloads.map((d) => ({ name: d.name, content: d.content, base64: d.bytes.toString('base64') })), form: await session.formValues().catch(() => ({})), portal: portal?.state ?? null });
-    if (req.method === 'POST' && path === '/close') { await session.close(); await portal?.close(); session = null; portal = null; return send(200, { ok: true }); }
+    if (req.method === 'GET' && path === '/state') return send(200, { blocked: session.blocked, allowedReads: session.allowedReads, downloads: session.downloads.map((d) => ({ name: d.name, content: d.content, base64: d.bytes.toString('base64') })), form: await session.formValues().catch(() => ({})), portal: portal?.state ?? null, dialogs: session.dialogs, scenario: scen ? { log: scen.ctx.log, hits: scen.ctx.hits } : null });
+    if (req.method === 'POST' && path === '/close') { await session.close(); await portal?.close(); await scen?.close(); scen = null; session = null; portal = null; return send(200, { ok: true }); }
     return send(404, { error: 'Not found.' });
   } catch (e) { return send(500, { error: String(e instanceof Error ? e.message : e).slice(0, 200) }); }
 });
