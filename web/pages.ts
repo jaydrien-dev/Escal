@@ -1,3 +1,4 @@
+import type { PlanItem } from './plan.ts';
 import { PUSH_SCRIPT } from './live.ts';
 import type { ApprovalRow } from '../approvals/approvals.ts';
 import { LANGS, LANG_NAMES, t, type Lang } from './i18n.ts';
@@ -118,7 +119,7 @@ function card(c: Ctx, d: CardData): string {
 
 export type Flash = { kind: string; id: string } | { error: string } | { ok: string };
 export interface AlertCard { id: string; agent: string; summary: string; reason: string; link: string | null; draft: string | null; lane: 'decide' | 'work' | 'notes'; urgent: boolean }
-export interface InboxExtras { memory: MemoryCard[]; offer: boolean; alerts?: AlertCard[]; handled?: number; found?: { mail: number; clients: number; prices: number } | null; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
+export interface InboxExtras { memory: MemoryCard[]; offer: boolean; alerts?: AlertCard[]; handled?: number; plan?: PlanItem[]; goals?: { ok: number; total: number } | null; found?: { mail: number; clients: number; prices: number } | null; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
 
 const TIERS = ['money', 'commitments', 'identity', 'general'];
 function memoryCard(c: Ctx, m: MemoryCard): string {
@@ -185,7 +186,10 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
   const by = new Map(items.map((i) => [i.ap.id, i]));
   const banner = !flash ? '' : 'ok' in flash ? `<p class="banner" role="status">${esc(flash.ok)}</p>` : 'error' in flash ? `<p class="banner error" role="alert">${esc(flash.error)}</p>`
     : `<p class="banner" role="status">${esc(t(c.lang, `done.${flash.kind}`))} <a href="/approvals/${esc(flash.id)}/audit">${esc(t(c.lang, 'card.audit'))}</a></p>`;
-  const rows = groupInbox(items.map((i) => i.ap)).map((g) => {
+  // With several previews waiting, the plan card holds them (one tick box each, one button), so they are not shown a second time as single cards.
+  const planned = (extra.plan ?? []).length >= 2 ? extra.plan! : [];
+  const planIds = new Set(planned.map((p) => p.approvalId));
+  const rows = groupInbox(items.filter((i) => !planIds.has(i.ap.id)).map((i) => i.ap)).map((g) => {
     const cards = g.items.map((ap) => card(c, by.get(ap.id)!));
     if (cards.length === 1) return cards[0];
     const first = by.get(g.items[0].id)!;
@@ -206,7 +210,13 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
   const alerts = extra.alerts ?? [];
   const mem = extra.memory, quiet = (m: MemoryCard) => !!m.routine || m.kind === 'tidy_up';
   const bulk = (n: number, key: string, action: string, btn: string) => `<article class="card"><p class="summary">${esc(t(c.lang, key, { n }))}</p><form method="post" action="${action}" class="actions"><button class="primary">${esc(t(c.lang, btn))}</button></form></article>`;
+  const outward = planned.filter((p) => p.outward).length;
+  const planCard = planned.length ? `<article class="card"><header><span>${esc(t(c.lang, 'plan.title'))}</span></header><p class="summary">${esc(t(c.lang, 'plan.line', { n: planned.length }))}</p>`
+    + `<form method="post" action="/inbox/plan/do"><ul class="list plan">${planned.map((p) => `<li><label><input type="checkbox" name="id" value="${esc(p.approvalId)}" checked> <strong>${esc(p.client)}</strong> ${esc(p.summary)}</label> <a href="/chat/t/${esc(p.threadId)}">${esc(t(c.lang, 'plan.read'))}</a></li>`).join('')}</ul>`
+    + (outward ? `<p><span class="warn">${esc(t(c.lang, 'plan.sending', { n: outward }))}</span></p>` : `<p class="muted">${esc(t(c.lang, 'plan.quiet'))}</p>`)
+    + `<button class="primary">${esc(t(c.lang, 'plan.go'))}</button></form></article>` : '';
   const decide = [
+    ...(planCard ? [planCard] : []),
     ...(extra.offer ? [`<article class="card"><p class="summary">${esc(t(c.lang, 'inbox.mem.offer'))}</p><form method="post" action="/settings/offer/accept"><button class="primary">${esc(t(c.lang, 'members.accept'))}</button></form></article>`] : []),
     ...mem.filter((m) => !quiet(m)).map((m) => memoryCard(c, m)),
     ...rows,
@@ -228,7 +238,8 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
   const tile = (id: string, n: number, key: string, warn = false) => n ? `<a href="#${id}"${warn ? ' class="hot"' : ''}><b>${n}</b>${esc(t(c.lang, key))}</a>` : '';
   // One line that says whether anything is urgent: what was passed on, what is overdue, what a check marked urgent. Nothing else.
   const urgentN = items.filter((i) => i.ap.status === 'escalated').length + alerts.filter((x) => x.urgent).length + (extra.tasks ?? []).filter((k) => k.overdue).length;
-  const statusLine = cards.length ? `<p class="status${urgentN ? ' hot' : ''}" role="status">${esc(t(c.lang, urgentN ? 'inbox.status.urgent' : 'inbox.status.calm', { n: urgentN }))}</p>` : '';
+  const goalsText = extra.goals && extra.goals.total ? t(c.lang, 'inbox.status.goals', { ok: extra.goals.ok, total: extra.goals.total }) : '';
+  const statusLine = cards.length ? `<p class="status${urgentN ? ' hot' : ''}" role="status">${esc(t(c.lang, urgentN ? 'inbox.status.urgent' : 'inbox.status.calm', { n: urgentN }))}${goalsText ? ` · ${esc(goalsText)}` : ''}</p>` : goalsText ? `<p class="status" role="status">${esc(goalsText)}</p>` : '';
   const glance = cards.length ? `<nav class="glance" aria-label="${esc(t(c.lang, 'inbox.glance'))}">${tile('lane-decide', decide.length, 'inbox.glance.decide', hot)}${tile('lane-work', work.length, 'inbox.glance.work', (extra.tasks ?? []).some((k) => k.overdue))}${tile('lane-notes', notes.length, 'inbox.glance.notes')}${doneN ? `<span><b>${doneN}</b>${esc(t(c.lang, 'inbox.glance.done'))}</span>` : ''}</nav>` : '';
   const lane = (id: string, key: string, list: string[], lead = false) => list.length ? `<section class="lane${lead ? ' lead' : ''}" id="${id}" aria-labelledby="${id}-h"><h2 id="${id}-h">${esc(t(c.lang, key))}</h2>${list.join('')}</section>` : '';
   // "Go through one by one" keeps the laziness rule for people who prefer it: decide a card and the next one is there; "Not now" moves on without deciding.

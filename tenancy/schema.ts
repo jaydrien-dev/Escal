@@ -1058,6 +1058,18 @@ CREATE TABLE supplier_orders (
 GRANT SELECT, INSERT ON supplier_orders TO escal_app;
 GRANT UPDATE (status, approval_id, approved_at, paid_at, paid_by) ON supplier_orders TO escal_app;
 CREATE INDEX supplier_orders_by_quote ON supplier_orders (tenant_id, quote_id, supplier_id);
+-- Goals an admin sets (founder, 13 Nov 2026): measured from records, never by a model.
+CREATE TABLE goals (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  kind text NOT NULL CHECK (kind IN ('reply_within_days', 'quote_within_days', 'min_margin', 'collect_within_days')),
+  target numeric NOT NULL CHECK (target > 0),
+  active boolean NOT NULL DEFAULT true,
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON goals TO escal_app;
+GRANT UPDATE (active) ON goals TO escal_app;
 CREATE INDEX chat_messages_by_thread ON chat_messages (tenant_id, thread_id, seq);
 -- The text of every stored document in pieces, for ranked full-text search (founder, 11 Nov 2026: top-tier context). Derived data: the original file is
 -- the record, this only lets a helper find the right passage. Never changed, only added to.

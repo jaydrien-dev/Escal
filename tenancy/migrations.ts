@@ -426,6 +426,22 @@ GRANT UPDATE (status, approval_id, approved_at, paid_at, paid_by) ON supplier_or
 CREATE INDEX IF NOT EXISTS supplier_orders_by_quote ON supplier_orders (tenant_id, quote_id, supplier_id);
 `,
   },
+  {
+    name: 'goals, 13 Nov 2026',
+    sql: `
+CREATE TABLE IF NOT EXISTS goals (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  kind text NOT NULL CHECK (kind IN ('reply_within_days', 'quote_within_days', 'min_margin', 'collect_within_days')),
+  target numeric NOT NULL CHECK (target > 0),
+  active boolean NOT NULL DEFAULT true,
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON goals TO escal_app;
+GRANT UPDATE (active) ON goals TO escal_app;
+`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

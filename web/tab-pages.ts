@@ -253,7 +253,7 @@ export function memoryPage(c: Ctx, v: MemoryView, n?: Notice): string {
 // --- Settings ---------------------------------------------------------------------------------
 
 export interface SettingsView {
-  admin: boolean; mfaEnabled: boolean; mfaSecret?: string; warning: string | null; paused?: boolean; away?: { people: { id: string; name: string }[]; current: { who: string; until: Date | string } | null };
+  admin: boolean; mfaEnabled: boolean; mfaSecret?: string; warning: string | null; paused?: boolean; goals?: { id: string; kind: string; label: string; ok: boolean; offenders: string[] }[]; away?: { people: { id: string; name: string }[]; current: { who: string; until: Date | string } | null };
   members: { id: string; name: string; email: string; role: string; status: string; me: boolean }[];
   memoryAccess: string; margin: number | null; priceMove: number | null; languages: string[]; dailyLimit: number;
   connections: { id: string; provider: string; scopes: string[]; status: string }[]; flags: { flag: string; enabled: boolean }[]; at: Date | string;
@@ -323,6 +323,9 @@ export function settingsPage(c: Ctx, v: SettingsView, n?: Notice): string {
     ? `<h2>${esc(t(c.lang, 'onb.title'))}</h2><ol class="list">${v.onboarding.map((o) => `<li>${esc(t(c.lang, `onb.${o.step}`))} · ${esc(t(c.lang, o.done ? 'onb.done' : 'onb.todo'))}</li>`).join('')}</ol>` : '';
   return page(c, t(c.lang, 'tab.settings'), `<h1>${esc(t(c.lang, 'tab.settings'))}</h1>${banner(n)}${v.admin ? '' : `<p class="muted">${esc(t(c.lang, 'settings.adminOnly'))}</p>`}${onboarding}`
     + `<p><a class="btn" href="/memory">${esc(t(c.lang, 'tab.memory'))}</a> <a class="btn" href="/business">${esc(t(c.lang, 'tab.business'))}</a>${v.admin ? ` <a class="btn" href="/settings/activity">${esc(t(c.lang, 'activity.link'))}</a> <a class="btn" href="/settings/money">${esc(t(c.lang, 'money.title'))}</a>` : ''}</p>`
+    + (v.admin ? `<details class="fold"${(v.goals ?? []).some((g) => !g.ok) ? ' open' : ''}><summary>${esc(t(c.lang, 'goals.title'))}</summary><p class="muted">${esc(t(c.lang, 'goals.intro'))}</p>`
+      + ((v.goals ?? []).length ? `<ul class="list">${v.goals!.map((g) => `<li><strong>${esc(g.label)}</strong> <span class="tag${g.ok ? ' on' : ' paused'}">${esc(t(c.lang, g.ok ? 'goals.onTrack' : 'goals.off', { n: g.offenders.length }))}</span>${g.ok ? '' : `<br><span class="muted">${esc(g.offenders.slice(0, 5).join(', '))}</span>`} ${btn(c, 'goals.remove', `/settings/goals/${g.id}/remove`)}</li>`).join('')}</ul>` : `<p class="muted">${esc(t(c.lang, 'goals.none'))}</p>`)
+      + `<form method="post" action="/settings/goals/add">${field(c, 'goals.kind', sel('kind', 'reply_within_days', ['reply_within_days', 'quote_within_days', 'min_margin', 'collect_within_days'], (o) => `goals.kind.${o}`))}${field(c, 'goals.n', '<input name="n" type="number" min="0.1" step="any" required>')}<button class="primary">${esc(t(c.lang, 'goals.add'))}</button></form></details>` : '')
     + (v.admin ? `<section class="card"><h2>${esc(t(c.lang, 'pause.title'))}</h2><p class="muted">${esc(t(c.lang, 'pause.intro'))}</p>${v.paused ? btn(c, 'pause.resume', '/settings/pause/off', 'primary') : btn(c, 'pause.now', '/settings/pause/on', 'danger')}</section>` : '')
     + (v.away && (v.away.current || v.away.people.length) ? `<details class="fold"${v.away.current ? ' open' : ''}><summary>${esc(t(c.lang, 'away.title'))}</summary>${v.away.current
       ? `<p>${esc(t(c.lang, 'away.on', { who: v.away.current.who, when: when(c, v.away.current.until) }))}</p>${btn(c, 'away.end', '/settings/away/end', 'primary')}`

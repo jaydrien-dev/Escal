@@ -38,6 +38,7 @@ import { requestWorkflowActivation, rollback, setDryRun, viewVersion } from '../
 import { isAgentWorkflow } from '../workflows/design.ts';
 import { activity, activityPage } from './activity.ts';
 import { moneyPage, moneyView } from './money.ts';
+import { addGoal, goalLabel, goalStatuses, removeGoal } from '../chat/goals.ts';
 import { importPasted } from '../ingestion/csvimport.ts';
 import { approve, delegate, requestModeChange, revokeDelegation, trustMeter } from '../approvals/approvals.ts';
 import { dailyLimit, setDailyLimit } from '../workflows/usage.ts';
@@ -53,7 +54,7 @@ const MAX_UPLOAD = 10_000_000;
 export interface Route { a: Actor; c: Ctx; url: URL; post: boolean; req: IncomingMessage; form: () => Promise<URLSearchParams>; deps: ChatDeps; storage: Storage }
 export type Reply = { status: number; html: string } | { to: string };
 
-const OK_KEYS = ['pause.nowOn', 'pause.nowOff', 'import.ready', 'trust.asked', 'away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
+const OK_KEYS = ['goals.added', 'goals.removed', 'pause.nowOn', 'pause.nowOff', 'import.ready', 'trust.asked', 'away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
 const pausable = (k: string): k is Pausable => (AGENTS as readonly string[]).includes(k);
 const agentKey = (k: string) => k;
 const done = (path: string, key: string, agent?: string): Reply => ({ to: `${path}?ok=${key}${agent ? `&agent=${agent}` : ''}` });
@@ -189,6 +190,7 @@ async function settingsView(a: Actor, mfaSecret?: string, choosing?: { id: strin
     connections: await listConnections(a.dal),
     away: await awayView(a),
     paused: await allPaused(a.dal),
+    goals: a.role === 'admin' ? (await goalStatuses(a)).map((s) => ({ id: s.goal.id, kind: s.goal.kind, label: goalLabel(s.goal.kind, s.target), ok: s.ok, offenders: s.offenders })) : [],
     flags: await Promise.all(FLAGS.map(async (flag) => ({ flag, enabled: await isEnabled(a.dal, flag) }))), at: new Date(),
     onboarding: await onboardingSteps(a),
     mailboxes: await listMailboxes(a.dal), choosing, workplace: await listWorkplace(a.dal), picking,
@@ -397,6 +399,9 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     if (p === '/settings/pause/on' || p === '/settings/pause/off') { await setAllPaused(a, p.endsWith('/on')); return done('/settings', p.endsWith('/on') ? 'pause.nowOn' : 'pause.nowOff'); }
     const mp = p.match(new RegExp(`^/settings/money/paid/(${UUID})$`));
     if (mp) { await markSupplierPaid(a, mp[1]); return { to: '/settings/money?ok=money.paid' }; }
+    if (p === '/settings/goals/add') { const f = await r.form(); await addGoal(a, f.get('kind') ?? '', Number(f.get('n'))); return done('/settings', 'goals.added'); }
+    const gr = p.match(new RegExp(`^/settings/goals/(${UUID})/remove$`));
+    if (gr) { await removeGoal(a, gr[1]); return done('/settings', 'goals.removed'); }
     if (p === '/settings/payments') { await setPaymentsNeedCheck(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/limit') { await setDailyLimit(a, Number((await r.form()).get('limit'))); return done('/settings', 'settings.saved'); }
     if (p === '/settings/openweb') { await setOpenWeb(a, (await r.form()).get('on') === 'yes'); return done('/settings', 'settings.saved'); }

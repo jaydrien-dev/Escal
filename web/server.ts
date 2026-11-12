@@ -14,6 +14,9 @@ import { ownerHtml, ownerView } from './owner.ts';
 import { alertsFor, resolveAlert, runLoops } from '../agents/loops.ts';
 import { allPaused } from '../agents/core.ts';
 import { sweepChainOften } from '../chat/chain.ts';
+import { goalStatuses, sweepGoals } from '../chat/goals.ts';
+import { doIt } from '../chat/session.ts';
+import { planItems } from './plan.ts';
 import { briefHtml, briefView } from './brief.ts';
 import { todayHtml, todayView } from './today.ts';
 import { assignAction, completeAction, dailyBrief } from '../agents/secretary.ts';
@@ -109,7 +112,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
   }
 
   const extras = async (a: Actor) => {
-    const x = { memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), handled: await handledSince(a.dal, new Date(Date.now() - 86_400_000)), found: a.role === 'admin' ? await foundSoFar(a.dal) : null, tasks: await taskInbox(a), alerts: (await alertsFor(a)).map((x) => ({ id: x.id, agent: x.agent, summary: x.summary, reason: x.reason, link: x.link, draft: x.draft, lane: x.lane, urgent: x.urgent })), admin: a.role === 'admin' };
+    const x = { memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), handled: await handledSince(a.dal, new Date(Date.now() - 86_400_000)), plan: await planItems(a, (await inbox(a)).map((x) => x.ap)), found: a.role === 'admin' ? await foundSoFar(a.dal) : null, goals: a.role === 'admin' ? await (async () => { const g = await goalStatuses(a); return { ok: g.filter((x) => x.ok).length, total: g.length }; })() : null, tasks: await taskInbox(a), alerts: (await alertsFor(a)).map((x) => ({ id: x.id, agent: x.agent, summary: x.summary, reason: x.reason, link: x.link, draft: x.draft, lane: x.lane, urgent: x.urgent })), admin: a.role === 'admin' };
     // The closing lines and the next getting-started step are only worked out when they can show (an empty Inbox, an admin who is not set up yet).
     const ov = await ownerView(a);
     const bv = await briefView(a);
@@ -224,7 +227,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         const kind = url.searchParams.get('done'), id = url.searchParams.get('id') ?? '';
         const flash: Flash | undefined = kind && ['approved', 'rejected', 'edited'].includes(kind) && new RegExp(`^${UUID}$`).test(id) ? { kind, id } : undefined;
         const ok = url.searchParams.get('ok');
-        const note: Flash | undefined = flash ?? (ok === 'inbox.groupDone' ? { ok: t(lang, ok, { n: String(Number(url.searchParams.get('n')) || 0) }) } : ok === 'members.offerAccepted' || ok === 'inbox.mem.done' || ok === 'inbox.task.closed' ? { ok: t(lang, ok) } : undefined);
+        const note: Flash | undefined = flash ?? (ok === 'inbox.groupDone' || ok === 'plan.done' ? { ok: t(lang, ok, { n: String(Number(url.searchParams.get('n')) || 0) }) } : ok === 'members.offerAccepted' || ok === 'inbox.mem.done' || ok === 'inbox.task.closed' ? { ok: t(lang, ok) } : undefined);
         return send(res, 200, inboxPage(c, await inbox(a), note, { ...(await extras(a)), all: url.searchParams.get('all') === '1', one: url.searchParams.get('one') === '1' || url.searchParams.has('at'), at: Number(url.searchParams.get('at')) || 0 }), setLang);
       }
       if (post && url.pathname === '/chat/transcribe') {
@@ -317,6 +320,15 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         return redirect(res, '/inbox?ok=inbox.mem.done');
       }
 
+      if (url.pathname === '/inbox/plan/do' && post) {
+        // Each ticked item is checked again against what this person may decide now, then done through its own client's ordinary "Do it".
+        const ticked = new Set((await form(req)).getAll('id'));
+        const mine = (await planItems(a, (await inbox(a)).map((x) => x.ap))).filter((p) => ticked.has(p.approvalId));
+        let n = 0; const why: string[] = [];
+        for (const p of mine) { try { await doIt(a, p.threadId, p.approvalId, deps.sender); n++; } catch (e) { if (!(e instanceof AccountError)) throw e; why.push(`${p.client}: ${e.message}`); } }
+        if (why.length) return send(res, 400, inboxPage(c, await inbox(a), { error: t(lang, 'plan.partial', { n, m: why.length, why: why.slice(0, 3).join(' ') }) }, await extras(a)));
+        return redirect(res, `/inbox?ok=plan.done&n=${n}`);
+      }
       if (url.pathname === '/approvals/approve-group' && post) {
         // Each item is checked again and approved on its own, so every one is audited; anything not safe for bulk is skipped.
         let n = 0;
@@ -383,6 +395,7 @@ export const listen = (db: Queryable, storage: Storage, port = 0, deps?: ChatDep
             const dal = new TenantDal(db, id);
             if (await allPaused(dal)) continue; // the big red button: nothing automatic runs
             await runLoops(dal, d).catch(() => 0); // the helpers' recurring checks put alerts in the Inbox; they never send or change anything
+            await sweepGoals(dal).catch(() => 0); // a goal that slips raises one alert a week
             await sweepChainOften(dal).catch(() => 0); // the next step of an order is prepared for one tap; nothing is sent
             await proposePricesOften(dal).catch(() => 0); // prices read from documents wait for a person as one card each
             await proposeLessonsOften(dal, d.jev).catch(() => 0); // the same kind of change made again and again becomes one proposal for a person

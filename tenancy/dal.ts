@@ -42,6 +42,7 @@ const TABLES: Record<string, string[]> = {
   strategy_recommendations: ['id', 'evidence', 'recommendation', 'approval_id', 'node_id', 'status'],
   strategy_nodes: ['id', 'kind', 'origin', 'label', 'status', 'workflow_id', 'evidence', 'grounding', 'links', 'draft'],
   chat_messages: ['id', 'role', 'author', 'content', 'label', 'node_id', 'agent', 'thread_id', 'approval_id'],
+  goals: ['id', 'kind', 'target', 'active', 'created_by', 'created_at'],
   supplier_orders: ['id', 'client_id', 'quote_id', 'supplier_id', 'items', 'total', 'currency', 'status', 'approval_id', 'created_at', 'approved_at', 'paid_at', 'paid_by'],
   loop_runs: ['id', 'seq', 'loop', 'status', 'steps', 'found', 'raised', 'error', 'started_at', 'ended_at'],
   loop_alerts: ['id', 'loop', 'agent', 'key', 'summary', 'reason', 'source', 'link', 'draft', 'lane', 'urgent', 'status', 'snooze_until', 'raised_at', 'resolved_at', 'resolved_by'],
