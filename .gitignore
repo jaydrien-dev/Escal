@@ -3,3 +3,6 @@ node_modules/
 .claude/settings.local.json
 data/
 storage/
+
+# A real-portal trial keeps downloaded files and step logs here; they are real documents and are never committed
+evals/runs/portal-real/

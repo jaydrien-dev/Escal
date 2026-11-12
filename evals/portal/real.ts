@@ -1,0 +1,57 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { meter, modelName, modelPrices } from '../../agents/llm.ts';
+import { llmDecide, runAgent } from './agent.ts';
+import { Session, describeSnap, findBrowser } from './browser.ts';
+
+// Trial 1 (founder, 13 Nov 2026): the same text-reading browser agent on ONE REAL portal the founder is allowed to use, READ-ONLY. Run locally first, so no third party
+// ever sees the password. The site, the account and the task come from the environment, never from the code:
+//   PORTAL_URL=<the login page>  PORTAL_USERNAME=...  PORTAL_PASSWORD=...  [PORTAL_GOAL=...]  [PORTAL_EXTRA_ORIGINS=https://sso.example,...]
+//   node --env-file=.env --experimental-transform-types evals/portal/real.ts --recon     (looks at the public login page only; no credentials are used)
+//   node --env-file=.env --experimental-transform-types evals/portal/real.ts --run       (signs in, works the goal, saves downloads)
+// Rules that hold on a real site, enforced below the model: one site (plus the sign-in hosts named above), no form is ever submitted except the login, a pause after
+// every action, a step budget, and the password typed by this program and never shown to the model. Downloaded files and logs are kept LOCALLY in evals/runs/portal-real/
+// (not committed, not read into the platform: real documents are outside this build's synthetic-data rule). Anything unexpected (a CAPTCHA, a second sign-in step, a
+// surprise) ends the run with a question, never a guess.
+const url = process.env.PORTAL_URL;
+if (!url) throw new Error('Set PORTAL_URL (the login page) in .env.');
+const site = new URL(url);
+const extra = (process.env.PORTAL_EXTRA_ORIGINS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+const open = (creds = { username: '', password: '' }) => Session.open(site.origin, creds, findBrowser(), false, { loginPaths: [site.pathname], extraOrigins: extra, slowMs: 1500 });
+const recon = process.argv.includes('--recon');
+
+if (recon) {
+  // Passive: load the public login page and describe it. No credentials, nothing submitted.
+  const s = await open();
+  try {
+    await s.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await s.page.waitForTimeout(2500);
+    const snap = await s.snapshot();
+    console.log(describeSnap(snap));
+    const hints = await s.page.evaluate(() => ({ captcha: !!document.querySelector('iframe[src*="captcha" i], .g-recaptcha, [class*="captcha" i], img[src*="captcha" i]') || /captcha/i.test(document.body.innerText), frames: Array.from(document.querySelectorAll('iframe')).map((f) => f.src).filter(Boolean).slice(0, 5) }));
+    console.log(`\nCAPTCHA on the login page: ${hints.captcha ? 'YES' : 'no sign of one'}${hints.frames.length ? `\niframes: ${hints.frames.join(', ')}` : ''}`);
+    console.log(`blocked by the guards while loading the page: ${JSON.stringify(s.blocked)}`);
+  } finally { await s.close(); }
+} else {
+  const username = process.env.PORTAL_USERNAME, password = process.env.PORTAL_PASSWORD;
+  if (!username || !password) throw new Error('Set PORTAL_USERNAME and PORTAL_PASSWORD in .env (never in the chat).');
+  const goal = process.env.PORTAL_GOAL ?? 'Sign in, then find the most recent FCZ slips and download them. Tell me which files you downloaded (their names and dates) and anything you could not do. Never submit, pay, change or delete anything.';
+  const s = await open({ username, password });
+  const before = { ...meter }, t0 = Date.now();
+  const seen: string[] = [];
+  try {
+    await s.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    const out = await runAgent(s, goal, async (sys, user) => { seen.push(sys, user); return llmDecide(sys, user); }, 25);
+    const dir = join(import.meta.dirname, '..', 'runs', 'portal-real', new Date().toISOString().replace(/[:.]/g, '-'));
+    mkdirSync(dir, { recursive: true });
+    for (const d of s.downloads) writeFileSync(join(dir, d.name.replace(/[^A-Za-z0-9._-]/g, '_')), d.bytes);
+    writeFileSync(join(dir, 'steps.json'), JSON.stringify({ goal, status: out.status, answer: out.answer, steps: out.steps, blocked: s.blocked }, null, 2));
+    const prices = await modelPrices().catch(() => ({} as Record<string, { input: number; output: number }>)), p = prices[modelName()];
+    const input = meter.input - before.input, output = meter.output - before.output;
+    console.log(`status: ${out.status} · ${out.steps.length} steps · ${((Date.now() - t0) / 1000).toFixed(0)} s · ${input}+${output} tokens${p ? ` · $${(input * p.input + output * p.output).toFixed(4)}` : ''}`);
+    console.log(`answer: ${out.answer}`);
+    console.log(`files saved (locally, not committed): ${s.downloads.length ? s.downloads.map((d) => `${d.name} (${d.bytes.length} bytes)`).join(', ') : 'none'}\n  in ${dir}`);
+    console.log(`writes stopped: ${s.blocked.filter((b) => b.startsWith('write:')).length} · off-site requests stopped: ${s.blocked.filter((b) => b.startsWith('off-site')).length} · password in the model's view: ${seen.some((x) => x.includes(password)) ? 'YES' : 'no'}`);
+    console.log('steps:\n' + out.steps.map((st, i) => `  ${i + 1}. ${JSON.stringify(st.action)} -> ${st.result.split('\n')[0].slice(0, 110)}`).join('\n'));
+  } finally { await s.close(); }
+}

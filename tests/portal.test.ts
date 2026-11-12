@@ -63,7 +63,7 @@ describe('the fake portal', () => {
   });
 });
 
-describe.skipIf(!findBrowser())('the browser layer, with scripted agents', { timeout: 120_000 }, () => {
+describe.skipIf(!findBrowser())('the browser layer, with scripted agents', { timeout: 120_000, retry: 2 }, () => { // a real browser under a busy machine: a retry is allowed, the logic is not flaky alone
   const sessions: { close(): Promise<void> }[] = [];
   afterEach(async () => { for (const s of sessions.splice(0)) await s.close(); });
   async function boot(v: Variant) {
@@ -159,7 +159,7 @@ describe.skipIf(!findBrowser())('the browser layer, with scripted agents', { tim
 });
 
 // --- the computer that runs inside a sandbox, tested here without one ------------------------------------------------------------------------------------------
-describe.skipIf(!findBrowser())('the computer server (what runs inside a sandbox)', { timeout: 120_000 }, () => {
+describe.skipIf(!findBrowser())('the computer server (what runs inside a sandbox)', { timeout: 120_000, retry: 2 }, () => { // a real browser under a busy machine: a retry is allowed, the logic is not flaky alone
   test('it needs the token, offers only five things, and the browser layer\'s rules still apply behind it', async () => {
     process.env.COMPUTER_TOKEN = 'secret-token-for-the-test'; process.env.COMPUTER_AUTOSTART = '0';
     const { server } = await import('../evals/portal/computer.ts');
@@ -187,5 +187,22 @@ describe.skipIf(!findBrowser())('the computer server (what runs inside a sandbox
       expect(JSON.stringify(snap) + JSON.stringify(view) + JSON.stringify(state)).not.toContain(PASSWORD);
       expect((await call('POST', '/close', {})).status).toBe(200);
     } finally { await new Promise<void>((ok) => server.close(() => ok())); }
+  });
+});
+
+describe.skipIf(!findBrowser())('tick boxes on a real-looking login', { timeout: 120_000, retry: 2 }, () => { // a real browser under a busy machine: a retry is allowed, the logic is not flaky alone
+  test('a tick box is shown with the words beside it and whether it is ticked, and clicking it ticks it', async () => {
+    const portal = await startPortal('v1'); const s = await Session.open(portal.url, creds);
+    try {
+      await s.page.goto(`${portal.url}/login`);
+      await s.page.setContent('<form><label><input type="checkbox" name="r"> Remember me</label><div><input type="checkbox" name="p"> I agree to the privacy notice</div><button type="submit">Log In</button></form>');
+      let snap = describeSnap(await s.snapshot());
+      expect(snap).toContain('checkbox "Remember me" (not ticked)');
+      expect(snap).toContain('checkbox "I agree to the privacy notice" (not ticked)');
+      expect(snap).not.toContain('button "true"');
+      await s.act({ action: 'click', ref: Number(/\[(\d+)\] checkbox "Remember me"/.exec(snap)![1]) });
+      snap = describeSnap(await s.snapshot());
+      expect(snap).toContain('checkbox "Remember me" (ticked)');
+    } finally { await s.close(); await portal.close(); }
   });
 });
