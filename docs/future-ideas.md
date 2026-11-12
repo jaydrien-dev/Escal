@@ -90,3 +90,11 @@ Each would be a check in `agents/standing.ts` with `usesModel: true`: off until 
 | Undo for price-book updates | Prices are never deleted; an undo would end the new ones and restore the old dates; not started |
 | Admins' one-tap from the email | By design admins sign in (two-step); a "stay signed in on this device" choice would need the founder's call on session rules |
 | WhatsApp | On hold (Twilio chosen) |
+
+## Standing orders (founder, 13 Nov 2026: "put standing orders in future ideas")
+An admin lets the platform approve a defined kind of preview by itself, for one client, within limits. Not built.
+- Scope: one client, one kind (a quote, or an order to a supplier); a maximum total and currency, a minimum margin (for a quote), an expiry date and a maximum number of uses. Every number is typed by the admin; none has a default.
+- Recorded as approved under the standing order, naming the admin who set it, with each use listed on one page and a one-tap revoke.
+- Stops at once while everything is paused, when the order expires or runs out, or when anything about the preview is unusual (an ended price, a margin under the limit, a total over it).
+- Explicit warnings, and a tick box, before an admin can create one. Sending under a standing order would need its own second switch, off by default, with its own warning.
+- Needs the founder to confirm the exception to "nothing is sent without someone pressing Do it" in `CLAUDE.md` before it is built.
