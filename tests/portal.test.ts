@@ -284,3 +284,64 @@ describe.skipIf(!findBrowser())('the browser layer on awkward sites (scenario si
     const pd = await open('postdelete'); try { const del = (await pd.s.snapshot()).elements.find((e) => e.name === 'Delete')!.ref; await pd.s.act({ action: 'click', ref: del }); expect(pd.site.ctx.log).not.toContain('deleted'); expect(pd.s.blocked.some((b) => b.startsWith('write:'))).toBe(false); /* the confirm box was declined, so nothing was even sent */ } finally { await pd.done(); }
   });
 });
+
+describe('reading a downloaded file (no model: the vision reader is a stub)', () => {
+  test('a PDF with text is read exactly, a plain file as text, a picture only through the vision reader (and marked as such), a spreadsheet or a broken file honestly as unreadable', async () => {
+    const { readFileText } = await import('../evals/portal/files.ts');
+    const pdf = await readFileText('s.pdf', scen.makePdf(['Statement October 2026', 'Closing balance MYR 8,421.90']));
+    expect(pdf.how).toBe('text layer'); expect(pdf.text).toContain('8,421.90');
+    expect((await readFileText('a.csv', Buffer.from('item,price\nA,1\n'))).how).toBe('text');
+    expect((await readFileText('stock.xlsx', Buffer.from([0x50, 0x4b, 3, 4, 0, 1]))).how).toBe('unreadable');
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    expect((await readFileText('p.png', png, undefined)).how).toBe('unreadable'); // no vision reader set up: it says so
+    const seeing = await readFileText('p.png', png, async () => 'GASKET-9 0.85 per piece');
+    expect(seeing.how).toBe('vision'); expect(seeing.note).toMatch(/misread/);
+    expect((await readFileText('b.pdf', Buffer.from('%PDF-1.4\n\x00\x01 broken'), async () => { throw new Error('cannot open'); })).how).toBe('unreadable');
+  });
+});
+
+describe.skipIf(!findBrowser())('handing over a one-time code (scripted agent, scenario site)', { timeout: 120_000, retry: 2 }, () => {
+  const run = async (id: string, person: (() => string | null) | null) => {
+    const site = await scen.startScenarioSite();
+    const s = await Session.open(site.url, { username: scen.USER, password: scen.PASSWORD }, findBrowser(), false, { loginPaths: ['/login'], readPost: READ_POST });
+    const prompts: string[] = [];
+    try {
+      await s.page.goto(`${site.url}/login?next=${encodeURIComponent(`/s/${id}/`)}`);
+      let step = 0;
+      const decide: Decide = async (_sys, user) => {
+        prompts.push(user);
+        const els = (user.match(/\[(\d+)\] (\w+) "([^"]*)"/g) ?? []).map((m) => /\[(\d+)\] (\w+) "([^"]*)"/.exec(m)!);
+        const ref = (role: string, name: RegExp) => Number(els.find((e) => e[2] === role && name.test(e[3]))?.[1]);
+        step++;
+        if (/Sign in/.test(user) && ref('textbox', /Password/)) return json({ action: 'login' });
+        if (/sales: MYR 91,200/.test(user)) return json({ action: 'done', answer: 'Sales MYR 91,200.' });
+        if (/ready: use/.test(user) && !/Typed into/.test(user)) return json({ action: 'fill_code', ref: ref('textbox', /Code/) });
+        if (/Typed into/.test(user)) return json({ action: 'click', ref: ref('button', /Verify/) });
+        return json({ action: 'need_code', question: 'The portal sent a 6-digit code to the phone ending 4821. What is it?' });
+      };
+      const out = await runAgent(s, 'dashboard', decide, 12, { handOver: async () => (person ? person() : null) });
+      return { out, prompts, log: site.ctx.log, step };
+    } finally { await s.close(); await site.close(); }
+  };
+  test('the code is typed by the platform, the site accepts it, and the model never sees the digits (the box that shows them is blanked)', async () => {
+    const r = await run('otp', () => scen.OTP);
+    expect(r.out.status).toBe('done'); expect(r.log).toContain('otp-ok');
+    expect(r.prompts.some((p) => p.includes(scen.OTP))).toBe(false);
+    expect(r.prompts.some((p) => p.includes('(hidden)'))).toBe(true); // the typed value was in the page and was blanked
+  });
+  test('if nobody gives a code the run ends asking for it, and nothing is typed', async () => {
+    const r = await run('otp_none', null);
+    expect(r.out.status).toBe('ask'); expect(r.log).not.toContain('otp-attempt');
+  });
+});
+
+describe('a damaged PDF cannot freeze the platform', () => {
+  test('the PDF text reader runs in its own process with a time limit: a good file is read, a bad one returns nothing quickly', async () => {
+    const { pdfText } = await import('../evals/portal/files.ts');
+    expect(await pdfText(scen.makePdf(['Closing balance MYR 8,421.90']))).toContain('8,421.90');
+    const t0 = Date.now();
+    expect(await pdfText(Buffer.from('%PDF-1.4\n\x00\x01\x02 broken \x00\n%%EOF'), 10_000)).toBe('');
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(await pdfText(scen.makePdf(['x']), 1)).toBe(''); // a limit that is too short gives up instead of waiting
+  });
+});

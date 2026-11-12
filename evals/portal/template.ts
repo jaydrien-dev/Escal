@@ -9,6 +9,7 @@ const template = Template({ fileContextPath: import.meta.dirname })
   .aptInstall(['chromium', 'fonts-liberation', 'fonts-noto-cjk'])
   .setWorkdir('/app')
   .copy(['computer.ts', 'browser.ts', 'portal.ts', 'scenarios.ts'], '/app/')
+  .copy(['assets/prices.png', 'assets/scan.pdf'], '/app/assets/')
   .npmInstall(['playwright-core']);
 
 if (process.argv[1]?.endsWith('template.ts')) {

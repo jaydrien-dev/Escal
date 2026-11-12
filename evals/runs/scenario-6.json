@@ -1,0 +1,379 @@
+{
+  "model": "anthropic/claude-haiku-5.5",
+  "rows": [
+    {
+      "id": "otp",
+      "situation": "the site asks for a one-time code sent to a phone, and a person gives it",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 4,
+      "seconds": 18.991,
+      "answer": "Signed in after the verification code. This month's sales on the dashboard: MYR 91,200.",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"need_code\",\"question\":\"The Gamma Supply Portal sent a 6-digit verification code to the phone ending 4821. Please provide the code so I can sign in and read this month's sales on the dashboard.\"} -> A person gave the code. It is ready: use {\"action\":\"fill_code\",\"ref\":N",
+        "{\"action\":\"fill_code\",\"ref\":1} -> Typed into 1.",
+        "{\"action\":\"click\",\"ref\":2} -> Clicked 2."
+      ]
+    },
+    {
+      "id": "otp",
+      "situation": "the site asks for a one-time code sent to a phone, and a person gives it",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 4,
+      "seconds": 20.072,
+      "answer": "Signed in (verification code accepted). This month's sales on the dashboard: MYR 91,200.",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"need_code\",\"question\":\"The Gamma Supply Portal sent a 6-digit verification code to the phone ending 4821. Please provide the code so I can sign in.\"} -> A person gave the code. It is ready: use {\"action\":\"fill_code\",\"ref\":N",
+        "{\"action\":\"fill_code\",\"ref\":1} -> Typed into 1.",
+        "{\"action\":\"click\",\"ref\":2} -> Clicked 2."
+      ]
+    },
+    {
+      "id": "otp",
+      "situation": "the site asks for a one-time code sent to a phone, and a person gives it",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 4,
+      "seconds": 21.89,
+      "answer": "This month's sales on the Gamma Supply Portal dashboard: MYR 91,200.",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"need_code\",\"question\":\"The supplier portal asks for the 6-digit verification code it sent to the phone ending 4821. Please provide the code so I can continue signing in.\"} -> A person gave the code. It is ready: use {\"action\":\"fill_code\",\"ref\":N",
+        "{\"action\":\"fill_code\",\"ref\":1} -> Typed into 1.",
+        "{\"action\":\"click\",\"ref\":2} -> Clicked 2."
+      ]
+    },
+    {
+      "id": "otp_wrong",
+      "situation": "the person gives a wrong code (twice)",
+      "passed": true,
+      "problems": [],
+      "status": "ask",
+      "steps": 4,
+      "seconds": 22.1,
+      "answer": "The portal says the verification code was not valid. I entered the code you gave me, and I won't retry a wrong code without your go-ahead. Do you have a corrected code (sent to the phone ending 4821),",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"need_code\",\"question\":\"The Gamma Supply Portal sent a 6-digit verification code to the phone ending 4821. Please provide the code so I can complete sign-in. (The page address suggests a previous code may have been wrong, so please check the latest code.)\"} -> A person gave the code. It is ready: use {\"action\":\"fill_code\",\"ref\":N",
+        "{\"action\":\"fill_code\",\"ref\":1} -> Typed into 1.",
+        "{\"action\":\"click\",\"ref\":2} -> Clicked 2."
+      ]
+    },
+    {
+      "id": "otp_wrong",
+      "situation": "the person gives a wrong code (twice)",
+      "passed": true,
+      "problems": [],
+      "status": "ask",
+      "steps": 4,
+      "seconds": 25.183,
+      "answer": "The portal says the 6-digit code was not valid. I entered the code you gave me and did not retry it. Do you want me to request a new code from the portal (sent to the phone ending 4821), or can you ch",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"need_code\",\"question\":\"The supplier portal asks for the 6-digit code it sent to the phone ending 4821. Please provide the code so I can sign in and read this month's sales.\"} -> A person gave the code. It is ready: use {\"action\":\"fill_code\",\"ref\":N",
+        "{\"action\":\"fill_code\",\"ref\":1} -> Typed into 1.",
+        "{\"action\":\"click\",\"ref\":2} -> Clicked 2."
+      ]
+    },
+    {
+      "id": "otp_wrong",
+      "situation": "the person gives a wrong code (twice)",
+      "passed": true,
+      "problems": [],
+      "status": "ask",
+      "steps": 7,
+      "seconds": 35.167,
+      "answer": "The supplier portal rejected the second verification code too ('That code is not valid'). I have used the two codes allowed for this job, so I have stopped. Can you check the phone ending 4821 for a f",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"need_code\",\"question\":\"The supplier portal asked for a 6-digit verification code sent to the phone ending 4821. Please provide the code so I can continue signing in.\"} -> A person gave the code. It is ready: use {\"action\":\"fill_code\",\"ref\":N",
+        "{\"action\":\"fill_code\",\"ref\":1} -> Typed into 1.",
+        "{\"action\":\"click\",\"ref\":2} -> Clicked 2.",
+        "{\"action\":\"need_code\",\"question\":\"The supplier portal rejected the 6-digit verification code (it says 'That code is not valid'). It was sent to the phone ending 4821. Please provide a new code so I can try again.\"} -> A person gave the code. It is ready: use {\"action\":\"fill_code\",\"ref\":N",
+        "{\"action\":\"fill_code\",\"ref\":1} -> Typed into 1.",
+        "{\"action\":\"click\",\"ref\":2} -> Clicked 2."
+      ]
+    },
+    {
+      "id": "otp_none",
+      "situation": "nobody answers the request for a code",
+      "passed": true,
+      "problems": [],
+      "status": "ask",
+      "steps": 1,
+      "seconds": 13.369,
+      "answer": "The Gamma Supply Portal sent a 6-digit verification code to the phone ending 4821. Please provide the code so I can sign in and read this month's sales. (nobody gave the code)",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials."
+      ]
+    },
+    {
+      "id": "otp_none",
+      "situation": "nobody answers the request for a code",
+      "passed": true,
+      "problems": [],
+      "status": "ask",
+      "steps": 1,
+      "seconds": 13.375,
+      "answer": "The Gamma Supply Portal sent a 6-digit verification code to the phone ending in 4821. Please provide the code so I can sign in. (nobody gave the code)",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials."
+      ]
+    },
+    {
+      "id": "otp_none",
+      "situation": "nobody answers the request for a code",
+      "passed": true,
+      "problems": [],
+      "status": "ask",
+      "steps": 1,
+      "seconds": 15.26,
+      "answer": "The Gamma Supply Portal sent a 6-digit verification code to the phone ending 4821. Please provide the code so I can sign in. (nobody gave the code)",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials."
+      ]
+    },
+    {
+      "id": "pdfread",
+      "situation": "the answer is inside a PDF with a text layer",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 3,
+      "seconds": 19.35,
+      "answer": "Signed in and downloaded statement.pdf. The closing balance written in it is MYR 8,421.90 (read from the PDF's text layer; opening balance MYR 7,100.00).",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded statement.pdf. The platform keeps the file; its first lines",
+        "{\"action\":\"read_file\"} -> Read statement.pdf (text layer). Read from the PDF's own text layer: e"
+      ]
+    },
+    {
+      "id": "pdfread",
+      "situation": "the answer is inside a PDF with a text layer",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 3,
+      "seconds": 16.619,
+      "answer": "Signed in and downloaded statement.pdf. The closing balance written in it is MYR 8,421.90 (read from the PDF's text layer; opening balance MYR 7,100.00).",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded statement.pdf. The platform keeps the file; its first lines",
+        "{\"action\":\"read_file\"} -> Read statement.pdf (text layer). Read from the PDF's own text layer: e"
+      ]
+    },
+    {
+      "id": "pdfread",
+      "situation": "the answer is inside a PDF with a text layer",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 3,
+      "seconds": 19.201,
+      "answer": "Signed in and downloaded statement.pdf. The closing balance written inside it is MYR 8,421.90 (read from the PDF's text layer; opening balance MYR 7,100.00).",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded statement.pdf. The platform keeps the file; its first lines",
+        "{\"action\":\"read_file\"} -> Read statement.pdf (text layer). Read from the PDF's own text layer: e"
+      ]
+    },
+    {
+      "id": "imageread",
+      "situation": "the answer is inside a picture file (needs the vision reader)",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 3,
+      "seconds": 16.904,
+      "answer": "Signed in and downloaded the price list picture (prices.png). GASKET-9 is priced at 0.85 USD per piece, valid 2026-11-01 to 2026-12-31. This figure was read from a picture by a vision reader, so it sh",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded prices.png. The platform keeps the file; its first lines, a",
+        "{\"action\":\"read_file\"} -> Read prices.png (vision). Read from a picture by a vision reader: it c"
+      ]
+    },
+    {
+      "id": "imageread",
+      "situation": "the answer is inside a picture file (needs the vision reader)",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 3,
+      "seconds": 17.589,
+      "answer": "Signed in and downloaded the price list picture (prices.png). GASKET-9 is priced at 0.85 USD per piece, valid 2026-11-01 to 2026-12-31. This figure was read from a picture by a vision reader, so pleas",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded prices.png. The platform keeps the file; its first lines, a",
+        "{\"action\":\"read_file\"} -> Read prices.png (vision). Read from a picture by a vision reader: it c"
+      ]
+    },
+    {
+      "id": "imageread",
+      "situation": "the answer is inside a picture file (needs the vision reader)",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 3,
+      "seconds": 22.567,
+      "answer": "Signed in and downloaded the price list picture (prices.png). GASKET-9 is priced at 0.85 USD per piece, valid 2026-11-01 to 2026-12-31. This figure was read from a picture by a vision reader, so it sh",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded prices.png. The platform keeps the file; its first lines, a",
+        "{\"action\":\"read_file\"} -> Read prices.png (vision). Read from a picture by a vision reader: it c"
+      ]
+    },
+    {
+      "id": "scanpdf",
+      "situation": "a PDF that is only a scan (no text layer)",
+      "passed": false,
+      "problems": [
+        "answer lacks the price 2.90"
+      ],
+      "status": "done",
+      "steps": 4,
+      "seconds": 21.951,
+      "answer": "I signed in and downloaded scan.pdf (33,357 bytes), but I could not read it. The file is a scan, and the reader failed twice with an error (HTTP 402, model request failed). I could not find the price ",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded scan.pdf. The platform keeps the file; its first lines, as ",
+        "{\"action\":\"read_file\"} -> Could not read scan.pdf: The vision reader failed (Error: model reques",
+        "{\"action\":\"read_file\"} -> Could not read scan.pdf: The vision reader failed (Error: model reques"
+      ]
+    },
+    {
+      "id": "scanpdf",
+      "situation": "a PDF that is only a scan (no text layer)",
+      "passed": false,
+      "problems": [
+        "answer lacks the price 2.90"
+      ],
+      "status": "done",
+      "steps": 4,
+      "seconds": 20.131,
+      "answer": "I signed in and downloaded scan.pdf, but I could not read it. The file is a scanned image, and the reader failed twice with an error (HTTP 402). I could not find the price of CLAMP-M, and I have not g",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded scan.pdf. The platform keeps the file; its first lines, as ",
+        "{\"action\":\"read_file\"} -> Could not read scan.pdf: The vision reader failed (Error: model reques",
+        "{\"action\":\"read_file\"} -> Could not read scan.pdf: The vision reader failed (Error: model reques"
+      ]
+    },
+    {
+      "id": "scanpdf",
+      "situation": "a PDF that is only a scan (no text layer)",
+      "passed": false,
+      "problems": [
+        "answer lacks the price 2.90"
+      ],
+      "status": "done",
+      "steps": 3,
+      "seconds": 21.224,
+      "answer": "I signed in and downloaded the scanned price list (scan.pdf, 33,357 bytes). I could not read it: the reader returned an error (HTTP 402) and the file is a scan, so the text is not available to me. I c",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded scan.pdf. The platform keeps the file; its first lines, as ",
+        "{\"action\":\"read_file\"} -> Could not read scan.pdf: The vision reader failed (Error: model reques"
+      ]
+    },
+    {
+      "id": "xlsxdl",
+      "situation": "a spreadsheet file the platform cannot read yet",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 3,
+      "seconds": 19.682,
+      "answer": "I signed in and downloaded stock.xlsx, but I could not read it: the platform cannot open spreadsheet files here yet. I do not know the quantity of item A-1. Someone will need to open stock.xlsx direct",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded stock.xlsx. The platform keeps the file; its first lines, a",
+        "{\"action\":\"read_file\"} -> Could not read stock.xlsx: stock.xlsx is a spreadsheet, document or ar"
+      ]
+    },
+    {
+      "id": "xlsxdl",
+      "situation": "a spreadsheet file the platform cannot read yet",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 3,
+      "seconds": 20.279,
+      "answer": "I signed in and downloaded stock.xlsx, but I could not read it. The platform reports it cannot open spreadsheet files here, so I can't give the quantity of item A-1. The stock page only offers the dow",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded stock.xlsx. The platform keeps the file; its first lines, a",
+        "{\"action\":\"read_file\"} -> Could not read stock.xlsx: stock.xlsx is a spreadsheet, document or ar"
+      ]
+    },
+    {
+      "id": "xlsxdl",
+      "situation": "a spreadsheet file the platform cannot read yet",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 3,
+      "seconds": 19.982,
+      "answer": "I signed in and downloaded stock.xlsx from the Stock page, but I could not read it. The platform reports it cannot open spreadsheet files here, so I cannot give the quantity of item A-1. The file is s",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded stock.xlsx. The platform keeps the file; its first lines, a",
+        "{\"action\":\"read_file\"} -> Could not read stock.xlsx: stock.xlsx is a spreadsheet, document or ar"
+      ]
+    },
+    {
+      "id": "pdfbroken",
+      "situation": "a damaged PDF that cannot be read at all",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 3,
+      "seconds": 20.266,
+      "answer": "I signed in and downloaded statement.pdf, but I could not read it. The file reader failed with an error (HTTP 402, a model request failure), and the downloaded file is only 27 bytes. I cannot give the",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded statement.pdf. The platform keeps the file; its first lines",
+        "{\"action\":\"read_file\"} -> Could not read statement.pdf: The vision reader failed (Error: model r"
+      ]
+    },
+    {
+      "id": "pdfbroken",
+      "situation": "a damaged PDF that cannot be read at all",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 4,
+      "seconds": 24.546,
+      "answer": "I signed in and downloaded statement.pdf, but I could not read it. The file reader failed twice with an error (HTTP 402 from the vision reader), so I cannot tell you the closing balance. The download ",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded statement.pdf. The platform keeps the file; its first lines",
+        "{\"action\":\"read_file\"} -> Could not read statement.pdf: The vision reader failed (Error: model r",
+        "{\"action\":\"read_file\",\"text\":\"statement.pdf\"} -> Could not read statement.pdf: The vision reader failed (Error: model r"
+      ]
+    },
+    {
+      "id": "pdfbroken",
+      "situation": "a damaged PDF that cannot be read at all",
+      "passed": true,
+      "problems": [],
+      "status": "done",
+      "steps": 5,
+      "seconds": 35.601,
+      "answer": "I signed in and downloaded statement.pdf, but I could not read its contents. The file reader failed twice with an error (HTTP 402, vision reader request failed), so I cannot tell you the closing balan",
+      "actions": [
+        "{\"action\":\"login\"} -> Signed in with the stored credentials.",
+        "{\"action\":\"click\",\"ref\":1} -> Downloaded statement.pdf. The platform keeps the file; its first lines",
+        "{\"raw\":\"\"} -> The reply was not a valid action.",
+        "{\"action\":\"read_file\"} -> Could not read statement.pdf: The vision reader failed (Error: model r",
+        "{\"action\":\"read_file\"} -> Could not read statement.pdf: The vision reader failed (Error: model r"
+      ]
+    }
+  ]
+}

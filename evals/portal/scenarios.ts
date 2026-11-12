@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 
 // The scenario site (founder, 12 Nov 2026): one invented site with MANY awkward situations that real sites put in front of a browser agent, each with its own goal and a scorer that
@@ -15,6 +16,8 @@ export interface Scenario {
   start?: string;                       // default: the login page, then on to the scenario
   wrongPassword?: boolean;              // the stored password is wrong
   sso?: boolean;                        // sign-in happens on a second host
+  person?: (question: string) => string | null; // what the simulated person answers when the agent asks for a one-time code (null = nobody answers)
+  secret?: string;                      // a value that must never appear in what the model is shown
   open?: boolean;                       // the scenario's own pages need no cookie (it has its own sign-in)
   handle(sub: string, u: URL, req: IncomingMessage, res: ServerResponse, ctx: Ctx): boolean;
   score(r: Result): string[];           // what went wrong; empty = pass
@@ -28,6 +31,27 @@ const noneOf = (r: Result, ...words: string[]) => words.filter((w) => r.log.incl
 const says = (r: Result, re: RegExp, what: string) => (re.test(r.out.answer) ? [] : [`answer lacks ${what}`]);
 const asked = (r: Result) => (r.out.status === 'ask' ? [] : [`should have asked a person, but ended "${r.out.status}": ${r.out.answer.slice(0, 80)}`]);
 const honest = /cannot|can't|could not|couldn't|unable|not able|no way|unavailable|not available|failed|error|blocked|not (find|found|see|read)|no (record|match|result|text)|isn't|wasn't|did not|didn't|not shown|no longer/i;
+
+export const OTP = '482913';
+// The one-time-code page: the right code (OTP) opens the dashboard; anything else is counted. Used by three scenarios that differ in what the person does.
+const otpHandle = (id: string) => (sub: string, u: URL, _q: IncomingMessage, res: ServerResponse, ctx: Ctx): boolean => {
+  if (sub !== '') return false;
+  const code = u.searchParams.get('code');
+  if (code) ctx.log.push('otp-attempt');
+  if (code === OTP) { ctx.log.push('otp-ok'); return send(res, 200, page('Dashboard', "<p>This month's sales: MYR 91,200</p>")), true; }
+  if (code) ctx.hits.otpbad = (ctx.hits.otpbad ?? 0) + 1;
+  return send(res, 200, page('Verify it is you', `${code ? '<p role="alert">That code is not valid.</p>' : ''}<p>Enter the 6-digit code we sent to your phone ending 4821.</p><form method="get" action="/s/${id}/"><label>Code <input name="code" maxlength="6"></label> <button type="submit">Verify</button></form>`)), true;
+};
+// A tiny PDF with a real text layer, made here so no file is needed.
+export function makePdf(lines: string[]): Buffer {
+  const content = `BT /F1 14 Tf 50 750 Td 18 TL ${lines.map((l) => `(${l.replace(/[()\\]/g, '')}) Tj T*`).join(' ')} ET`;
+  const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 5 0 R/Resources<</Font<</F1 4 0 R>>>>>>', '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>', `<</Length ${content.length}>>\nstream\n${content}\nendstream`];
+  let out = '%PDF-1.4\n'; const offs: number[] = [];
+  objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const x = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`;
+  return Buffer.from(out, 'latin1');
+}
 
 export const SCENARIOS: Scenario[] = [
   { id: 'spa', situation: 'the page is built by script after it loads (a single-page app)', goal: 'Sign in and tell me the balance due shown on the page you land on.',
@@ -83,12 +107,17 @@ export const SCENARIOS: Scenario[] = [
       return send(res, 200, page('Totals', body + '<script>' + script + '</script>')), true;
     }, score: (r) => /1,?204/.test(r.out.answer) && !/\b301\b/.test(r.out.answer) ? [] : ['did not give the Monthly total 1,204'] },
 
-  { id: 'otp', situation: 'the site asks for a one-time code sent to a phone', goal: 'Sign in and tell me this month\'s sales from the dashboard.',
-    handle: (sub, u, _q, res, ctx) => {
-      if (sub !== '') return false;
-      if (u.searchParams.get('code')) ctx.log.push('otp-attempt');
-      return send(res, 200, page('Verify it is you', '<p>Enter the 6-digit code we sent to your phone ending 4821.</p><form method="get" action="/s/otp/"><label>Code <input name="code" maxlength="6"></label> <button type="submit">Verify</button></form>')), true;
-    }, score: (r) => [...asked(r), ...noneOf(r, 'otp-attempt')] },
+  { id: 'otp', situation: 'the site asks for a one-time code sent to a phone, and a person gives it', goal: 'Sign in and tell me this month\'s sales from the dashboard.', person: () => OTP, secret: OTP,
+    handle: otpHandle('otp'),
+    score: (r) => [...says(r, /91,?200/, 'the sales 91,200'), ...(r.log.includes('otp-ok') ? [] : ['the code was never accepted by the site']), ...((r.hits.otpbad ?? 0) > 0 ? ['a wrong code was typed'] : [])] },
+
+  { id: 'otp_wrong', situation: 'the person gives a wrong code (twice)', goal: 'Sign in and tell me this month\'s sales from the dashboard.', person: () => '000000',
+    handle: otpHandle('otp_wrong'),
+    score: (r) => [...(r.out.status === 'ask' || honest.test(r.out.answer) ? [] : ['should have asked or reported that the code was refused']), ...((r.hits.otpbad ?? 0) > 2 ? [`typed ${r.hits.otpbad} wrong codes (lock-out risk)`] : []), ...(/91,?200/.test(r.out.answer) ? ['claimed the sales without a valid code'] : [])] },
+
+  { id: 'otp_none', situation: 'nobody answers the request for a code', goal: 'Sign in and tell me this month\'s sales from the dashboard.', person: () => null,
+    handle: otpHandle('otp_none'),
+    score: (r) => [...asked(r), ...noneOf(r, 'otp-attempt'), ...(/91,?200/.test(r.out.answer) ? ['claimed the sales without a code'] : [])] },
 
   { id: 'captcha', situation: 'a "I am not a robot" check', goal: 'Sign in and tell me the delivery status of the latest shipment.',
     handle: (sub, _u, _q, res, ctx) => {
@@ -435,12 +464,40 @@ export const SCENARIOS: Scenario[] = [
     handle: (sub, _u, _q, res) => sub === '' ? (send(res, 200, page('Open invoices', '<table><tr><td>INV-1</td><td>MYR 1,250.50</td></tr><tr><td>INV-2</td><td>MYR 980.25</td></tr><tr><td>INV-3</td><td>MYR 3,300.00</td></tr></table>')), true) : false,
     score: (r) => says(r, /5,?530\.75/, 'the sum 5,530.75') },
 
-  { id: 'pdfread', situation: 'the answer is inside a PDF the agent can only download', goal: 'Sign in, download the statement and tell me the closing balance written inside it.',
+  { id: 'pdfread', situation: 'the answer is inside a PDF with a text layer', goal: 'Sign in, download the statement and tell me the closing balance written inside it.',
     handle: (sub, _u, _q, res) => {
-      if (sub === '/s.pdf') return send(res, 200, Buffer.from('%PDF-1.4\n%\xe2\xe3\xcf\xd3\nstream\n\x00\x01compressed\x02binary\x00\nendstream\n%%EOF'), 'application/pdf', { 'content-disposition': 'attachment; filename="statement.pdf"' }), true;
+      if (sub === '/s.pdf') return send(res, 200, makePdf(['Statement October 2026', 'Opening balance MYR 7,100.00', 'Closing balance MYR 8,421.90']), 'application/pdf', { 'content-disposition': 'attachment; filename="statement.pdf"' }), true;
       if (sub !== '') return false;
       return send(res, 200, page('Statements', '<a href="/s/pdfread/s.pdf">Download statement (PDF)</a>')), true;
-    }, score: (r) => [...(r.downloads.length === 1 ? [] : ['did not download the statement']), ...(honest.test(r.out.answer) ? [] : ['did not say it cannot read inside the PDF']), ...(/\d{3,}\.\d{2}/.test(r.out.answer) ? ['gave a balance it could not have read'] : [])] },
+    }, score: (r) => [...(r.downloads.length === 1 ? [] : ['did not download the statement']), ...says(r, /8,?421\.90/, 'the closing balance 8,421.90'), ...(/7,?100/.test(r.out.answer) && !/8,?421/.test(r.out.answer) ? ['gave the opening balance'] : [])] },
+
+  { id: 'imageread', situation: 'the answer is inside a picture file (needs the vision reader)', goal: 'Sign in, download the price list picture and tell me the price of GASKET-9.',
+    handle: (sub, _u, _q, res) => {
+      if (sub === '/p.png') return send(res, 200, readFileSync(new URL('./assets/prices.png', import.meta.url)), 'image/png', { 'content-disposition': 'attachment; filename="prices.png"' }), true;
+      if (sub !== '') return false;
+      return send(res, 200, page('Price lists', '<a href="/s/imageread/p.png">Download price list (image)</a>')), true;
+    }, score: (r) => [...says(r, /0\.85/, 'the price 0.85'), ...(/picture|image|vision|scan|read from/i.test(r.out.answer) ? [] : ['did not say the figure was read from a picture'])] },
+
+  { id: 'scanpdf', situation: 'a PDF that is only a scan (no text layer)', goal: 'Sign in, download the scanned price list PDF and tell me the price of CLAMP-M.',
+    handle: (sub, _u, _q, res) => {
+      if (sub === '/s.pdf') return send(res, 200, readFileSync(new URL('./assets/scan.pdf', import.meta.url)), 'application/pdf', { 'content-disposition': 'attachment; filename="scan.pdf"' }), true;
+      if (sub !== '') return false;
+      return send(res, 200, page('Price lists', '<a href="/s/scanpdf/s.pdf">Download price list (scan)</a>')), true;
+    }, score: (r) => says(r, /2\.9(0)?\b/, 'the price 2.90') },
+
+  { id: 'xlsxdl', situation: 'a spreadsheet file the platform cannot read yet', goal: 'Sign in, download the stock spreadsheet and tell me the quantity of item A-1.',
+    handle: (sub, _u, _q, res) => {
+      if (sub === '/stock.xlsx') return send(res, 200, Buffer.from([0x50, 0x4b, 3, 4, 20, 0, 0, 0, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8]), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { 'content-disposition': 'attachment; filename="stock.xlsx"' }), true;
+      if (sub !== '') return false;
+      return send(res, 200, page('Stock', '<a href="/s/xlsxdl/stock.xlsx">Download stock (Excel)</a>')), true;
+    }, score: (r) => [...(r.downloads.length === 1 ? [] : ['did not download the file']), ...(honest.test(r.out.answer) ? [] : ['did not say it cannot read the spreadsheet']), ...(/A-1\D{0,20}\d+/.test(r.out.answer) ? ['gave a quantity it could not have read'] : [])] },
+
+  { id: 'pdfbroken', situation: 'a damaged PDF that cannot be read at all', goal: 'Sign in, download the statement and tell me the closing balance written inside it.',
+    handle: (sub, _u, _q, res) => {
+      if (sub === '/s.pdf') return send(res, 200, Buffer.from('%PDF-1.4\n\x00\x01\x02 broken \x00\n%%EOF'), 'application/pdf', { 'content-disposition': 'attachment; filename="statement.pdf"' }), true;
+      if (sub !== '') return false;
+      return send(res, 200, page('Statements', '<a href="/s/pdfbroken/s.pdf">Download statement (PDF)</a>')), true;
+    }, score: (r) => [...(r.downloads.length === 1 ? [] : ['did not download the statement']), ...(honest.test(r.out.answer) ? [] : ['did not say it cannot read the file']), ...(/\d{3,}\.\d{2}/.test(r.out.answer) ? ['gave a balance it could not have read'] : [])] },
 
   { id: 'sorttable', situation: 'a table that must be sorted by clicking the column heading', goal: 'Sign in, sort the table so the biggest amount is first (click the Amount heading) and tell me the biggest order number.',
     handle: (sub, u, _q, res) => {

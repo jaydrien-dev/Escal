@@ -70,6 +70,11 @@ export class Session {
     });
     page.on('download', async (d) => { const chunks: Buffer[] = []; for await (const c of await d.createReadStream()) chunks.push(Buffer.from(c)); const bytes = Buffer.concat(chunks); this.downloads.push({ name: d.suggestedFilename(), content: bytes.includes(0) ? '' : bytes.toString('utf8'), bytes }); });
   }
+  /** A downloaded file, by name or the latest, for the platform to read. */
+  async readFile(name?: string): Promise<{ name: string; bytes: Buffer } | null> {
+    const d = name ? [...this.downloads].reverse().find((x) => x.name === name) : this.downloads.at(-1);
+    return d ? { name: d.name, bytes: d.bytes } : null;
+  }
   async close() { await this.browser.close(); }
 
   /** The tab to work in: the newest one still open. */

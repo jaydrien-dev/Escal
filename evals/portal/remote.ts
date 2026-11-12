@@ -46,6 +46,11 @@ export class RemoteComputer implements Computer {
   snapshot() { return this.call<Snap>('GET', '/snapshot'); }
   async act(a: Action) { return (await this.call<{ result: string }>('POST', '/act', a)).result; }
   state() { return this.call<RemoteState>('GET', '/state'); }
+  /** A file the sandbox downloaded, fetched back so the platform (outside) can read it. */
+  async readFile(name?: string): Promise<{ name: string; bytes: Buffer } | null> {
+    const list = (await this.state()).downloads, d = name ? [...list].reverse().find((x) => x.name === name) : list.at(-1);
+    return d ? { name: d.name, bytes: Buffer.from(d.base64 ?? '', 'base64') } : null;
+  }
   /** Seconds the sandbox has been alive, for what it costs. */
   get aliveSeconds() { return (Date.now() - this.born) / 1000; }
   async kill() { await this.sbx.kill().catch(() => undefined); }
