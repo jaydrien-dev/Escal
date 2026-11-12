@@ -130,6 +130,17 @@ export async function prepareQuote(a: Actor, parse: QuoteParser, threadId: strin
   await say(`Here is the quote for ${client.name}, not done yet:\n${describe(q)}\nTotal ${totalOf(q)}. Margin ${pct} over cost.${verdict}${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}${old.length ? ` The price for ${old.join(', ')} was last confirmed over ${PRICE_STALE_DAYS} days ago: check it is still right.` : ''}\n"Do it" approves this quote and moves ${client.name} to Quoted. ${await sendNote(a)}`, r.approvalId);
 }
 
+// "Same as last time": the items, quantities and prices of this client's most recent quote that was not turned down, made again as a new preview. It goes
+// through the same price rules as any quote (a price valid today, one supplier, margin against the threshold), so a changed cost shows up in the preview.
+export async function prepareRepeat(a: Actor, threadId: string, now = new Date()): Promise<void> {
+  const th = await sessionThread(a, threadId);
+  const mine = (await a.dal.find<{ id: string; status: string; items: { item: string; quantity: number; sell: number }[] }>('quotes', { client_id: th.client_id })).filter((q) => q.status !== 'rejected' && q.items.length);
+  const at = new Map((await a.dal.find<{ entity: string; at: Date | string }>('audit_log', { action: 'quote.drafted' })).map((e) => [e.entity, +new Date(e.at)]));
+  const last = mine.sort((x, y) => (at.get(`quote:${y.id}`) ?? 0) - (at.get(`quote:${x.id}`) ?? 0))[0];
+  if (!last) return void await post(a, threadId, 'agent', 'There is no earlier quote for this client to repeat. Say what to quote, for example "quote 100 of WIDGET-A at 12% over cost".', undefined, 'question');
+  await prepareQuote(a, async () => ({ lines: last.items.map((l) => ({ item: l.item, quantity: l.quantity, sell: l.sell })) }), threadId, 'the same as last time', now);
+}
+
 // The card for this client, still waiting: a quote or a message to them. Anything else reads as missing.
 async function pending(a: Actor, threadId: string, approvalId: string) {
   const th = await sessionThread(a, threadId);

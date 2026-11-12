@@ -17,7 +17,7 @@ const field = (c: Ctx, key: string, input: string) => `<p><label>${esc(t(c.lang,
 // --- Chat -------------------------------------------------------------------------------------
 
 export interface ChatView {
-  mode: 'home' | 'all' | 'session' | 'client'; hasMore: boolean; voice: boolean;
+  mode: 'home' | 'all' | 'session' | 'client'; hasMore: boolean; voice: boolean; prefill?: string;
   sessions: { id: string; title: string; last: Date | string; agents: string[]; client?: { id: string; stage: string } }[];
   messages: { role: 'user' | 'agent'; content: string; label: string | null; agent: string | null; waiting?: string | null; editText?: string | null; bulk?: boolean }[];
   current: { id: string | null; title: string | null; context?: { percent: number; used: number; limit: number }; client?: { by: string | null; email: string | null; stage: string; stages: string[]; undo?: string | null; people: { id: string; name: string }[]; jobs: { id: string; title: string; status: 'open' | 'done' }[]; requests: { id: string; reference: string; title: string; stage: string; status: string }[]; notes: { id: string; text: string }[]; access: { id: string; name: string }[]; payments: { id: string; amount: string | number | null; currency: string | null; note: string | null; status: string }[]; admin: boolean } };
@@ -42,7 +42,7 @@ export function chatPage(c: Ctx, v: ChatView, n?: Notice): string {
   const title = t(c.lang, 'tab.chat');
   if (v.mode === 'home') {
     return page(c, title, `<div class="chat-home">${banner(n)}<h1>${esc(t(c.lang, 'chat.homeTitle'))}</h1><p class="muted">${esc(t(c.lang, 'chat.homeHint'))}</p>`
-      + `<form method="post" action="/chat/start"><p><label>${esc(t(c.lang, 'chat.message'))}<textarea name="text" required maxlength="4000" rows="4"></textarea></label></p><button class="primary">${esc(t(c.lang, 'chat.start'))}</button></form>`
+      + `<form method="post" action="/chat/start"><p><label>${esc(t(c.lang, 'chat.message'))}<textarea name="text" required maxlength="4000" rows="4">${esc(v.prefill ?? '')}</textarea></label></p><button class="primary">${esc(t(c.lang, 'chat.start'))}</button></form>`
       + `<div data-live-zone="side" data-live-topics="chat">${groups(c, v.sessions, (x) => sessionRow(c, x))}</div>`
       + (v.hasMore ? `<p><a class="btn" href="/chat/all">${esc(t(c.lang, 'chat.viewAll'))}</a></p>` : '') + `<script>${PUSH_SCRIPT}</script></div>`, 'chat');
   }
@@ -321,6 +321,9 @@ export function settingsPage(c: Ctx, v: SettingsView, n?: Notice): string {
     + (v.away && (v.away.current || v.away.people.length) ? `<details class="fold"${v.away.current ? ' open' : ''}><summary>${esc(t(c.lang, 'away.title'))}</summary>${v.away.current
       ? `<p>${esc(t(c.lang, 'away.on', { who: v.away.current.who, when: when(c, v.away.current.until) }))}</p>${btn(c, 'away.end', '/settings/away/end', 'primary')}`
       : `<p class="muted">${esc(t(c.lang, 'away.intro'))}</p><form method="post" action="/settings/away">${field(c, 'away.who', `<select name="to" required>${v.away.people.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>`)}${field(c, 'away.until', '<input name="until" type="date" required>')}<button class="primary">${esc(t(c.lang, 'away.set'))}</button></form>`}</details>` : '')
+    + (v.admin ? `<details class="fold"><summary>${esc(t(c.lang, 'import.title'))}</summary><p class="muted">${esc(t(c.lang, 'import.intro'))}</p><form method="post" action="/settings/import">`
+      + field(c, 'import.kind', sel('kind', 'clients', ['clients', 'prices'], (o) => `import.${o}`)) + field(c, 'import.paste', '<textarea name="text" rows="6" required></textarea>')
+      + `<p class="muted">${esc(t(c.lang, 'import.headings'))}</p><button class="primary">${esc(t(c.lang, 'import.go'))}</button></form></details>` : '')
     + (v.admin ? `<h2>${esc(t(c.lang, 'mfa.title'))}</h2>${mfa}` : '')
     + `<h2>${esc(t(c.lang, 'members.title'))}</h2>${v.warning ? `<p class="banner" role="status">${esc(t(c.lang, 'members.warning'))}</p>` : ''}<ul class="list">${members}</ul>`
     + form('/settings/invite', `<h3>${esc(t(c.lang, 'members.invite'))}</h3>${field(c, 'login.email', '<input name="email" type="email" required>')}${field(c, 'members.role', sel('role', 'employee', ['employee', 'admin'], (o) => `role.${o}`))}`, 'members.sendInvite')

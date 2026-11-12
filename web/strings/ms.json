@@ -765,5 +765,14 @@
   "activity.link": "TODO-TRANSLATE: Apa yang berubah",
   "activity.intro": "TODO-TRANSLATE: Dua hari lepas, dalam bahasa mudah, daripada rekod platform. Tiada apa di sini boleh diubah.",
   "activity.mail": "TODO-TRANSLATE: {n} e-mel telah dibaca.",
-  "activity.none": "TODO-TRANSLATE: Tiada perubahan dalam dua hari lepas."
+  "activity.none": "TODO-TRANSLATE: Tiada perubahan dalam dua hari lepas.",
+  "import.title": "TODO-TRANSLATE: Bawa masuk senarai",
+  "import.intro": "TODO-TRANSLATE: Salin sel daripada hamparan anda dan tampal di sini. Anda akan dapat satu kad dalam Peti Masuk untuk disemak sebelum apa-apa ditambah.",
+  "import.kind": "TODO-TRANSLATE: Apakah ia?",
+  "import.clients": "TODO-TRANSLATE: Pelanggan",
+  "import.prices": "TODO-TRANSLATE: Harga pembekal",
+  "import.paste": "TODO-TRANSLATE: Tampal di sini",
+  "import.headings": "TODO-TRANSLATE: Baris pertama = tajuk. Pelanggan: name, email. Harga: supplier, item, price, currency (pilihan: unit, valid_from, valid_to).",
+  "import.go": "TODO-TRANSLATE: Semak",
+  "import.ready": "TODO-TRANSLATE: Senarai anda sedia sebagai kad dalam Peti Masuk. Tiada apa ditambah sehingga anda meluluskannya."
 }

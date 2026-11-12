@@ -562,6 +562,30 @@
     [
       "other",
       "how many orders have we done with them?"
+    ],
+    [
+      "repeat",
+      "same as last time please"
+    ],
+    [
+      "repeat",
+      "quote him the same again"
+    ],
+    [
+      "repeat",
+      "can you send her the same quote as before"
+    ],
+    [
+      "repeat",
+      "repeat the last quote for this client"
+    ],
+    [
+      "quote",
+      "quote 200 of WIDGET-A at 15% over cost"
+    ],
+    [
+      "other",
+      "what did we quote last time?"
     ]
   ],
   "mail_needs": [

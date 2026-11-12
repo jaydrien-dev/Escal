@@ -765,5 +765,14 @@
   "activity.link": "What changed",
   "activity.intro": "The last two days, in plain words, from what the platform recorded. Nothing here can be changed.",
   "activity.mail": "{n} emails were read.",
-  "activity.none": "Nothing has changed in the last two days."
+  "activity.none": "Nothing has changed in the last two days.",
+  "import.title": "Bring in a list",
+  "import.intro": "Copy the cells from your spreadsheet and paste them here. You get one card in the Inbox to check before anything is added.",
+  "import.kind": "What is it?",
+  "import.clients": "Clients",
+  "import.prices": "Supplier prices",
+  "import.paste": "Paste here",
+  "import.headings": "First row = headings. Clients: name, email. Prices: supplier, item, price, currency (and optionally unit, valid_from, valid_to).",
+  "import.go": "Check it",
+  "import.ready": "Your list is ready as a card in the Inbox. Nothing is added until you approve it."
 }

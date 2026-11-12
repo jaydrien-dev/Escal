@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { FAILED_JOB_FLAG_DAYS, PRICE_ENDS_WITHIN_DAYS, QUIET_CLIENT_BUSINESS_DAYS, UNANSWERED_AFTER_BUSINESS_DAYS } from '../config/asks.ts';
 import { businessDaysBetween } from '../chat/followup.ts';
 import { LOST, stagesFrom } from '../chat/clients.ts';
@@ -140,7 +141,28 @@ const trustOffer: Loop = {
   },
 };
 
-export const STANDING: Loop[] = [unansweredMail, quietClients, priceEnds, mailboxHealth, overdueActions, failedJobs, trustOffer];
+// A suggestion, not an action: clients at the first stage with no quote, while prices are on record. The link opens the chat with the request typed in,
+// ready for the person to send; the previews it makes still each need their own "Do it".
+const suggestQuotes: Loop = {
+  id: 'suggest_quotes', agent: 'sales', title: 'Clients waiting for a first quote', goal: 'Nobody waits for a quote just because nobody asked.',
+  reads: ['counterparties', 'quotes', 'prices', 'organisations'], everyMinutes: 360, usesModel: false, repeatAfterDays: 3,
+  async look(s) {
+    const stages = stagesFrom(((await s.read<{ settings: unknown }>('organisations'))[0])?.settings);
+    const today = s.now.toISOString().slice(0, 10);
+    const priced = (await s.read<{ valid_from: Date | string | null; valid_to: Date | string | null }>('prices')).some((p) => (!p.valid_from || day(p.valid_from) <= today) && (!p.valid_to || day(p.valid_to) >= today));
+    if (!priced) return [];
+    const quoted = new Set((await s.read<{ client_id: string; status: string }>('quotes')).filter((q) => q.status !== 'rejected').map((q) => q.client_id));
+    const waiting = (await s.read<Client>('counterparties', { type: 'client' })).filter((c) => (c.stage ?? stages[0]) === stages[0] && !quoted.has(c.id));
+    if (!waiting.length) return [];
+    const ids = waiting.map((c) => c.id).sort();
+    return [{ key: `suggest_quotes:${createHash('sha256').update(ids.join(',')).digest('hex').slice(0, 16)}`, source: `counterparty:${ids[0]}`, lane: 'decide',
+      link: '/chat?say=quote%20everyone%20who%20has%20not%20been%20quoted',
+      summary: `${waiting.length} client${waiting.length === 1 ? ' is' : 's are'} waiting for a first quote: should I quote ${waiting.length === 1 ? 'them' : 'them all'}?`,
+      reason: 'They have no quote yet and there are prices on record. You get a preview for each one before anything happens.' }];
+  },
+};
+
+export const STANDING: Loop[] = [unansweredMail, quietClients, priceEnds, mailboxHealth, overdueActions, failedJobs, trustOffer, suggestQuotes];
 
 let registered = false;
 export function registerStandingLoops(): void {

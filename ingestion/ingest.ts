@@ -20,7 +20,7 @@ const starts = (b: Buffer, ...bytes: number[]) => bytes.every((x, i) => b[i] ===
 export function detectType(filename: string, bytes: Buffer): DocType {
   const ext = extname(filename).toLowerCase();
   if (ext === '.eml') return 'eml';
-  if (ext === '.txt' || ext === '.vtt' || ext === '.srt') return 'text'; // text, and the captions a meeting tool exports
+  if (ext === '.txt' || ext === '.vtt' || ext === '.srt' || ext === '.csv') return 'text'; // text, the captions a meeting tool exports, and a spreadsheet saved as CSV
   if (ext === '.pdf' && starts(bytes, 0x25, 0x50, 0x44, 0x46)) return 'pdf';
   if (ext === '.xlsx' && starts(bytes, 0x50, 0x4b)) return 'xlsx';
   if (['.png', '.jpg', '.jpeg'].includes(ext) && (starts(bytes, 0x89, 0x50, 0x4e, 0x47) || starts(bytes, 0xff, 0xd8))) return 'image';

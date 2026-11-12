@@ -14,7 +14,7 @@ import { CutOffError } from '../agents/llm.ts';
 import { MAX_PARTS, MAX_PART_CHARS } from '../config/asks.ts';
 import { compactThread, contextFor } from '../agents/context.ts';
 import { createClient, stageList, visibleClientIds } from './clients.ts';
-import { jobFromChat, listNotes, prepareBulkQuote, prepareMessage, prepareQuote, type QuoteParser } from './session.ts';
+import { jobFromChat, listNotes, prepareBulkQuote, prepareMessage, prepareQuote, prepareRepeat, type QuoteParser } from './session.ts';
 import { changeSummary, type Definition } from '../workflows/definition.ts';
 
 // The Chat (spec 6.4, 7). Every agent can be reached here, but nobody picks one: Jev routes each message (a typed
@@ -53,6 +53,7 @@ export const ACTION_QUESTION: JevQuestion = {
   type: 'choice', instructions: 'What is the person asking to be done for this client?',
   criteria: {
     quote: 'Prepare a quote for this client: what to quote, how many, at what price or markup',
+    repeat: 'Quote this client the same as their last quote again: the same items, quantities and prices, with nothing new said',
     confirm: 'Write the order confirmation for this client',
     remind: 'Write a payment reminder for this client',
     job: 'Add a small job or to-do to this client\'s list',
@@ -183,7 +184,8 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
     if (q.ok && q.label !== 'other') {
       await say(a, threadId, 'user', text, 'sales');
       await audit(a, 'sales', 'jev', threadId);
-      if (q.label === 'quote') { if (d.quoter) await prepareQuote(a, d.quoter, threadId, text); else await say(a, threadId, 'agent', 'Quotes are not connected here, so nothing was prepared.', 'sales'); }
+      if (q.label === 'repeat') await prepareRepeat(a, threadId);
+      else if (q.label === 'quote') { if (d.quoter) await prepareQuote(a, d.quoter, threadId, text); else await say(a, threadId, 'agent', 'Quotes are not connected here, so nothing was prepared.', 'sales'); }
       else if (q.label === 'job') await jobFromChat(a, threadId, text);
       else await prepareMessage(a, threadId, q.label === 'confirm' ? 'confirmation' : 'reminder');
       return { status: 'handled', agent: 'sales', routedBy: 'jev' };

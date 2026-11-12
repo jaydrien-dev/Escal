@@ -38,6 +38,28 @@ async function workflowId(dal: TenantDal): Promise<string> {
   return id;
 }
 
+// One card for a set of price rows read from a document (a mail, a price list, or a pasted spreadsheet). Nothing is written to the price book until it is approved.
+export async function createPriceCard(dal: TenantDal, d: { id: string; filename: string | null }, rows: PriceRow[], model: string, promptVersion: string): Promise<string> {
+    const today = new Date().toISOString().slice(0, 10);
+    const suppliers = await dal.find<{ id: string; name: string }>('counterparties', { type: 'supplier' });
+    const same = (r: PriceRow) => suppliers.find((s) => s.name.toLowerCase() === r.supplier.toLowerCase());
+    const replaces = (await dal.find<{ counterparty_id: string; item: string; valid_from: Date | string | null; valid_to: Date | string | null }>('prices'))
+      .filter((p) => rows.some((r) => same(r)?.id === p.counterparty_id && r.item.toLowerCase() === p.item.toLowerCase()) && (!p.valid_to || String(p.valid_to instanceof Date ? p.valid_to.toISOString() : p.valid_to).slice(0, 10) >= today)).length;
+    const newSuppliers = [...new Set(rows.filter((r) => !same(r)).map((r) => r.supplier))];
+    const after: Record<string, string> = {};
+    for (const r of rows) after[`${r.supplier}: ${r.item}`] = `${r.value} ${r.currency}${r.unit ? ` per ${r.unit}` : ''}${r.valid_from ? ` from ${r.valid_from}` : ''}${r.valid_to ? ` until ${r.valid_to}` : ''}`;
+  const id = await createApproval(dal, {
+      workflowId: await workflowId(dal), step: PRICE_STEP, stepType: 'update_record', createdBy: 'agent:admin', modelVersion: model, promptVersion,
+      proposal: {
+        change: `Add ${rows.length} price${rows.length > 1 ? 's' : ''} from "${d.filename ?? 'a document'}" to the price book?${replaces ? ` ${replaces} price${replaces > 1 ? 's' : ''} now in force for the same item and supplier would end.` : ''}${newSuppliers.length ? ` New supplier${newSuppliers.length > 1 ? 's' : ''}: ${newSuppliers.join(', ')}.` : ''}`,
+        before: null, after, source: { type: 'document', ref: `source_document:${d.id}`, link: `/sources/${d.id}` },
+        confidence: { score: 'pending', reason: 'Read from the document; every value keeps the line it came from. A person decides.' }, suggested_action: 'approve',
+      },
+      data: { rows },
+    });
+  return id;
+}
+
 // Looks at every document that has been read for prices and has no proposal yet, and makes one card for each. Safe to run again and again.
 export async function proposePricesAll(dal: TenantDal): Promise<number> {
   const done = new Set((await dal.find<{ entity: string }>('audit_log', { action: 'price.proposed' })).map((e) => e.entity));
@@ -47,23 +69,7 @@ export async function proposePricesAll(dal: TenantDal): Promise<number> {
     if (!ex || ex.target !== 'prices' || !ex.records?.length || done.has(`source_document:${d.id}`)) continue;
     const rows = rowsOf(ex, d.id);
     if (!rows.length) continue;
-    const today = new Date().toISOString().slice(0, 10);
-    const suppliers = await dal.find<{ id: string; name: string }>('counterparties', { type: 'supplier' });
-    const same = (r: PriceRow) => suppliers.find((s) => s.name.toLowerCase() === r.supplier.toLowerCase());
-    const replaces = (await dal.find<{ counterparty_id: string; item: string; valid_from: Date | string | null; valid_to: Date | string | null }>('prices'))
-      .filter((p) => rows.some((r) => same(r)?.id === p.counterparty_id && r.item.toLowerCase() === p.item.toLowerCase()) && (!p.valid_to || String(p.valid_to instanceof Date ? p.valid_to.toISOString() : p.valid_to).slice(0, 10) >= today)).length;
-    const newSuppliers = [...new Set(rows.filter((r) => !same(r)).map((r) => r.supplier))];
-    const after: Record<string, string> = {};
-    for (const r of rows) after[`${r.supplier}: ${r.item}`] = `${r.value} ${r.currency}${r.unit ? ` per ${r.unit}` : ''}${r.valid_from ? ` from ${r.valid_from}` : ''}${r.valid_to ? ` until ${r.valid_to}` : ''}`;
-    const id = await createApproval(dal, {
-      workflowId: await workflowId(dal), step: PRICE_STEP, stepType: 'update_record', createdBy: 'agent:admin', modelVersion: ex.model, promptVersion: 'extract-v1',
-      proposal: {
-        change: `Add ${rows.length} price${rows.length > 1 ? 's' : ''} from "${d.filename ?? 'a document'}" to the price book?${replaces ? ` ${replaces} price${replaces > 1 ? 's' : ''} now in force for the same item and supplier would end.` : ''}${newSuppliers.length ? ` New supplier${newSuppliers.length > 1 ? 's' : ''}: ${newSuppliers.join(', ')}.` : ''}`,
-        before: null, after, source: { type: 'document', ref: `source_document:${d.id}`, link: `/sources/${d.id}` },
-        confidence: { score: 'pending', reason: 'Read from the document; every value keeps the line it came from. A person decides.' }, suggested_action: 'approve',
-      },
-      data: { rows },
-    });
+    const id = await createPriceCard(dal, d, rows, ex.model, 'extract-v1');
     await appendAudit(dal, { actor: 'agent:admin', action: 'price.proposed', entity: `source_document:${d.id}`, source: `source_document:${d.id}`, after: { approval: id, prices: rows.length } });
     made++;
   }

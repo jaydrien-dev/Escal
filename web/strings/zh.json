@@ -765,5 +765,14 @@
   "activity.link": "TODO-TRANSLATE: 最近的变化",
   "activity.intro": "TODO-TRANSLATE: 最近两天的变化，用平实的话，来自平台的记录。这里的内容不能修改。",
   "activity.mail": "TODO-TRANSLATE: 已读取 {n} 封邮件。",
-  "activity.none": "TODO-TRANSLATE: 最近两天没有变化。"
+  "activity.none": "TODO-TRANSLATE: 最近两天没有变化。",
+  "import.title": "TODO-TRANSLATE: 导入名单",
+  "import.intro": "TODO-TRANSLATE: 从表格复制单元格并粘贴到这里。在添加任何内容之前，收件箱里会有一张卡供你检查。",
+  "import.kind": "TODO-TRANSLATE: 这是什么？",
+  "import.clients": "TODO-TRANSLATE: 客户",
+  "import.prices": "TODO-TRANSLATE: 供应商价格",
+  "import.paste": "TODO-TRANSLATE: 粘贴到这里",
+  "import.headings": "TODO-TRANSLATE: 第一行为标题。客户：name, email。价格：supplier, item, price, currency（可选：unit, valid_from, valid_to）。",
+  "import.go": "TODO-TRANSLATE: 检查",
+  "import.ready": "TODO-TRANSLATE: 你的名单已作为一张卡放进收件箱。批准之前不会添加任何内容。"
 }
