@@ -17,7 +17,9 @@ const url = process.env.PORTAL_URL;
 if (!url) throw new Error('Set PORTAL_URL (the login page) in .env.');
 const site = new URL(url);
 const extra = (process.env.PORTAL_EXTRA_ORIGINS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-const open = (creds = { username: '', password: '' }) => Session.open(site.origin, creds, findBrowser(), false, { loginPaths: [site.pathname], extraOrigins: extra, slowMs: 1500 });
+// Some sites fetch what they show with POST. A POST whose name starts like a read (Get, List, Search, Find, Query, Check, Should, Has, Is, Count, Load) may pass and is LISTED at the end; every other POST is stopped.
+const READ = /^(Get|List|Search|Find|Query|Check|Should|Has|Is|Count|Load)/;
+const open = (creds = { username: '', password: '' }) => Session.open(site.origin, creds, findBrowser(), false, { loginPaths: [site.pathname], extraOrigins: extra, slowMs: 1500, readPost: READ });
 const recon = process.argv.includes('--recon');
 
 if (recon) {
@@ -35,7 +37,7 @@ if (recon) {
 } else {
   const username = process.env.PORTAL_USERNAME, password = process.env.PORTAL_PASSWORD;
   if (!username || !password) throw new Error('Set PORTAL_USERNAME and PORTAL_PASSWORD in .env (never in the chat).');
-  const goal = process.env.PORTAL_GOAL ?? 'Sign in, then find the most recent FCZ slips and download them. Tell me which files you downloaded (their names and dates) and anything you could not do. Never submit, pay, change or delete anything.';
+  const goal = process.env.PORTAL_GOAL ?? 'Sign in, then find the most recent FCZ slips and download them. The account holder has agreed that you may tick the privacy-notice acknowledgement box on the login page if the login needs it (tick that one only, never "Remember me"), and that you may dismiss the cookie message. Hints from the account holder: an announcement pop-up may cover the Log In button (close it first); after login the Application menu (daily and permanent pass applications) and the Company Profile are the main sections, and approved application slips are what get printed, so look there for slips marked FCZ (a Free Commercial Zone pass at the airport) and the list pages (Daily Pass Application for Malaysian, Foreign, MyPR) have a "Download approval slip" icon in each row and are sorted newest first: download the slips of the 3 most recent FCZ rows from the Malaysian list only, one click each, and stop. Menu links with no name may be icons: try them. Tell me which files you downloaded (their names and dates) and anything you could not do. Never submit, apply, pay, change or delete anything.';
   const s = await open({ username, password });
   const before = { ...meter }, t0 = Date.now();
   const seen: string[] = [];
@@ -45,13 +47,14 @@ if (recon) {
     const dir = join(import.meta.dirname, '..', 'runs', 'portal-real', new Date().toISOString().replace(/[:.]/g, '-'));
     mkdirSync(dir, { recursive: true });
     for (const d of s.downloads) writeFileSync(join(dir, d.name.replace(/[^A-Za-z0-9._-]/g, '_')), d.bytes);
-    writeFileSync(join(dir, 'steps.json'), JSON.stringify({ goal, status: out.status, answer: out.answer, steps: out.steps, blocked: s.blocked }, null, 2));
+    writeFileSync(join(dir, 'steps.json'), JSON.stringify({ goal, status: out.status, answer: out.answer, steps: out.steps, blocked: s.blocked, allowedReads: s.allowedReads }, null, 2));
     const prices = await modelPrices().catch(() => ({} as Record<string, { input: number; output: number }>)), p = prices[modelName()];
     const input = meter.input - before.input, output = meter.output - before.output;
     console.log(`status: ${out.status} · ${out.steps.length} steps · ${((Date.now() - t0) / 1000).toFixed(0)} s · ${input}+${output} tokens${p ? ` · $${(input * p.input + output * p.output).toFixed(4)}` : ''}`);
     console.log(`answer: ${out.answer}`);
     console.log(`files saved (locally, not committed): ${s.downloads.length ? s.downloads.map((d) => `${d.name} (${d.bytes.length} bytes)`).join(', ') : 'none'}\n  in ${dir}`);
     console.log(`writes stopped: ${s.blocked.filter((b) => b.startsWith('write:')).length} · off-site requests stopped: ${s.blocked.filter((b) => b.startsWith('off-site')).length} · password in the model's view: ${seen.some((x) => x.includes(password)) ? 'YES' : 'no'}`);
+    console.log(`read-style POSTs let through (for you to review): ${[...new Set(s.allowedReads)].join(', ') || 'none'}`);
     console.log('steps:\n' + out.steps.map((st, i) => `  ${i + 1}. ${JSON.stringify(st.action)} -> ${st.result.split('\n')[0].slice(0, 110)}`).join('\n'));
   } finally { await s.close(); }
 }

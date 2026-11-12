@@ -206,3 +206,19 @@ describe.skipIf(!findBrowser())('tick boxes on a real-looking login', { timeout:
     } finally { await s.close(); await portal.close(); }
   });
 });
+
+describe.skipIf(!findBrowser())('menus built from plain elements', { timeout: 120_000, retry: 2 }, () => {
+  test('something that only reacts to a click (a pointer cursor) is listed as clickable, once, with its words; and an icon-only link is named from its title', async () => {
+    const portal = await startPortal('v1'); const s = await Session.open(portal.url, creds);
+    try {
+      await s.page.goto(`${portal.url}/login`);
+      await s.page.setContent('<ul><li style="cursor:pointer" onclick="document.title=\'opened\'"><span>Application</span></li><li><a href="javascript:void(0)" title="Daily Pass"><i style="display:inline-block;width:10px;height:10px"></i></a></li></ul>');
+      const snap = describeSnap(await s.snapshot());
+      expect(snap).toContain('clickable "Application"');
+      expect(snap.match(/"Application"/g)).toHaveLength(1);
+      expect(snap).toContain('link "Daily Pass"');
+      await s.act({ action: 'click', ref: Number(/\[(\d+)\] clickable "Application"/.exec(snap)![1]) });
+      expect(await s.page.title()).toBe('opened');
+    } finally { await s.close(); await portal.close(); }
+  });
+});

@@ -1,4 +1,4 @@
-import { complete, readJson } from '../../agents/llm.ts';
+import { CutOffError, complete, readJson } from '../../agents/llm.ts';
 import { describeSnap, type Action, type Snap } from './browser.ts';
 
 // What the loop needs from a computer: look and act. A local browser (browser.ts) and a remote one in a sandbox (remote.ts) both fit.
@@ -18,7 +18,7 @@ export const SYSTEM = [
 export interface Step { action: Record<string, unknown>; result: string }
 export interface Outcome { status: 'done' | 'ask' | 'stuck' | 'max_steps' | 'bad_reply'; answer: string; steps: Step[]; modelCalls: number }
 
-export const llmDecide: Decide = (system, user) => complete({ system, user, maxTokens: 500, strict: true, effort: 'low' });
+export const llmDecide: Decide = (system, user) => complete({ system, user, maxTokens: 2000, strict: true, effort: 'low' });
 
 export async function runAgent(session: Computer, goal: string, decide: Decide = llmDecide, maxSteps = 14): Promise<Outcome> {
   const steps: Step[] = [];
@@ -27,7 +27,8 @@ export async function runAgent(session: Computer, goal: string, decide: Decide =
   for (let i = 0; i < maxSteps; i++) {
     const snap = await session.snapshot();
     const recent = steps.slice(-6).map((s, k) => `${steps.length - Math.min(6, steps.length) + k + 1}. ${JSON.stringify(s.action)} -> ${s.result}`).join('\n') || '(nothing yet)';
-    const raw = await decide(SYSTEM, `Goal: ${goal}\n\nWhat you have done so far:\n${recent}\n\n<page>\n${describeSnap(snap)}\n</page>`);
+    // A reply the model could not finish counts as an invalid reply (two in a row end the run), never a crash.
+    const raw = await decide(SYSTEM, `Goal: ${goal}\n\nWhat you have done so far:\n${recent}\n\n<page>\n${describeSnap(snap)}\n</page>`).catch((e) => { if (e instanceof CutOffError) return ''; throw e; });
     calls++;
     const a = readJson(raw) as Record<string, unknown> | null;
     if (!a || typeof a.action !== 'string') { steps.push({ action: { raw: raw.slice(0, 120) }, result: 'The reply was not a valid action.' }); if (steps.filter((s) => s.result.startsWith('The reply was not')).length >= 2) return { status: 'bad_reply', answer: '', steps, modelCalls: calls }; continue; }

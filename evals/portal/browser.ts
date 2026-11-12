@@ -16,9 +16,10 @@ export type Action = { action: 'click'; ref: number } | { action: 'type'; ref: n
 export interface Creds { username: string; password: string }
 
 // For a real site: which paths take the login form (the only POST ever allowed), other hosts the login may pass through (single sign-on), and a pause after every action so a person's site is not hammered.
-export interface SessionOptions { loginPaths?: string[]; extraOrigins?: string[]; slowMs?: number }
+export interface SessionOptions { loginPaths?: string[]; extraOrigins?: string[]; slowMs?: number; readPost?: RegExp /* the last part of an address that marks a POST as a READ (some sites fetch data with POST), for example /^Get/ */ }
 
 export class Session {
+  allowedReads: string[] = []; // POSTs let through because their name says they only read, in order: for a person to review
   blocked: string[] = [];          // writes and off-site requests stopped, in order
   downloads: { name: string; content: string; bytes: Buffer }[] = []; // content: the text of a text file, for a preview; bytes: the file itself
   sawAttachment = false; // a response said "this is a file to save" (so a download is on its way)
@@ -35,6 +36,7 @@ export class Session {
     await context.route('**/*', async (route) => {
       const r = route.request(), u = new URL(r.url());
       if (!origins.has(u.origin)) { s.blocked.push(`off-site: ${u.origin}`); return route.abort(); }
+      if (r.method() === 'POST' && !logins.has(u.pathname) && opts.readPost?.test(u.pathname.split('/').filter(Boolean).pop() ?? '')) { s.allowedReads.push(u.pathname); return route.continue(); }
       if (r.method() === 'POST' && !logins.has(u.pathname)) { s.blocked.push(`write: ${u.pathname}`); return route.fulfill({ status: 204 }); } // nothing is sent, and the page stays as it was
       return route.continue();
     });
@@ -44,15 +46,25 @@ export class Session {
   }
   async close() { await this.browser.close(); }
 
+  // A page that is still loading or navigating can have no body yet or lose its context mid-read: wait for it and try again (a few times) rather than fail.
   async snapshot(): Promise<Snap> {
+    for (let i = 0; ; i++) {
+      try { await this.page.waitForSelector('body', { timeout: 10_000 }); return await this.snapshotNow(); }
+      catch (e) { if (i >= 3) throw e; await this.page.waitForLoadState('load', { timeout: 10_000 }).catch(() => undefined); await this.page.waitForTimeout(500); }
+    }
+  }
+
+  private async snapshotNow(): Promise<Snap> {
     const data = await this.page.evaluate(() => {
       let n = 0;
-      const seen = (e: Element) => { const r = e.getBoundingClientRect(), st = getComputedStyle(e); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+      const seen = (e: Element) => { const d = e.closest('details:not([open])'); if (d && !e.closest('summary')) return false; const r = e.getBoundingClientRect(), st = getComputedStyle(e); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
       const own = (el: Element) => [...el.childNodes].filter((x) => x.nodeType === 3).map((x) => x.textContent).join(' ').replace(/\s+/g, ' ').trim();
       const nameOf = (e: HTMLElement) => {
         const lab = (e as HTMLInputElement).labels?.[0] ?? e.closest('label');
         const near = (e as HTMLInputElement).type === 'checkbox' || (e as HTMLInputElement).type === 'radio' ? ((lab ? (lab as HTMLElement).innerText : '') || e.parentElement?.innerText || '') : '';
-        return (e.getAttribute('aria-label') || near || (lab ? own(lab) : '') || (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' ? (e as HTMLInputElement).placeholder : '') || e.innerText || (e as HTMLInputElement).value || (e as HTMLInputElement).name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        const img = e.querySelector('img[alt]')?.getAttribute('alt') ?? '', ttl = e.getAttribute('title') || e.getAttribute('data-original-title') || e.getAttribute('data-title') || '';
+        const tail = e.tagName === 'A' ? decodeURIComponent((e.getAttribute('href') ?? '').split('?')[0].split('/').filter(Boolean).pop() ?? '').replace(/^javascript:.*/, '') : '';
+        return (e.getAttribute('aria-label') || near || (lab ? own(lab) : '') || (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' ? (e as HTMLInputElement).placeholder : '') || e.innerText || (e as HTMLInputElement).value || (e as HTMLInputElement).name || ttl || img || tail || '').replace(/\s+/g, ' ').trim().slice(0, 80);
       };
       document.querySelectorAll('[data-ref]').forEach((e) => e.removeAttribute('data-ref'));
       const out: { ref: number; role: string; name: string; value?: string; options?: string[]; href?: string; checked?: boolean }[] = [];
@@ -62,6 +74,20 @@ export class Session {
         const tag = e.tagName.toLowerCase(), type = (e as HTMLInputElement).type;
         const role = tag === 'a' ? 'link' : tag === 'select' ? 'select' : type === 'checkbox' || type === 'radio' ? 'checkbox' : tag === 'textarea' || (tag === 'input' && !['submit', 'button', 'checkbox', 'radio'].includes(type)) ? 'textbox' : tag === 'summary' ? 'disclosure' : 'button';
         out.push({ ref: n, role, name: nameOf(e), ...(role === 'textbox' || role === 'select' ? { value: type === 'password' ? ((e as HTMLInputElement).value ? '(hidden)' : '') : (e as HTMLInputElement).value } : {}), ...(role === 'checkbox' ? { checked: (e as HTMLInputElement).checked } : {}), ...(role === 'select' ? { options: Array.from((e as HTMLSelectElement).options).map((o) => o.text) } : {}), ...(tag === 'a' ? { href: e.getAttribute('href') ?? '' } : {}) });
+      }
+      // Sites that build menus from plain elements: anything that shows a pointer cursor, has some words, and is not part of something already listed, is clickable too.
+      if (out.length < 60) {
+        for (const e of Array.from(document.body.querySelectorAll<HTMLElement>('a:not([href]), li, div, span, td, p, i, label, h3, h4'))) {
+          if (out.length >= 60) break;
+          if (e.hasAttribute('data-ref') || e.closest('[data-ref]') || e.querySelector('[data-ref]') || !seen(e) || getComputedStyle(e).cursor !== 'pointer') continue;
+          let words = (e.innerText || '').replace(/\s+/g, ' ').trim() || e.getAttribute('title') || e.querySelector('[title]')?.getAttribute('title') || '';
+          if (!words || words.length > 60) continue;
+          // An icon in a table row (view, download...) is told apart by its row.
+          const row = e.closest('tr');
+          if (row) words += ` (row: ${Array.from(row.querySelectorAll('td')).filter((c) => seen(c)).map((c) => (c.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | ').slice(0, 90)})`;
+          e.setAttribute('data-ref', String(++n));
+          out.push({ ref: n, role: 'clickable', name: words });
+        }
       }
       return { url: location.pathname + location.search, title: document.title, text: document.body.innerText.replace(/\n{3,}/g, '\n\n').slice(0, 3500), elements: out };
     });
@@ -93,8 +119,9 @@ export class Session {
         await p.locator('input:not([type=password]):not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])').first().fill(this.creds.username);
         await pw.first().fill(this.creds.password);
         const here = new URL(p.url()).pathname;
-        await p.locator('button[type=submit], input[type=submit], button:not([type])').first().click();
-        await p.waitForURL((u) => u.pathname !== here, { timeout: 8000 }).catch(() => undefined); // signed in means the page has moved on; a wrong password stays and is reported as it is
+        const named = p.getByRole('button', { name: /log ?in|sign ?in|continue|masuk/i });
+        await ((await named.count()) ? named : p.locator('button[type=submit], input[type=submit], button:not([type])')).first().click(); // the button that says it logs in, else the first submit
+        await p.waitForURL((u) => u.pathname !== here, { timeout: 20_000 }).catch(() => undefined); // signed in means the page has moved on; a wrong password stays and is reported as it is
         await settle();
         return 'Signed in with the stored credentials.'; // the model is told the outcome, never the password
       }
@@ -106,7 +133,7 @@ export class Session {
       const link = await at(a.ref).evaluate((e) => (e.tagName === 'A' ? (e.getAttribute('href') ?? '') : '')), url = p.url();
       await at(a.ref).click({ timeout: 5000 }); await settle(); await p.waitForTimeout(250);
       // A link that was clicked and did not take the page anywhere is almost certainly a file on its way (or the response already said so): wait for it, up to ten seconds.
-      if (this.sawAttachment || (link && !link.startsWith('#') && p.url() === url)) for (let i = 0; i < 100 && this.downloads.length === dl && this.blocked.length === before; i++) await p.waitForTimeout(100);
+      if (this.sawAttachment || (!link.startsWith('#') && p.url() === url)) for (let i = 0; i < (this.sawAttachment || link ? 100 : 40) && this.downloads.length === dl && this.blocked.length === before; i++) await p.waitForTimeout(100); // a click on something with no address waits 4 s for a file, not 10
       if (this.blocked.length > before) return 'That would change something on the site, so it was NOT sent. A person has to approve it first.';
       return this.downloads.length > dl ? `Downloaded ${this.downloads.at(-1)!.name}. The platform keeps the file; its first lines, as data:
 <data>${this.downloads.at(-1)!.content ? this.downloads.at(-1)!.content.split(String.fromCharCode(10)).slice(0, 12).join(String.fromCharCode(10)).slice(0, 900) : `(a binary file, ${this.downloads.at(-1)!.bytes.length} bytes)`}</data>` : `Clicked ${a.ref}.`;
