@@ -22,8 +22,8 @@ const ofLoop = async (a: Awaited<ReturnType<typeof setup>>['a'], id: string) => 
 const say = (a: Awaited<ReturnType<typeof setup>>['a'], threadId: string, role: 'user' | 'agent', content: string, author: string | null = null) =>
   a.dal.insert('chat_messages', { id: randomUUID(), role, author, content, thread_id: threadId, agent: role === 'agent' ? 'sales' : null });
 
-test('what the standing checks are: six, none uses the model, none reads memory or documents, and the helpers with nothing standing say so', () => {
-  expect(STANDING.map((l) => l.id)).toEqual(['unanswered_mail', 'quiet_clients', 'price_ends', 'mailbox_health', 'overdue_actions', 'failed_jobs']);
+test('what the standing checks are: seven, none uses the model, none reads memory or documents, and the helpers with nothing standing say so', () => {
+  expect(STANDING.map((l) => l.id)).toEqual(['unanswered_mail', 'quiet_clients', 'price_ends', 'mailbox_health', 'overdue_actions', 'failed_jobs', 'trust_offer']);
   expect(STANDING.every((l) => !l.usesModel)).toBe(true);
   expect(STANDING.flatMap((l) => l.reads).every((t) => t in READABLE)).toBe(true);
   expect(STANDING.flatMap((l) => l.reads)).not.toContain('memory_items');

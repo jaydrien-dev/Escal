@@ -37,7 +37,7 @@ export interface Finding {
 // What a loop may read, in plain words. Memory, documents and anything a privacy rule keeps out are not on this list, so no loop can read them.
 export const READABLE: Record<string, string> = {
   counterparties: 'clients and suppliers', chat_threads: 'chats', chat_messages: 'chat messages', quotes: 'quotes', prices: 'the price book',
-  meeting_actions: 'meeting action items', agent_tasks: 'helpers\' jobs', mailboxes: 'mailbox connection status', organisations: 'organisation settings',
+  meeting_actions: 'meeting action items', workflows: 'workflows', approvals: 'approval cards', agent_tasks: 'helpers\' jobs', mailboxes: 'mailbox connection status', organisations: 'organisation settings',
 };
 
 export interface Scope {
@@ -123,7 +123,7 @@ export async function resolveAlert(a: Actor, id: string, verb: 'done' | 'snooze'
 
 // --- the checker: plain code, no model -------------------------------------------------------------------------------------------------------
 const SOURCES: Record<string, [string, string]> = {
-  counterparty: ['counterparties', 'id'], price: ['prices', 'id'], quote: ['quotes', 'id'], agent_task: ['agent_tasks', 'id'], meeting_action: ['meeting_actions', 'id'], mailbox: ['mailboxes', 'connection_id'],
+  counterparty: ['counterparties', 'id'], price: ['prices', 'id'], quote: ['quotes', 'id'], agent_task: ['agent_tasks', 'id'], meeting_action: ['meeting_actions', 'id'], mailbox: ['mailboxes', 'connection_id'], workflow: ['workflows', 'id'],
 };
 async function problem(dal: TenantDal, f: Finding): Promise<string | null> {
   if (!f.key?.trim() || !f.summary?.trim() || !f.reason?.trim() || !f.source?.trim()) return 'a finding needs a key, a summary, a reason and a source';

@@ -35,7 +35,9 @@ import { answerStep } from '../workflows/evidence.ts';
 import { answerByHand, answerShadow } from '../workflows/shadow.ts';
 import { answerCandidate, completeTask, overrideTask } from '../workflows/tasks.ts';
 import { requestWorkflowActivation, rollback, setDryRun, viewVersion } from '../workflows/engine.ts';
-import { approve, delegate, revokeDelegation } from '../approvals/approvals.ts';
+import { isAgentWorkflow } from '../workflows/design.ts';
+import { activity, activityPage } from './activity.ts';
+import { approve, delegate, requestModeChange, revokeDelegation, trustMeter } from '../approvals/approvals.ts';
 import { dailyLimit, setDailyLimit } from '../workflows/usage.ts';
 import { buildDigest, digestText } from '../workflows/evidence.ts';
 import { t } from './i18n.ts';
@@ -49,7 +51,7 @@ const MAX_UPLOAD = 10_000_000;
 export interface Route { a: Actor; c: Ctx; url: URL; post: boolean; req: IncomingMessage; form: () => Promise<URLSearchParams>; deps: ChatDeps; storage: Storage }
 export type Reply = { status: number; html: string } | { to: string };
 
-const OK_KEYS = ['away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
+const OK_KEYS = ['trust.asked', 'away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
 const pausable = (k: string): k is Pausable => (AGENTS as readonly string[]).includes(k);
 const agentKey = (k: string) => k;
 const done = (path: string, key: string, agent?: string): Reply => ({ to: `${path}?ok=${key}${agent ? `&agent=${agent}` : ''}` });
@@ -77,7 +79,7 @@ async function chatView(a: Actor, threadId: string | null, all = false, detail =
     const th = await thread(a, threadId);
     const waiting = th.client_id ? await waitingApprovals(a, threadId) : await bulkWaiting(a, threadId);
     const stages = await stageList(a);
-    const client = th.client_id ? { requests: (await clientJobs(a, th.client_id)).map((j) => ({ id: j.id, reference: j.reference, title: j.title, stage: j.stage, status: j.status })), jobs: await listJobs(a, threadId), notes: (await listNotes(a, threadId)).map((n) => ({ id: n.id, text: String(n.value) })), access: a.role === 'admin' ? await peopleWithAccess(a, th.client_id) : [], payments: await listPayments(a, threadId), by: await broughtInBy(a, th.client_id), admin: a.role === 'admin', email: (await a.dal.find<{ email: string | null }>('counterparties', { id: th.client_id }))[0]?.email ?? null, stage: (await getClient(a, th.client_id)).stage ?? stages[0], stages: [...stages, LOST], people: a.role === 'admin' ? (await a.dal.find<{ id: string; name: string }>('profiles')).filter((p) => p.id !== a.profileId).map((p) => ({ id: p.id, name: p.name })) : [] } : undefined;
+    const client = th.client_id ? { requests: (await clientJobs(a, th.client_id)).map((j) => ({ id: j.id, reference: j.reference, title: j.title, stage: j.stage, status: j.status })), jobs: await listJobs(a, threadId), notes: (await listNotes(a, threadId)).map((n) => ({ id: n.id, text: String(n.value) })), access: a.role === 'admin' ? await peopleWithAccess(a, th.client_id) : [], payments: await listPayments(a, threadId), by: await broughtInBy(a, th.client_id), admin: a.role === 'admin', email: (await a.dal.find<{ email: string | null }>('counterparties', { id: th.client_id }))[0]?.email ?? null, stage: (await getClient(a, th.client_id)).stage ?? stages[0], stages: [...stages, LOST], undo: await undoTarget(a, th.client_id), people: a.role === 'admin' ? (await a.dal.find<{ id: string; name: string }>('profiles')).filter((p) => p.id !== a.profileId).map((p) => ({ id: p.id, name: p.name })) : [] } : undefined;
     return { mode: detail ? 'client' : 'session', voice: sttEnabled(), sessions: list, hasMore: false, current: { id: threadId, title: th.title, client, context: await contextUsage(a, threadId) },
       messages: await Promise.all((await messages(a, threadId)).map(async (m) => ({ role: m.role, content: m.content, label: m.label, agent: m.agent, waiting: m.approval_id && waiting.has(m.approval_id) ? m.approval_id : null, editText: m.approval_id && waiting.has(m.approval_id) && th.client_id ? await draftText(a, threadId, m.approval_id) : null, bulk: !th.client_id }))) };
   }
@@ -131,7 +133,7 @@ async function businessView(a: Actor, c: Ctx): Promise<BusinessView> {
       catch (e) { problem = e instanceof AccountError ? e.message : t(c.lang, 'wf.notLive'); }
     }
     const back = live && vs.find((v) => v.status === 'retired' && v.version < live.version);
-    workflows.push({ id: w.id, name: w.name, liveVersion: live?.version ?? null, practice: w.dry_run, problem, shown, versions: vs.map((v) => ({ version: v.version, status: v.status, by: by(v.created_by) })), rollbackTo: back?.version ?? null, draftVersionId: draft?.id ?? null });
+    workflows.push({ trust: live && !isAgentWorkflow(w.name) ? await trustMeter(a.dal, w.id) : null, id: w.id, name: w.name, liveVersion: live?.version ?? null, practice: w.dry_run, problem, shown, versions: vs.map((v) => ({ version: v.version, status: v.status, by: by(v.created_by) })), rollbackTo: back?.version ?? null, draftVersionId: draft?.id ?? null });
   }
   return { admin: a.role === 'admin', nodes, agents: [...AGENTS].map((k) => ({ key: agentKey(k), paused: paused.includes(k) })), workflows, team: a.role === 'admin' ? await recentTasks(a.dal) : [], loops: await loopStates(a) };
 }
@@ -156,6 +158,12 @@ async function memoryView(a: Actor, url: URL): Promise<MemoryView> {
   const privacy = admin ? { off: await switchedOff(a), rules: (await listRules(a)).filter((x) => x.active).map((x) => ({ id: x.id, rule: x.rule })) } : null;
   // The page shows the newest MEMORY_PAGE items; a search or a filter narrows the rest (a library of thousands is not one page).
   return { admin, filter, conflicts, items: items.slice(0, MEMORY_PAGE).map(itemView), more: Math.max(0, items.length - MEMORY_PAGE), archived, tidyDays: await tidyAfterDays(a), memoryAccess: access, privacy };
+}
+
+// A stage move by a person can be taken back for ten minutes: the place it came from is read from the audit trail, never from the form.
+async function undoTarget(a: Actor, clientId: string): Promise<string | null> {
+  const last = (await a.dal.find<{ at: Date | string; before: { stage?: string | null } | null; after: { by?: string } | null }>('audit_log', { entity: `counterparty:${clientId}`, action: 'client.stage_changed' })).sort((x, y) => +new Date(y.at) - +new Date(x.at))[0];
+  return last && last.after?.by === 'person' && last.before?.stage && Date.now() - +new Date(last.at) < 10 * 60_000 ? last.before.stage : null;
 }
 
 // "I'm away": who my approvals go to, and until when (an ordinary delegation, so it ends by itself and can be ended early).
@@ -196,7 +204,7 @@ const num = (raw: string | null, c: Ctx) => {
 
 export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const { a, c, url } = r, p = url.pathname, id = (m: RegExpMatchArray | null) => m?.[1] ?? '';
-  const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|upload|stage|share|unshare|promote|job|note|pay|paycheck|do|doall|no|client|email|prepare))?$`));
+  const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|upload|stage|undo|share|unshare|promote|job|note|pay|paycheck|do|doall|no|client|email|prepare))?$`));
   const jobDone = p.match(new RegExp(`^/chat/t/(${UUID})/job/(${UUID})/done$`));
   const page = async (tab: 'chat' | 'business' | 'memory' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
     status, html: tab === 'memory' ? memoryPage(c, await memoryView(a, url), n) : tab === 'chat' ? chatPage(c, await chatView(a, thr?.[1] ?? null, p === '/chat/all', thr?.[2] === 'client'), n) : tab === 'business' ? businessPage(c, await businessView(a, c), await operationsView(a), n) : settingsPage(c, await settingsView(a), n),
@@ -211,6 +219,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       if (!r.post) return { status: 200, html: jobPage(c, await jobView(a, jobUrl[1]), notice(r)) };
     } catch (e) { if (e instanceof AccountError) return r.post ? { status: 400, html: jobPage(c, await jobView(a, jobUrl[1]), { error: e.message }) } : { to: '/chat' }; throw e; }
   }
+  if (!r.post && p === '/settings/activity') return a.role === 'admin' ? { status: 200, html: activityPage(c, await activity(a)) } : { to: '/settings' };
   if (!r.post && p === '/chat/all') return page('chat', notice(r));
   if (!r.post && p === '/business/memory') return { to: '/memory' };
   if (!r.post && p === '/settings/connect/oauth/callback') {
@@ -259,14 +268,15 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     }
     if (thr?.[2] === 'paycheck') { const f = await r.form(); await checkPayment(a, thr[1], f.get('payment') ?? '', f.get('ok') === '1'); return { to: `/chat/t/${thr[1]}/client` }; }
     if (thr?.[2] === 'promote') { await promoteNote(a, r.deps.jev, thr[1], (await r.form()).get('note') ?? ''); return done(`/chat/t/${thr[1]}/client`, 'client.noteShared'); }
-    if (thr?.[2] === 'stage' || thr?.[2] === 'share' || thr?.[2] === 'unshare') {
+    if (thr?.[2] === 'stage' || thr?.[2] === 'undo' || thr?.[2] === 'share' || thr?.[2] === 'unshare') {
       const cid = (await thread(a, thr[1])).client_id;
       if (!cid) throw new AccountError(t(c.lang, 'client.notClient'));
       const f = await r.form();
       if (thr[2] === 'stage') await moveClient(a, cid, f.get('stage') ?? '');
+      else if (thr[2] === 'undo') { const back = await undoTarget(a, cid); if (!back) throw new AccountError('That move can no longer be undone.'); await moveClient(a, cid, back); }
       else if (thr[2] === 'unshare') await unshareClient(a, cid, f.get('person') ?? '');
       else await shareClient(a, cid, f.get('person') ?? '');
-      return done(`/chat/t/${thr[1]}/client`, thr[2] === 'stage' ? 'client.stageSaved' : thr[2] === 'unshare' ? 'client.unshared' : 'client.shared');
+      return done(`/chat/t/${thr[1]}/client`, thr[2] === 'stage' || thr[2] === 'undo' ? 'client.stageSaved' : thr[2] === 'unshare' ? 'client.unshared' : 'client.shared');
     }
     if (p === '/chat/start') { return { to: `/chat/t/${await startSession(a, r.deps, (await r.form()).get('text') ?? '')}` }; }
     if (thr?.[2] === 'send') {
@@ -348,6 +358,8 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
         return done('/memory', res.status === 'current' ? 'mem.corrected' : 'mem.correctionAsked');
       } catch (e) { if (e instanceof AccountError) return page('memory', { error: e.message }, 400); throw e; }
     }
+    m = p.match(new RegExp(`^/business/workflows/(${UUID})/(automatic|ask)$`));
+    if (m) { await requestModeChange(a, id(m), m[2] === 'automatic' ? 'exception_only' : 'approval'); return done('/business', 'trust.asked'); } // an approval item: nothing changes until an admin says yes
     m = p.match(new RegExp(`^/business/workflows/(${UUID})/rollback$`));
     if (m) { await rollback(a, id(m)); return done('/business', 'wf.rolledBack'); }
     m = p.match(new RegExp(`^/business/workflows/(${UUID})/(real|practice)$`));

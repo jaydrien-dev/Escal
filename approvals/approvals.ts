@@ -256,6 +256,20 @@ export async function createWorkflow(a: Actor, name: string): Promise<string> {
 // Edited and rejected decisions are inaccurate; pending and escalated ones are not counted yet;
 // mode changes are not workflow output.
 // ponytail: "executed" and later corrections (Session 5+ correction events) are not counted yet.
+export const accuracyOf = (rows: { status: string; edited_after: unknown }[]): { accurate: number; decided: number; rate: number | null } => {
+  const decided = rows.filter((r) => r.status === 'approved' || r.status === 'rejected');
+  const accurate = decided.filter((r) => r.status === 'approved' && r.edited_after === null).length;
+  return { accurate, decided: decided.length, rate: decided.length ? accurate / decided.length : null };
+};
+// How far a routine is on the way to running by itself: the measured numbers and what the rule asks for. Only a measure; the move itself is an approval.
+export async function trustMeter(dal: TenantDal, workflowId: string): Promise<{ accurate: number; decided: number; rate: number | null; needDecided: number; needRate: number; mode: Mode; eligible: boolean; asked: boolean }> {
+  const [wf] = await dal.find<{ approval_mode: Mode }>('workflows', { id: workflowId });
+  const acc = await workflowAccuracy(dal, workflowId);
+  const asked = (await dal.find<ApprovalRow>('approvals', { workflow_id: workflowId, kind: 'mode_change' })).some((x) => x.status === 'pending' || x.status === 'escalated');
+  const mode = wf?.approval_mode ?? 'approval';
+  return { ...acc, needDecided: APPROVAL_CONFIG.exceptionOnlyMinDecided, needRate: APPROVAL_CONFIG.exceptionOnlyMinAccuracy, mode, asked,
+    eligible: mode === 'approval' && !asked && acc.decided >= APPROVAL_CONFIG.exceptionOnlyMinDecided && (acc.rate ?? 0) >= APPROVAL_CONFIG.exceptionOnlyMinAccuracy };
+}
 export async function workflowAccuracy(dal: TenantDal, workflowId: string): Promise<{ accurate: number; decided: number; rate: number | null }> {
   const rows = await dal.find<{ status: string; edited_after: unknown; kind: string }>('approvals', { workflow_id: workflowId, kind: 'change' });
   const decided = rows.filter((r) => r.status === 'approved' || r.status === 'rejected');

@@ -753,5 +753,17 @@
   "away.until": "TODO-TRANSLATE: 我回来的日期",
   "away.set": "TODO-TRANSLATE: 保存",
   "away.on": "TODO-TRANSLATE: 你的批准交给 {who}，直到 {when}。",
-  "away.end": "TODO-TRANSLATE: 我回来了"
+  "away.end": "TODO-TRANSLATE: 我回来了",
+  "trust.progress": "TODO-TRANSLATE: 未经修改获批：{done} 个决定中有 {ok} 个。需要 {need} 个决定且达到 {pct}% 以上，才能自动运行。",
+  "trust.make": "TODO-TRANSLATE: 设为自动",
+  "trust.auto": "TODO-TRANSLATE: 自动运行。你只会看到例外情况。",
+  "trust.back": "TODO-TRANSLATE: 改回由我批准",
+  "trust.waiting": "TODO-TRANSLATE: 等待管理员在收件箱中批准。",
+  "trust.asked": "TODO-TRANSLATE: 已提交，由管理员在收件箱中决定。",
+  "client.undo": "TODO-TRANSLATE: 撤销：回到 {stage}",
+  "activity.title": "TODO-TRANSLATE: 最近的变化",
+  "activity.link": "TODO-TRANSLATE: 最近的变化",
+  "activity.intro": "TODO-TRANSLATE: 最近两天的变化，用平实的话，来自平台的记录。这里的内容不能修改。",
+  "activity.mail": "TODO-TRANSLATE: 已读取 {n} 封邮件。",
+  "activity.none": "TODO-TRANSLATE: 最近两天没有变化。"
 }

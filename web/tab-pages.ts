@@ -20,7 +20,7 @@ export interface ChatView {
   mode: 'home' | 'all' | 'session' | 'client'; hasMore: boolean; voice: boolean;
   sessions: { id: string; title: string; last: Date | string; agents: string[]; client?: { id: string; stage: string } }[];
   messages: { role: 'user' | 'agent'; content: string; label: string | null; agent: string | null; waiting?: string | null; editText?: string | null; bulk?: boolean }[];
-  current: { id: string | null; title: string | null; context?: { percent: number; used: number; limit: number }; client?: { by: string | null; email: string | null; stage: string; stages: string[]; people: { id: string; name: string }[]; jobs: { id: string; title: string; status: 'open' | 'done' }[]; requests: { id: string; reference: string; title: string; stage: string; status: string }[]; notes: { id: string; text: string }[]; access: { id: string; name: string }[]; payments: { id: string; amount: string | number | null; currency: string | null; note: string | null; status: string }[]; admin: boolean } };
+  current: { id: string | null; title: string | null; context?: { percent: number; used: number; limit: number }; client?: { by: string | null; email: string | null; stage: string; stages: string[]; undo?: string | null; people: { id: string; name: string }[]; jobs: { id: string; title: string; status: 'open' | 'done' }[]; requests: { id: string; reference: string; title: string; stage: string; status: string }[]; notes: { id: string; text: string }[]; access: { id: string; name: string }[]; payments: { id: string; amount: string | number | null; currency: string | null; note: string | null; status: string }[]; admin: boolean } };
 }
 const agentKey = (k: string) => k;
 const AGENT_KEYS = ['builder', 'sales', 'admin', 'secretary', 'marketing', 'research'];
@@ -101,7 +101,7 @@ function clientBar(c: Ctx, v: ChatView, base: string): string {
     + `<form method="post" action="${base}/pay"><p><label>${esc(t(c.lang, 'pay.amount'))} <input name="amount" type="number" step="any" min="0"></label> <label>${esc(t(c.lang, 'pay.currency'))} <input name="currency" maxlength="3" size="4"></label></p>`
     + `<p><label>${esc(t(c.lang, 'pay.note'))} <input name="note" maxlength="300"></label></p><button name="received" value="1" class="primary">${esc(t(c.lang, 'pay.received'))}</button> <button name="received" value="0">${esc(t(c.lang, 'pay.notYet'))}</button></form></details>`;
   const email = `<form method="post" action="${base}/email" class="inline"><label>${esc(t(c.lang, 'client.email'))} <input name="email" type="email" value="${esc(k.email ?? '')}" required></label> <button>${esc(t(c.lang, 'client.add'))}</button></form>${k.email ? '' : `<p class="muted">${esc(t(c.lang, 'client.noEmail'))}</p>`}`;
-  return `<div class="client-bar"><form method="post" action="${base}/stage" class="inline"><label>${esc(t(c.lang, 'client.stage'))} <select name="stage">${k.stages.map((s) => `<option${s === k.stage ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></label> <button>${esc(t(c.lang, 'client.move'))}</button></form>`
+  return `<div class="client-bar"><form method="post" action="${base}/stage" class="inline"><label>${esc(t(c.lang, 'client.stage'))} <select name="stage">${k.stages.map((s) => `<option${s === k.stage ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></label> <button>${esc(t(c.lang, 'client.move'))}</button></form>${k.undo ? `<form method="post" action="${base}/undo" class="inline"><button>${esc(t(c.lang, 'client.undo', { stage: k.undo }))}</button></form>` : ''}`
     + `<p class="muted">${esc(k.by ? t(c.lang, 'client.broughtBy', { name: k.by }) : t(c.lang, 'client.byEmail'))}</p><p class="muted">${esc(t(c.lang, 'client.stageNote'))}</p>` + email + requests + jobs + notes + pay
     + (k.access.length ? `<form method="post" action="${base}/unshare" class="inline"><label>${esc(t(c.lang, 'client.removeAccess'))} <select name="person">${k.access.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label> <button class="danger">${esc(t(c.lang, 'client.remove'))}</button></form>` : '')
     + (k.people.length ? `<form method="post" action="${base}/share" class="inline"><label>${esc(t(c.lang, 'client.shareWith'))} <select name="person">${k.people.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label> <button>${esc(t(c.lang, 'client.share'))}</button></form>` : '') + '</div>';
@@ -130,6 +130,7 @@ export interface WorkflowView {
   id: string; name: string; liveVersion: number | null; practice: boolean; problem: string | null;
   shown: { version: number; planText: string; steps: { kind: string; label: string; approval: boolean; notes: string[] }[]; changes: string[] | null } | null;
   versions: { version: number; status: string; by: string }[]; rollbackTo: number | null; draftVersionId: string | null;
+  trust?: { accurate: number; decided: number; rate: number | null; needDecided: number; needRate: number; mode: string; eligible: boolean; asked: boolean } | null;
 }
 export interface TeamLine { agent: string; goal: string; status: string; turns: number; calls: number; child: boolean }
 export interface BusinessView {
@@ -146,7 +147,12 @@ const itemRow = (c: Ctx, i: ItemView) => `<li><strong>${esc(i.label)}</strong>${
 function workflowBlock(c: Ctx, w: WorkflowView, admin: boolean): string {
   const s = w.shown;
   const state = w.liveVersion === null ? t(c.lang, 'wf.notLive') : t(c.lang, w.practice ? 'wf.livePractice' : 'wf.live', { version: w.liveVersion });
-  return `<section class="card" aria-labelledby="wf-${w.id}"><h3 id="wf-${w.id}">${esc(w.name)}</h3><p>${esc(state)}</p>`
+  const tr = w.trust;
+  const trust = !tr || w.liveVersion === null ? '' : tr.mode === 'exception_only'
+    ? `<p>${esc(t(c.lang, 'trust.auto'))}</p>${admin ? btn(c, 'trust.back', `/business/workflows/${w.id}/ask`) : ''}`
+    : `<p class="muted">${esc(t(c.lang, 'trust.progress', { ok: tr.accurate, done: tr.decided, need: tr.needDecided, pct: Math.round(tr.needRate * 100) }))}</p>`
+      + (tr.asked ? `<p class="muted">${esc(t(c.lang, 'trust.waiting'))}</p>` : tr.eligible && admin ? btn(c, 'trust.make', `/business/workflows/${w.id}/automatic`, 'primary') : '');
+  return `<section class="card" aria-labelledby="wf-${w.id}"><h3 id="wf-${w.id}">${esc(w.name)}</h3><p>${esc(state)}</p>${trust}`
     + (w.problem ? `<p class="banner error">${esc(w.problem)}</p>` : '')
     + (s ? `<details open><summary>${esc(t(c.lang, 'wf.plan', { version: s.version }))}</summary><pre>${esc(s.planText)}</pre>`
       + (s.changes ? `<h3>${esc(t(c.lang, 'wf.changes'))}</h3><ul>${s.changes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '') + '</details>'
@@ -311,7 +317,7 @@ export function settingsPage(c: Ctx, v: SettingsView, n?: Notice): string {
   const onboarding = v.admin && v.onboarding.some((o) => !o.done)
     ? `<h2>${esc(t(c.lang, 'onb.title'))}</h2><ol class="list">${v.onboarding.map((o) => `<li>${esc(t(c.lang, `onb.${o.step}`))} · ${esc(t(c.lang, o.done ? 'onb.done' : 'onb.todo'))}</li>`).join('')}</ol>` : '';
   return page(c, t(c.lang, 'tab.settings'), `<h1>${esc(t(c.lang, 'tab.settings'))}</h1>${banner(n)}${v.admin ? '' : `<p class="muted">${esc(t(c.lang, 'settings.adminOnly'))}</p>`}${onboarding}`
-    + `<p><a class="btn" href="/memory">${esc(t(c.lang, 'tab.memory'))}</a> <a class="btn" href="/business">${esc(t(c.lang, 'tab.business'))}</a></p>`
+    + `<p><a class="btn" href="/memory">${esc(t(c.lang, 'tab.memory'))}</a> <a class="btn" href="/business">${esc(t(c.lang, 'tab.business'))}</a>${v.admin ? ` <a class="btn" href="/settings/activity">${esc(t(c.lang, 'activity.link'))}</a>` : ''}</p>`
     + (v.away && (v.away.current || v.away.people.length) ? `<details class="fold"${v.away.current ? ' open' : ''}><summary>${esc(t(c.lang, 'away.title'))}</summary>${v.away.current
       ? `<p>${esc(t(c.lang, 'away.on', { who: v.away.current.who, when: when(c, v.away.current.until) }))}</p>${btn(c, 'away.end', '/settings/away/end', 'primary')}`
       : `<p class="muted">${esc(t(c.lang, 'away.intro'))}</p><form method="post" action="/settings/away">${field(c, 'away.who', `<select name="to" required>${v.away.people.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>`)}${field(c, 'away.until', '<input name="until" type="date" required>')}<button class="primary">${esc(t(c.lang, 'away.set'))}</button></form>`}</details>` : '')

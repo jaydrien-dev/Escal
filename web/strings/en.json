@@ -753,5 +753,17 @@
   "away.until": "I'm back on",
   "away.set": "Save",
   "away.on": "Your approvals go to {who} until {when}.",
-  "away.end": "I'm back"
+  "away.end": "I'm back",
+  "trust.progress": "Approved without a change: {ok} of {done} decisions. It needs {need} decisions at {pct}% or better before it can run on its own.",
+  "trust.make": "Make this automatic",
+  "trust.auto": "Runs on its own. You only see the exceptions.",
+  "trust.back": "Ask me again",
+  "trust.waiting": "Waiting for an admin's yes in the Inbox.",
+  "trust.asked": "Asked. An admin decides it in the Inbox.",
+  "client.undo": "Undo: back to {stage}",
+  "activity.title": "What changed",
+  "activity.link": "What changed",
+  "activity.intro": "The last two days, in plain words, from what the platform recorded. Nothing here can be changed.",
+  "activity.mail": "{n} emails were read.",
+  "activity.none": "Nothing has changed in the last two days."
 }

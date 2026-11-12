@@ -753,5 +753,17 @@
   "away.until": "TODO-TRANSLATE: Saya kembali pada",
   "away.set": "TODO-TRANSLATE: Simpan",
   "away.on": "TODO-TRANSLATE: Kelulusan anda pergi kepada {who} sehingga {when}.",
-  "away.end": "TODO-TRANSLATE: Saya sudah kembali"
+  "away.end": "TODO-TRANSLATE: Saya sudah kembali",
+  "trust.progress": "TODO-TRANSLATE: Diluluskan tanpa perubahan: {ok} daripada {done} keputusan. Ia perlukan {need} keputusan pada {pct}% atau lebih sebelum boleh berjalan sendiri.",
+  "trust.make": "TODO-TRANSLATE: Jadikan automatik",
+  "trust.auto": "TODO-TRANSLATE: Berjalan sendiri. Anda hanya melihat pengecualian.",
+  "trust.back": "TODO-TRANSLATE: Tanya saya semula",
+  "trust.waiting": "TODO-TRANSLATE: Menunggu persetujuan admin dalam Peti Masuk.",
+  "trust.asked": "TODO-TRANSLATE: Dihantar. Admin akan memutuskan dalam Peti Masuk.",
+  "client.undo": "TODO-TRANSLATE: Buat asal: kembali ke {stage}",
+  "activity.title": "TODO-TRANSLATE: Apa yang berubah",
+  "activity.link": "TODO-TRANSLATE: Apa yang berubah",
+  "activity.intro": "TODO-TRANSLATE: Dua hari lepas, dalam bahasa mudah, daripada rekod platform. Tiada apa di sini boleh diubah.",
+  "activity.mail": "TODO-TRANSLATE: {n} e-mel telah dibaca.",
+  "activity.none": "TODO-TRANSLATE: Tiada perubahan dalam dua hari lepas."
 }

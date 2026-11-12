@@ -1,6 +1,7 @@
 import { FAILED_JOB_FLAG_DAYS, PRICE_ENDS_WITHIN_DAYS, QUIET_CLIENT_BUSINESS_DAYS, UNANSWERED_AFTER_BUSINESS_DAYS } from '../config/asks.ts';
 import { businessDaysBetween } from '../chat/followup.ts';
 import { LOST, stagesFrom } from '../chat/clients.ts';
+import { accuracyOf, APPROVAL_CONFIG } from '../approvals/approvals.ts';
 import type { Agent } from './capabilities.ts';
 import { registerLoop, type Finding, type Loop, type Scope } from './loops.ts';
 
@@ -119,7 +120,27 @@ const failedJobs: Loop = {
   },
 };
 
-export const STANDING: Loop[] = [unansweredMail, quietClients, priceEnds, mailboxHealth, overdueActions, failedJobs];
+// A routine people keep approving without a change earns an offer to run on its own, using the measured numbers and the thresholds the approval rules already set.
+// The offer is only an alert: turning it on is an approval item that an admin decides.
+const trustOffer: Loop = {
+  id: 'trust_offer', agent: 'admin', title: 'Routines ready to run on their own', goal: 'Work that is always approved unchanged stops asking for the same yes.',
+  reads: ['workflows', 'approvals'], everyMinutes: 360, usesModel: false, repeatAfterDays: 30,
+  async look(s) {
+    const out: Finding[] = [];
+    const cards = await s.read<{ workflow_id: string; kind: string; status: string; edited_after: unknown }>('approvals');
+    for (const w of await s.read<{ id: string; name: string; approval_mode: string; active_version_id: string | null }>('workflows')) {
+      if (!w.active_version_id || / agent$/i.test(w.name) || w.approval_mode !== 'approval') continue;
+      const mine = cards.filter((x) => x.workflow_id === w.id);
+      if (mine.some((x) => x.kind === 'mode_change' && (x.status === 'pending' || x.status === 'escalated'))) continue;
+      const acc = accuracyOf(mine.filter((x) => x.kind === 'change'));
+      if (acc.decided < APPROVAL_CONFIG.exceptionOnlyMinDecided || (acc.rate ?? 0) < APPROVAL_CONFIG.exceptionOnlyMinAccuracy) continue;
+      out.push({ key: `trust:${w.id}`, source: `workflow:${w.id}`, link: '/business', lane: 'decide', summary: `"${w.name}" could run on its own`, reason: `${acc.accurate} of ${acc.decided} decisions were approved without a change. Say yes and you will only see the exceptions.` });
+    }
+    return out;
+  },
+};
+
+export const STANDING: Loop[] = [unansweredMail, quietClients, priceEnds, mailboxHealth, overdueActions, failedJobs, trustOffer];
 
 let registered = false;
 export function registerStandingLoops(): void {

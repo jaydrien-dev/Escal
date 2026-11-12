@@ -198,6 +198,7 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
   const next = extra.next ? `<article class="card"><header><span>${esc(t(c.lang, 'inbox.next', { done: extra.next.done, of: extra.next.of }))}</span></header><p class="summary">${esc(t(c.lang, `onb.${extra.next.step}`))}</p><p><a class="btn primary" href="${extra.next.at}">${esc(t(c.lang, 'inbox.next.go'))}</a></p></article>` : '';
   // Nothing waiting is a result, not an error: say so, and say what got done without the person.
   const clear = `<article class="card clear"><p class="summary">${esc(t(c.lang, 'inbox.allClear'))}</p>${extra.handled ? `<p>${esc(t(c.lang, 'inbox.handled', { n: extra.handled }))}</p>` : ''}`
+    + (extra.admin ? `<p><a href="/settings/activity">${esc(t(c.lang, 'activity.link'))}</a></p>` : '')
     + ((extra.away ?? []).length ? `<p class="muted">${esc(t(c.lang, 'inbox.away'))}</p><ul class="list">${extra.away!.map((x) => `<li>${esc(t(c.lang, x.key, { n: x.n }))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t(c.lang, 'inbox.empty'))}</p>`) + '</article>';
   // Three quiet lanes instead of one stack: decisions first, then questions and to-dos, then notes and tidy-ups. Same cards, same buttons; only the grouping changed.
   const alerts = extra.alerts ?? [];
