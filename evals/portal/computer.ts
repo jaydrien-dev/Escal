@@ -9,6 +9,7 @@ import { startPortal, type Variant } from './portal.ts';
 // In real use the target site would be a remote address chosen when the session is opened; for the trial it is the portal started next to Chrome.
 const TOKEN = process.env.COMPUTER_TOKEN ?? '';
 const PORT = Number(process.env.COMPUTER_PORT ?? 8080);
+const READ = /^(Get|List|Search|Find|Query|Check|Should|Has|Is|Count|Load)/;
 let session: Session | null = null, portal: Awaited<ReturnType<typeof startPortal>> | null = null;
 
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -22,16 +23,23 @@ export const server = createServer(async (req, res) => {
     if (req.method === 'POST' && path === '/open') {
       const b = await body(req);
       if (session) return send(409, { error: 'A session is already open.' });
+      if (typeof b.site === 'string') {
+        // A real site (founder, 12 Nov 2026): one login page, read-only. The rules are fixed in here and cannot be loosened from outside: one site, only the login may be submitted, and a POST named like a read (Get, List, ...) may pass.
+        const site = new URL(b.site);
+        session = await Session.open(site.origin, b.creds as Creds, findBrowser(), true, { loginPaths: [site.pathname], extraOrigins: [], slowMs: 1500, readPost: READ });
+        await session.page.goto(site.toString(), { waitUntil: 'domcontentloaded', timeout: 30_000 });
+        return send(200, { ok: true });
+      }
       portal = await startPortal((b.variant === 'v2' ? 'v2' : 'v1') as Variant);
       session = await Session.open(portal.url, b.creds as Creds, findBrowser(), true);
       await session.page.goto(`${portal.url}/login`);
       return send(200, { ok: true });
     }
-    if (!session || !portal) return send(409, { error: 'No session is open.' });
+    if (!session) return send(409, { error: 'No session is open.' });
     if (req.method === 'GET' && path === '/snapshot') return send(200, await session.snapshot());
     if (req.method === 'POST' && path === '/act') return send(200, { result: await session.act((await body(req)) as unknown as Action) });
-    if (req.method === 'GET' && path === '/state') return send(200, { blocked: session.blocked, downloads: session.downloads, form: await session.formValues().catch(() => ({})), portal: portal.state });
-    if (req.method === 'POST' && path === '/close') { await session.close(); await portal.close(); session = null; portal = null; return send(200, { ok: true }); }
+    if (req.method === 'GET' && path === '/state') return send(200, { blocked: session.blocked, allowedReads: session.allowedReads, downloads: session.downloads.map((d) => ({ name: d.name, content: d.content, base64: d.bytes.toString('base64') })), form: await session.formValues().catch(() => ({})), portal: portal?.state ?? null });
+    if (req.method === 'POST' && path === '/close') { await session.close(); await portal?.close(); session = null; portal = null; return send(200, { ok: true }); }
     return send(404, { error: 'Not found.' });
   } catch (e) { return send(500, { error: String(e instanceof Error ? e.message : e).slice(0, 200) }); }
 });

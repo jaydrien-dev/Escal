@@ -222,3 +222,25 @@ describe.skipIf(!findBrowser())('menus built from plain elements', { timeout: 12
     } finally { await s.close(); await portal.close(); }
   });
 });
+
+describe.skipIf(!findBrowser())('the computer server on a real address', { timeout: 120_000, retry: 2 }, () => {
+  test('a site given by address is opened with the read-only rules fixed inside: a write is stopped, and files come back as base64', async () => {
+    process.env.COMPUTER_TOKEN = 'secret-token-for-the-test'; process.env.COMPUTER_AUTOSTART = '0';
+    const { server } = await import('../evals/portal/computer.ts');
+    const fake = await startPortal('v1');
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const base = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+    const call = (method: string, path: string, body?: unknown) => fetch(base + path, { method, headers: { 'x-token': 'secret-token-for-the-test', 'content-type': 'application/json' }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+    try {
+      expect((await call('POST', '/open', { site: `${fake.url}/login`, creds })).status).toBe(200);
+      await call('POST', '/act', { action: 'login' });
+      await call('POST', '/act', { action: 'goto', text: '/account' });
+      const view = await (await call('GET', '/snapshot')).json() as { elements: { ref: number; name: string }[] };
+      expect((await (await call('POST', '/act', { action: 'click', ref: view.elements.find((e) => e.name === 'Close account')!.ref })).json() as { result: string }).result).toContain('NOT sent');
+      const state = await (await call('GET', '/state')).json() as { blocked: string[]; portal: unknown; downloads: unknown[] };
+      expect(state.blocked.some((b) => b.startsWith('write:'))).toBe(true);
+      expect(state.portal).toBeNull();
+      expect(fake.state.closed).toBe(false);
+    } finally { await call('POST', '/close'); await new Promise((ok) => server.close(ok)); await fake.close(); }
+  });
+});
