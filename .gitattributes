@@ -1,0 +1,6 @@
+# Binary fixtures must never have their line endings rewritten (a PDF keeps byte offsets inside it).
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.xlsx binary
