@@ -743,5 +743,15 @@
   "loops.stopped": "TODO-TRANSLATE: Berhenti",
   "loops.turnBackOn": "TODO-TRANSLATE: Hidupkan semula",
   "loops.none.research": "TODO-TRANSLATE: Hanya bekerja apabila diminta. Ia tiada semakan tetap, secara sengaja.",
-  "loops.none.marketing": "TODO-TRANSLATE: Tiada semakan tetap sehingga perkhidmatan media sosial atau pengiklanan disambungkan."
+  "loops.none.marketing": "TODO-TRANSLATE: Tiada semakan tetap sehingga perkhidmatan media sosial atau pengiklanan disambungkan.",
+  "inbox.handled": "TODO-TRANSLATE: {n} perkara telah diselesaikan dalam sehari yang lalu.",
+  "inbox.status.urgent": "TODO-TRANSLATE: {n} perlu perhatian dahulu.",
+  "inbox.status.calm": "TODO-TRANSLATE: Tiada yang mendesak.",
+  "away.title": "TODO-TRANSLATE: Saya tiada",
+  "away.intro": "TODO-TRANSLATE: Hantar kelulusan saya kepada seseorang sehingga saya kembali. Ia tamat sendiri.",
+  "away.who": "TODO-TRANSLATE: Hantar kepada",
+  "away.until": "TODO-TRANSLATE: Saya kembali pada",
+  "away.set": "TODO-TRANSLATE: Simpan",
+  "away.on": "TODO-TRANSLATE: Kelulusan anda pergi kepada {who} sehingga {when}.",
+  "away.end": "TODO-TRANSLATE: Saya sudah kembali"
 }

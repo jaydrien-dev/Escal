@@ -20,7 +20,7 @@
   "inbox.empty": "Nothing is waiting for you.",
   "inbox.group": "{n} similar items from {agent}",
   "inbox.waiting": "{n} waiting for you",
-  "inbox.allClear": "All clear for today.",
+  "inbox.allClear": "You're done for today.",
   "inbox.away": "While you were away:",
   "inbox.away.mail": "{n} emails read",
   "inbox.away.memory": "{n} facts added to memory",
@@ -743,5 +743,15 @@
   "loops.stopped": "Stopped",
   "loops.turnBackOn": "Turn back on",
   "loops.none.research": "Works only when asked. It has no standing check by design.",
-  "loops.none.marketing": "No standing check until a social media or advertising service is connected."
+  "loops.none.marketing": "No standing check until a social media or advertising service is connected.",
+  "inbox.handled": "{n} things were handled in the last day.",
+  "inbox.status.urgent": "{n} need attention first.",
+  "inbox.status.calm": "Nothing urgent.",
+  "away.title": "I'm away",
+  "away.intro": "Send my approvals to someone until I'm back. It ends by itself.",
+  "away.who": "Send them to",
+  "away.until": "I'm back on",
+  "away.set": "Save",
+  "away.on": "Your approvals go to {who} until {when}.",
+  "away.end": "I'm back"
 }

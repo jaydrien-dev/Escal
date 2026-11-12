@@ -4,10 +4,12 @@ import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { DIGEST_HOUR_UTC, LINK_EXPIRY_HOURS } from '../config/asks.ts';
 import { checkHost } from '../integrations/net.ts';
+import { approve, canDecide, type ApprovalRow } from '../approvals/approvals.ts';
 import { approveAllGeneral } from '../memory/memory.ts';
 import { listTenantIds, TenantDal, type Queryable } from '../tenancy/dal.ts';
 import { answerCandidate, taskInbox } from '../workflows/tasks.ts';
 import { workInbox } from '../workflows/shadow.ts';
+import { bulkSafe, handledSince } from './inbox.ts';
 import { memoryInbox } from './tabs.ts';
 
 // The daily digest and one-tap links (Session 13F, spec D32, founder 6 Nov 2026). Work comes to people: one short email a day to each
@@ -32,8 +34,8 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 // --- One-tap links ------------------------------------------------------------------------------------------------------------------
 
-export type LinkAction = 'approve_routine' | 'task_candidate';
-const WORDS: Record<LinkAction, string> = { approve_routine: 'Approve the routine items waiting for you', task_candidate: 'Confirm that this is the work for your task' };
+export type LinkAction = 'approve_routine' | 'approve_safe' | 'task_candidate';
+const WORDS: Record<LinkAction, string> = { approve_routine: 'Approve the routine items waiting for you', approve_safe: 'Approve the routine changes waiting for you', task_candidate: 'Confirm that this is the work for your task' };
 
 async function makeLink(dal: TenantDal, profileId: string, action: LinkAction, base: string, target: string | null, now: Date): Promise<string> {
   const secret = randomBytes(24).toString('hex');
@@ -62,9 +64,31 @@ export async function useLink(db: Queryable, token: string, now = new Date()): P
   const { dal, link, actor, what } = await openLink(db, token, now);
   if (!(await dal.update('digest_links', { used_at: now.toISOString() }, { id: link.id, used_at: null as never }))) throw new AccountError('This link is not valid, has been used, or has expired.');
   if (link.action === 'approve_routine') await approveAllGeneral(actor);
+  else if (link.action === 'approve_safe') await approveSafe(actor);
   else await answerCandidate(actor, link.target_id ?? '', true);
   await appendAudit(dal, { actor: link.profile_id, action: 'digest.link_used', entity: `digest_link:${link.id}`, after: { action: link.action } });
   return what;
+}
+
+// The plain changes this person may decide that carry no money, send nothing and that Jev was sure of (the same test as the Inbox's one-tap group).
+// Checked again at the moment of the tap, so a card that changed since the email is left alone.
+async function safeApprovals(a: Actor): Promise<ApprovalRow[]> {
+  const out: ApprovalRow[] = [];
+  for (const ap of await a.dal.find<ApprovalRow>('approvals')) if ((ap.status === 'pending' || ap.status === 'escalated') && bulkSafe(ap) && await canDecide(a, ap)) out.push(ap);
+  return out;
+}
+async function approveSafe(a: Actor): Promise<number> {
+  let n = 0;
+  for (const ap of await safeApprovals(a)) { await approve(a, ap.id); n++; }
+  return n;
+}
+
+// Friday: one line about the week, counted from what the platform recorded. Team level, no names, no values, and no minutes (what a minute is worth is the founder's call).
+async function weeklyText(dal: TenantDal, now: Date): Promise<string> {
+  if (now.getUTCDay() !== 5) return '';
+  const since = new Date(now.getTime() - 7 * 86_400_000), handled = await handledSince(dal, since);
+  const mail = (await dal.countActions(['mailbox.message_ingested'], since))['mailbox.message_ingested'] ?? 0;
+  return handled || mail ? `Your week: ${handled} thing${handled === 1 ? ' was' : 's were'} handled${mail ? `, and ${mail} email${mail === 1 ? ' was' : 's were'} read for you` : ''}.` : '';
 }
 
 // --- The digest ----------------------------------------------------------------------------------------------------------------------
@@ -79,6 +103,8 @@ export async function digestFor(a: Actor, base: string, now = new Date()): Promi
     if (k.candidate) lines.push({ text: `Is this the work for "${k.label}"?`, url: await makeLink(a.dal, a.profileId, 'task_candidate', base, k.id, now), tap: a.role === 'employee' });
     else lines.push({ text: `${k.mode === 'manual' ? 'Do' : 'Finish'}: ${k.label}${k.overdue ? ' (overdue)' : ''}`, url: inbox, tap: false });
   }
+  const safe = await safeApprovals(a);
+  if (safe.length) lines.push({ text: `${safe.length} routine change${safe.length === 1 ? '' : 's'} to approve`, url: a.role === 'employee' ? await makeLink(a.dal, a.profileId, 'approve_safe', base, null, now) : inbox, tap: a.role === 'employee' });
   const memory = await memoryInbox(a);
   const routine = memory.filter((m) => m.routine);
   if (routine.length) lines.push({ text: `${routine.length} routine item${routine.length === 1 ? '' : 's'} to approve`, url: a.role === 'employee' ? await makeLink(a.dal, a.profileId, 'approve_routine', base, null, now) : inbox, tap: a.role === 'employee' });
@@ -88,8 +114,8 @@ export async function digestFor(a: Actor, base: string, now = new Date()): Promi
 }
 
 const GREETING = 'Here is what is waiting for you. It is all in your Inbox too.';
-export function digestText(lines: Line[]): string {
-  return [GREETING, '', ...lines.map((l) => `- ${l.text}\n  ${l.tap ? 'One tap: ' : 'Open: '}${l.url}`), '', 'You get this once a day, only when something is waiting.'].join('\n');
+export function digestText(lines: Line[], week = ''): string {
+  return [lines.length ? GREETING : 'Here is your week.', '', ...lines.map((l) => `- ${l.text}\n  ${l.tap ? 'One tap: ' : 'Open: '}${l.url}`), '', ...(week ? [week, ''] : []), 'You get this once a day, only when something is waiting.'].join('\n');
 }
 
 const today = (d: Date) => d.toISOString().slice(0, 10);
@@ -103,9 +129,9 @@ export async function sendDigests(db: Queryable, tenantId: string, sender: Sende
     if (p.status !== 'active' || sentToday.has(`profile:${p.id}`)) continue;
     const [m] = await dal.find<{ role: 'admin' | 'employee' }>('memberships', { profile_id: p.id });
     const a = { dal, profileId: p.id, role: m?.role ?? 'employee', mfaEnabled: false, mfaVerified: false, sessionId: '' } as Actor;
-    const lines = await digestFor(a, base, now);
-    if (!lines.length) continue;
-    await sender.send({ to: p.email, subject: `${lines.length} thing${lines.length === 1 ? '' : 's'} waiting for you`, text: digestText(lines) });
+    const lines = await digestFor(a, base, now), week = await weeklyText(dal, now);
+    if (!lines.length && !week) continue;
+    await sender.send({ to: p.email, subject: lines.length ? `${lines.length} thing${lines.length === 1 ? '' : 's'} waiting for you` : 'Your week: what got done', text: digestText(lines, week) });
     await appendAudit(dal, { actor: 'system:digest', action: 'digest.sent', entity: `profile:${p.id}`, after: { items: lines.length } }); // the count, never the words
     n++;
   }

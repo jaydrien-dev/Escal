@@ -1016,7 +1016,7 @@ test('the Inbox loop is short: a count in the tab title and on the tab, one-line
     await appendAudit(s.o.actor.dal, { actor: 'agent:ops', action: 'mailbox.message_ingested', entity: 'x:1' });
     await appendAudit(s.o.actor.dal, { actor: 'agent:ops', action: 'mailbox.message_ingested', entity: 'x:2' });
     let page = (await s.go('/inbox')).text;
-    expect(page).toContain('All clear for today.');
+    expect(page).toMatch(/You(&#39;|')re done for today./);
     expect(page).toContain('2 emails read');
     expect(page).toContain('Getting started: 1 of 5 done');
     expect(page).toContain('href="/settings"'); // the mailbox is the next step

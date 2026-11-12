@@ -743,5 +743,15 @@
   "loops.stopped": "TODO-TRANSLATE: 已停止",
   "loops.turnBackOn": "TODO-TRANSLATE: 重新开启",
   "loops.none.research": "TODO-TRANSLATE: 只在被要求时工作。按设计没有常设检查。",
-  "loops.none.marketing": "TODO-TRANSLATE: 在连接社交媒体或广告服务之前没有常设检查。"
+  "loops.none.marketing": "TODO-TRANSLATE: 在连接社交媒体或广告服务之前没有常设检查。",
+  "inbox.handled": "TODO-TRANSLATE: 过去一天已处理 {n} 件事。",
+  "inbox.status.urgent": "TODO-TRANSLATE: {n} 件需要先处理。",
+  "inbox.status.calm": "TODO-TRANSLATE: 没有紧急事项。",
+  "away.title": "TODO-TRANSLATE: 我不在",
+  "away.intro": "TODO-TRANSLATE: 在我回来之前，把我的批准交给别人。到期自动结束。",
+  "away.who": "TODO-TRANSLATE: 交给",
+  "away.until": "TODO-TRANSLATE: 我回来的日期",
+  "away.set": "TODO-TRANSLATE: 保存",
+  "away.on": "TODO-TRANSLATE: 你的批准交给 {who}，直到 {when}。",
+  "away.end": "TODO-TRANSLATE: 我回来了"
 }

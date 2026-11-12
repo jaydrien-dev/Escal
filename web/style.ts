@@ -19,6 +19,8 @@ main{padding:var(--space-4);padding-bottom:calc(var(--space-8) + 4.5rem);max-wid
 .tabs a[aria-current=page]{color:var(--brand);border-top-color:var(--brand);font-weight:700}
 .badge{display:inline-block;margin:0 0 var(--space-4);padding:0 var(--space-2);border:0.0625rem solid var(--border-control);border-radius:var(--radius-sm);background:var(--surface-0);color:var(--ink);font-size:var(--label-size);line-height:var(--label-line);font-weight:var(--label-weight)}
 .muted{color:var(--muted)}
+.status{margin:0 0 var(--space-2);color:var(--muted);font-size:var(--label-size)}
+.status.hot{color:var(--token-warning-TODO);font-weight:700}
 .glance{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:0 0 var(--space-4)}
 .glance a,.glance span{flex:1 1 7rem;display:block;padding:var(--space-2) var(--space-4);background:var(--surface-0);border:0.0625rem solid var(--border-subtle);border-radius:var(--radius-lg);color:var(--muted);text-decoration:none;font-size:var(--label-size);line-height:var(--label-line)}
 .glance b{display:block;color:var(--ink);font-size:var(--heading-1-size);line-height:1.1;font-weight:700}

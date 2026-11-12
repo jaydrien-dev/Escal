@@ -777,7 +777,7 @@ CREATE TABLE digest_links (
   tenant_id uuid NOT NULL REFERENCES tenants(id),
   token_hash text NOT NULL,
   profile_id uuid NOT NULL,
-  action text NOT NULL CHECK (action IN ('approve_routine', 'task_candidate')),
+  action text NOT NULL CHECK (action IN ('approve_routine', 'approve_safe', 'task_candidate')),
   target_id uuid,
   expires_at timestamptz NOT NULL,
   used_at timestamptz,

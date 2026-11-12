@@ -116,7 +116,7 @@ function card(c: Ctx, d: CardData): string {
 
 export type Flash = { kind: string; id: string } | { error: string } | { ok: string };
 export interface AlertCard { id: string; agent: string; summary: string; reason: string; link: string | null; draft: string | null; lane: 'decide' | 'work' | 'notes'; urgent: boolean }
-export interface InboxExtras { memory: MemoryCard[]; offer: boolean; alerts?: AlertCard[]; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
+export interface InboxExtras { memory: MemoryCard[]; offer: boolean; alerts?: AlertCard[]; handled?: number; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
 
 const TIERS = ['money', 'commitments', 'identity', 'general'];
 function memoryCard(c: Ctx, m: MemoryCard): string {
@@ -197,7 +197,7 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
   c.waiting = waiting; // the tab title and the Inbox tab show the same number
   const next = extra.next ? `<article class="card"><header><span>${esc(t(c.lang, 'inbox.next', { done: extra.next.done, of: extra.next.of }))}</span></header><p class="summary">${esc(t(c.lang, `onb.${extra.next.step}`))}</p><p><a class="btn primary" href="${extra.next.at}">${esc(t(c.lang, 'inbox.next.go'))}</a></p></article>` : '';
   // Nothing waiting is a result, not an error: say so, and say what got done without the person.
-  const clear = `<article class="card clear"><p class="summary">${esc(t(c.lang, 'inbox.allClear'))}</p>`
+  const clear = `<article class="card clear"><p class="summary">${esc(t(c.lang, 'inbox.allClear'))}</p>${extra.handled ? `<p>${esc(t(c.lang, 'inbox.handled', { n: extra.handled }))}</p>` : ''}`
     + ((extra.away ?? []).length ? `<p class="muted">${esc(t(c.lang, 'inbox.away'))}</p><ul class="list">${extra.away!.map((x) => `<li>${esc(t(c.lang, x.key, { n: x.n }))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t(c.lang, 'inbox.empty'))}</p>`) + '</article>';
   // Three quiet lanes instead of one stack: decisions first, then questions and to-dos, then notes and tidy-ups. Same cards, same buttons; only the grouping changed.
   const alerts = extra.alerts ?? [];
@@ -222,6 +222,9 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
   const hot = items.some((i) => i.ap.status === 'escalated') || alerts.some((x) => x.urgent);
   const doneN = (extra.away ?? []).reduce((s, x) => s + x.n, 0);
   const tile = (id: string, n: number, key: string, warn = false) => n ? `<a href="#${id}"${warn ? ' class="hot"' : ''}><b>${n}</b>${esc(t(c.lang, key))}</a>` : '';
+  // One line that says whether anything is urgent: what was passed on, what is overdue, what a check marked urgent. Nothing else.
+  const urgentN = items.filter((i) => i.ap.status === 'escalated').length + alerts.filter((x) => x.urgent).length + (extra.tasks ?? []).filter((k) => k.overdue).length;
+  const statusLine = cards.length ? `<p class="status${urgentN ? ' hot' : ''}" role="status">${esc(t(c.lang, urgentN ? 'inbox.status.urgent' : 'inbox.status.calm', { n: urgentN }))}</p>` : '';
   const glance = cards.length ? `<nav class="glance" aria-label="${esc(t(c.lang, 'inbox.glance'))}">${tile('lane-decide', decide.length, 'inbox.glance.decide', hot)}${tile('lane-work', work.length, 'inbox.glance.work', (extra.tasks ?? []).some((k) => k.overdue))}${tile('lane-notes', notes.length, 'inbox.glance.notes')}${doneN ? `<span><b>${doneN}</b>${esc(t(c.lang, 'inbox.glance.done'))}</span>` : ''}</nav>` : '';
   const lane = (id: string, key: string, list: string[], lead = false) => list.length ? `<section class="lane${lead ? ' lead' : ''}" id="${id}" aria-labelledby="${id}-h"><h2 id="${id}-h">${esc(t(c.lang, key))}</h2>${list.join('')}</section>` : '';
   // "Go through one by one" keeps the laziness rule for people who prefer it: decide a card and the next one is there; "Not now" moves on without deciding.
@@ -233,7 +236,7 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
       + `<p class="actions"><a class="btn" href="/inbox?at=${at + 1}">${esc(t(c.lang, 'inbox.notNow'))}</a><a href="/inbox?all=1">${esc(t(c.lang, 'inbox.showEvery', { n: cards.length }))}</a></p>`
     : lane('lane-decide', 'inbox.lane.decide', decide, true) + lane('lane-work', 'inbox.lane.work', work) + lane('lane-notes', 'inbox.lane.notes', notes)
       + (cards.length > 1 && !(flash && 'error' in flash) ? `<p><a href="/inbox?one=1">${esc(t(c.lang, 'inbox.oneByOne'))}</a></p>` : '');
-  return page(c, t(c.lang, 'inbox.title'), `<div data-live-zone="inbox" data-live-topics="inbox,chat"><h1>${esc(t(c.lang, 'inbox.title'))}</h1>${banner}${glance}${extra.ownerHtml ? extra.ownerHtml(c) : ''}${next}${list}</div><script>${PUSH_SCRIPT}</script>`, 'inbox');
+  return page(c, t(c.lang, 'inbox.title'), `<div data-live-zone="inbox" data-live-topics="inbox,chat"><h1>${esc(t(c.lang, 'inbox.title'))}</h1>${banner}${statusLine}${glance}${extra.ownerHtml ? extra.ownerHtml(c) : ''}${next}${list}</div><script>${PUSH_SCRIPT}</script>`, 'inbox');
 }
 
 export interface TrailEntry { action: string; actor: string; at: Date | string; after: Record<string, unknown> | null }

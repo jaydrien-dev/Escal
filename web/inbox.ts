@@ -67,3 +67,9 @@ export function confidenceBand(score: number | 'pending'): 'high' | 'low' | 'pen
   const th = JEV_CONFIG.confidenceThreshold;
   return score === 'pending' || th === null ? 'pending' : score >= th ? 'high' : 'low';
 }
+
+// What got handled since a moment, counted from what the platform recorded (team level, never per person): decisions, alerts closed, stage moves, messages sent.
+const HANDLED = ['approval.approved', 'approval.rejected', 'approval.edited', 'memory.approved', 'memory.rejected', 'loop.alert_done', 'loop.alert_dismissed', 'client.stage_changed', 'client.message_sent'];
+export async function handledSince(dal: TenantDal, since: Date): Promise<number> {
+  return Object.values(await dal.countActions(HANDLED, since)).reduce((s, n) => s + n, 0);
+}

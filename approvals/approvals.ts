@@ -146,7 +146,7 @@ async function delegatedFrom(a: Actor, ap: ApprovalRow, now: Date): Promise<stri
     if (d.revoked_at || new Date(d.expires_at) <= now) continue;
     const [p] = await a.dal.find<{ status: string }>('profiles', { id: d.delegator_id });
     const [m] = await a.dal.find<{ role: Role }>('memberships', { profile_id: d.delegator_id });
-    if (p?.status === 'active' && m && (await mayDecide(a.dal, d.delegator_id, m.role, ap))) return d.id;
+    if (p?.status === 'active' && m && ((await mayDecide(a.dal, d.delegator_id, m.role, ap)) || (ap.kind === 'change' && (await handlesClientQuote(a.dal, d.delegator_id, ap))))) return d.id;
   }
   return undefined;
 }

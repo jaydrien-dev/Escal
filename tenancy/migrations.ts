@@ -392,6 +392,11 @@ CREATE INDEX IF NOT EXISTS loop_runs_by_loop ON loop_runs (tenant_id, loop, seq)
     name: 'a recorded plan on every helper job, 12 Nov 2026',
     sql: `ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS plan jsonb NOT NULL DEFAULT '[]';`,
   },
+  {
+    name: 'one-tap link for routine changes, 13 Nov 2026',
+    sql: `ALTER TABLE digest_links DROP CONSTRAINT IF EXISTS digest_links_action_check;
+ALTER TABLE digest_links ADD CONSTRAINT digest_links_action_check CHECK (action IN ('approve_routine', 'approve_safe', 'task_candidate'));`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

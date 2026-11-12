@@ -35,7 +35,7 @@ import { answerStep } from '../workflows/evidence.ts';
 import { answerByHand, answerShadow } from '../workflows/shadow.ts';
 import { answerCandidate, completeTask, overrideTask } from '../workflows/tasks.ts';
 import { requestWorkflowActivation, rollback, setDryRun, viewVersion } from '../workflows/engine.ts';
-import { approve } from '../approvals/approvals.ts';
+import { approve, delegate, revokeDelegation } from '../approvals/approvals.ts';
 import { dailyLimit, setDailyLimit } from '../workflows/usage.ts';
 import { buildDigest, digestText } from '../workflows/evidence.ts';
 import { t } from './i18n.ts';
@@ -49,7 +49,7 @@ const MAX_UPLOAD = 10_000_000;
 export interface Route { a: Actor; c: Ctx; url: URL; post: boolean; req: IncomingMessage; form: () => Promise<URLSearchParams>; deps: ChatDeps; storage: Storage }
 export type Reply = { status: number; html: string } | { to: string };
 
-const OK_KEYS = ['loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
+const OK_KEYS = ['away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
 const pausable = (k: string): k is Pausable => (AGENTS as readonly string[]).includes(k);
 const agentKey = (k: string) => k;
 const done = (path: string, key: string, agent?: string): Reply => ({ to: `${path}?ok=${key}${agent ? `&agent=${agent}` : ''}` });
@@ -158,6 +158,14 @@ async function memoryView(a: Actor, url: URL): Promise<MemoryView> {
   return { admin, filter, conflicts, items: items.slice(0, MEMORY_PAGE).map(itemView), more: Math.max(0, items.length - MEMORY_PAGE), archived, tidyDays: await tidyAfterDays(a), memoryAccess: access, privacy };
 }
 
+// "I'm away": who my approvals go to, and until when (an ordinary delegation, so it ends by itself and can be ended early).
+async function awayView(a: Actor): Promise<NonNullable<SettingsView['away']>> {
+  const now = new Date();
+  const people = (await a.dal.find<{ id: string; name: string; status: string }>('profiles')).filter((p) => p.id !== a.profileId && p.status === 'active');
+  const live = (await a.dal.find<{ delegate_id: string; expires_at: Date | string; revoked_at: Date | null }>('delegations', { delegator_id: a.profileId })).find((d) => !d.revoked_at && new Date(d.expires_at) > now);
+  return { people: people.map((p) => ({ id: p.id, name: p.name })), current: live ? { who: people.find((p) => p.id === live.delegate_id)?.name ?? '', until: live.expires_at } : null };
+}
+
 async function settingsView(a: Actor, mfaSecret?: string, choosing?: { id: string; folders: string[] }, picking?: SettingsView['picking']): Promise<SettingsView> {
   const org = await getOrganisation(a);
   const s = (org?.settings ?? {}) as { memory_approval?: MemoryAccess; margin_threshold?: number | null; price_move_threshold?: number | null };
@@ -168,6 +176,7 @@ async function settingsView(a: Actor, mfaSecret?: string, choosing?: { id: strin
     memoryAccess: s.memory_approval ?? 'any_employee', margin: s.margin_threshold ?? null, priceMove: s.price_move_threshold ?? null,
     languages: (org?.languages as string[] | undefined) ?? ['en'], dailyLimit: await dailyLimit(a.dal), stages: await stageList(a), paymentsNeedCheck: await paymentsNeedCheck(a), sendingOn: await sendingOn(a),
     connections: await listConnections(a.dal),
+    away: await awayView(a),
     flags: await Promise.all(FLAGS.map(async (flag) => ({ flag, enabled: await isEnabled(a.dal, flag) }))), at: new Date(),
     onboarding: await onboardingSteps(a),
     mailboxes: await listMailboxes(a.dal), choosing, workplace: await listWorkplace(a.dal), picking,
@@ -355,6 +364,13 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     if (p === '/settings/offer/accept') { await acceptRoleOffer(a); return { to: '/inbox?ok=members.offerAccepted' }; }
     if (p === '/settings/stages') { await setStages(a, ((await r.form()).get('stages') ?? '').split(/\r?\n/)); return done('/settings', 'settings.saved'); }
     if (p === '/settings/sending') { await setSending(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/away') {
+      const f = await r.form(), until = new Date(`${f.get('until') ?? ''}T23:59:59`);
+      if (Number.isNaN(until.getTime())) throw new AccountError('Pick the day you are back.');
+      await delegate(a, f.get('to') ?? '', until);
+      return done('/settings', 'away.set');
+    }
+    if (p === '/settings/away/end') { for (const d of await a.dal.find<{ id: string; revoked_at: Date | null }>('delegations', { delegator_id: a.profileId })) if (!d.revoked_at) await revokeDelegation(a, d.id); return done('/settings', 'away.ended'); }
     if (p === '/settings/payments') { await setPaymentsNeedCheck(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/limit') { await setDailyLimit(a, Number((await r.form()).get('limit'))); return done('/settings', 'settings.saved'); }
     if (p === '/settings/openweb') { await setOpenWeb(a, (await r.form()).get('on') === 'yes'); return done('/settings', 'settings.saved'); }
