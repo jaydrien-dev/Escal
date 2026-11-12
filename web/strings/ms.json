@@ -774,5 +774,10 @@
   "import.paste": "TODO-TRANSLATE: Tampal di sini",
   "import.headings": "TODO-TRANSLATE: Baris pertama = tajuk. Pelanggan: name, email. Harga: supplier, item, price, currency (pilihan: unit, valid_from, valid_to).",
   "import.go": "TODO-TRANSLATE: Semak",
-  "import.ready": "TODO-TRANSLATE: Senarai anda sedia sebagai kad dalam Peti Masuk. Tiada apa ditambah sehingga anda meluluskannya."
+  "import.ready": "TODO-TRANSLATE: Senarai anda sedia sebagai kad dalam Peti Masuk. Tiada apa ditambah sehingga anda meluluskannya.",
+  "inbox.found.title": "TODO-TRANSLATE: Inilah yang saya temui dalam e-mel anda",
+  "inbox.found.line": "TODO-TRANSLATE: {mail} e-mel dibaca, {clients} pelanggan dibuka, {prices} senarai harga menunggu anda.",
+  "inbox.found.start": "TODO-TRANSLATE: Mulakan dengan kad pertama di bawah.",
+  "inbox.myday": "TODO-TRANSLATE: Hari saya",
+  "inbox.keys": "TODO-TRANSLATE: Petua: tekan J dan K untuk bergerak antara kad."
 }

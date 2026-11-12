@@ -63,6 +63,7 @@ export const PUSH_SCRIPT = `(()=>{
 if(!window.EventSource||!window.fetch||!window.DOMParser)return;
 const zones=()=>[...document.querySelectorAll('[data-live-zone]')];
 if(!zones().length)return;
+document.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;const t=e.target;if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable))return;const d=e.key==='j'?1:e.key==='k'?-1:0;if(!d)return;const cards=[...document.querySelectorAll('[data-live-zone="inbox"] article.card')];if(!cards.length)return;const i=cards.indexOf(document.activeElement&&document.activeElement.closest('article.card'));const n=cards[Math.max(0,Math.min(cards.length-1,i+d))];const b=n.querySelector('button.primary,button,a');if(b){b.focus();n.scrollIntoView({block:'nearest'})}});
 const topicsOf=z=>(z.dataset.liveTopics||z.dataset.liveZone).split(',');
 const dirty=z=>{const a=document.activeElement;return !!(a&&z.contains(a)&&(a.tagName==='TEXTAREA'||(a.tagName==='INPUT'&&!['hidden','file','checkbox','radio','submit'].includes(a.type)))&&a.value)||!!z.querySelector('input[type=checkbox]:checked,details.keep[open]')};
 const scroller=()=>document.querySelector('.chat-scroll');

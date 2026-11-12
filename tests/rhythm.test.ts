@@ -125,3 +125,51 @@ test('Friday: the email carries the week in a line (counts only), even when noth
     expect(r.sent[0].text).not.toMatch(/Escal/i); // the product name is not cleared for outside text
   } finally { s.server.close(); }
 });
+
+// --- the first look, "my day", and the keyboard -----------------------------------------------------------------------------------------------------------
+
+import { appendAudit } from '../audit/audit.ts';
+import { foundSoFar } from '../web/inbox.ts';
+import { PUSH_SCRIPT } from '../web/live.ts';
+
+test('in the first days of mail an admin sees what has already been done for them; it stops once mail is older, and only admins see it', async () => {
+  const s = await boot();
+  try {
+    expect((await s.go('/inbox')).text).not.toContain('Here is what I found');
+    for (let i = 0; i < 3; i++) await appendAudit(s.o.actor.dal, { actor: 'system:mailbox', action: 'mailbox.message_ingested', entity: `mail:${i}`, after: {} });
+    await appendAudit(s.o.actor.dal, { actor: 'system:mailbox', action: 'client.opened_from_email', entity: `counterparty:${randomUUID()}`, after: {} });
+    const wf = await createWorkflow(s.o.actor, 'Price book agent');
+    await createApproval(s.o.actor.dal, { workflowId: wf, step: 'price_book_update', stepType: 'update_record', createdBy: 'agent:admin', proposal: proposal('Add 2 prices from "x" to the price book?') });
+    const page = (await s.go('/inbox')).text;
+    expect(page).toContain('Here is what I found in your mail');
+    expect(page).toContain('3 emails read, 1 clients opened, 1 price lists waiting for you.');
+    expect(page).toContain('Start with the first card below.');
+    expect(await foundSoFar(s.o.actor.dal, new Date(Date.now() + 10 * 86_400_000))).toBeNull(); // ten days on, the mail is no longer new
+    const e = await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
+    void e;
+    const mine = s.session();
+    await mine('/login', { email: 'e@x.test', password: PW });
+    expect((await mine('/inbox')).text).not.toContain('Here is what I found');
+  } finally { s.server.close(); }
+});
+
+test('an employee\'s Inbox is called My day, an admin\'s stays Inbox; with several cards there is a tip about J and K', async () => {
+  const s = await boot();
+  try {
+    await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
+    const mine = s.session();
+    await mine('/login', { email: 'e@x.test', password: PW });
+    expect((await mine('/inbox')).text).toContain('<h1>My day</h1>');
+    expect((await s.go('/inbox')).text).toContain('<h1>Inbox</h1>');
+    const wf = await createWorkflow(s.o.actor, 'Check');
+    for (const n of [1, 2]) await createApproval(s.o.actor.dal, { workflowId: wf, step: `s${n}`, stepType: 'compare', createdBy: 'agent:sales', proposal: proposal(`Change ${n}.`, { confidence: { score: 0.5, reason: 'r' } }) });
+    expect((await s.go('/inbox')).text).toContain('press J and K to move between cards');
+  } finally { s.server.close(); }
+});
+
+test('J and K only move between cards: the script never clicks, submits or types, and ignores keys typed in a box', () => {
+  const part = PUSH_SCRIPT.slice(PUSH_SCRIPT.indexOf("addEventListener('keydown'"), PUSH_SCRIPT.indexOf('const topicsOf'));
+  expect(part).toContain("e.key==='j'");
+  expect(part).toContain('INPUT|TEXTAREA|SELECT');
+  expect(part).not.toMatch(/click\(|submit\(|requestSubmit|\.value\s*=/);
+});

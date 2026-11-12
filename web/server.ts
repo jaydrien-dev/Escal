@@ -38,7 +38,7 @@ import { startFileSync } from '../integrations/files.ts';
 import { WORKPLACE_SYNC_SECONDS } from '../config/asks.ts';
 import { pendingRouter } from '../ingestion/pipeline.ts';
 import { exportAll } from '../tenancy/export.ts';
-import { awayLines, bulkSafe, handledSince, nextStep } from './inbox.ts';
+import { awayLines, bulkSafe, foundSoFar, handledSince, nextStep } from './inbox.ts';
 import { onboardingSteps } from '../accounts/onboarding.ts';
 import { colour } from './tokens.ts';
 import { auditPage, errorPage, inboxPage, joinPage, linkDonePage, linkPage, loginPage, sourcePage, type CardData, type Ctx, type Flash, type TrailEntry } from './pages.ts';
@@ -107,7 +107,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
   }
 
   const extras = async (a: Actor) => {
-    const x = { memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), handled: await handledSince(a.dal, new Date(Date.now() - 86_400_000)), tasks: await taskInbox(a), alerts: (await alertsFor(a)).map((x) => ({ id: x.id, agent: x.agent, summary: x.summary, reason: x.reason, link: x.link, draft: x.draft, lane: x.lane, urgent: x.urgent })), admin: a.role === 'admin' };
+    const x = { memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), handled: await handledSince(a.dal, new Date(Date.now() - 86_400_000)), found: a.role === 'admin' ? await foundSoFar(a.dal) : null, tasks: await taskInbox(a), alerts: (await alertsFor(a)).map((x) => ({ id: x.id, agent: x.agent, summary: x.summary, reason: x.reason, link: x.link, draft: x.draft, lane: x.lane, urgent: x.urgent })), admin: a.role === 'admin' };
     // The closing lines and the next getting-started step are only worked out when they can show (an empty Inbox, an admin who is not set up yet).
     const ov = await ownerView(a);
     const bv = await briefView(a);

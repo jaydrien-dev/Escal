@@ -68,6 +68,16 @@ export function confidenceBand(score: number | 'pending'): 'high' | 'low' | 'pen
   return score === 'pending' || th === null ? 'pending' : score >= th ? 'high' : 'low';
 }
 
+// The first days after mail starts arriving: what the platform has already done, so a new admin sees the point of it at once. Counted from records.
+export async function foundSoFar(dal: TenantDal, now = new Date()): Promise<{ mail: number; clients: number; prices: number } | null> {
+  const DAY = 86_400_000, key = 'mailbox.message_ingested';
+  const recent = (await dal.countActions([key], new Date(now.getTime() - 3 * DAY)))[key] ?? 0, month = (await dal.countActions([key], new Date(now.getTime() - 30 * DAY)))[key] ?? 0;
+  if (!recent || month !== recent) return null; // only while mail is new: none older than three days
+  const clients = (await dal.countActions(['client.opened_from_email'], new Date(now.getTime() - 3 * DAY)))['client.opened_from_email'] ?? 0;
+  const prices = (await dal.find<{ status: string }>('approvals', { step: 'price_book_update' })).filter((x) => x.status === 'pending').length;
+  return { mail: recent, clients, prices };
+}
+
 // What got handled since a moment, counted from what the platform recorded (team level, never per person): decisions, alerts closed, stage moves, messages sent.
 const HANDLED = ['approval.approved', 'approval.rejected', 'approval.edited', 'memory.approved', 'memory.rejected', 'loop.alert_done', 'loop.alert_dismissed', 'client.stage_changed', 'client.message_sent'];
 export async function handledSince(dal: TenantDal, since: Date): Promise<number> {

@@ -774,5 +774,10 @@
   "import.paste": "Paste here",
   "import.headings": "First row = headings. Clients: name, email. Prices: supplier, item, price, currency (and optionally unit, valid_from, valid_to).",
   "import.go": "Check it",
-  "import.ready": "Your list is ready as a card in the Inbox. Nothing is added until you approve it."
+  "import.ready": "Your list is ready as a card in the Inbox. Nothing is added until you approve it.",
+  "inbox.found.title": "Here is what I found in your mail",
+  "inbox.found.line": "{mail} emails read, {clients} clients opened, {prices} price lists waiting for you.",
+  "inbox.found.start": "Start with the first card below.",
+  "inbox.myday": "My day",
+  "inbox.keys": "Tip: press J and K to move between cards."
 }

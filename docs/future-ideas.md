@@ -78,3 +78,15 @@ Mail over IMAP, OneDrive and SharePoint files, and Calendar for Microsoft accoun
 - Drafted nudges for unpaid orders and open supplier questions (the quote chaser already does this for quiet quotes).
 - Reading attachments (invoices, delivery notes) and matching them to orders, with every value cited.
 Each would be a check in `agents/standing.ts` with `usesModel: true`: off until an admin turns it on, under the daily ceiling, recorded before it starts.
+
+## Waiting on something outside the code (13 Nov 2026, product-habits round)
+| Idea | What it needs |
+|---|---|
+| Push notifications to the phone | A push service and its keys; the app is installable already (manifest and icon), and the email digest covers it meanwhile |
+| A forwarding address ("forward any email and it becomes work") | An inbound mail domain and a receiving service; today, forward to the connected mailbox and the Inbox clerk reads it |
+| Photo of an invoice, voice note | Attaching a photo works through the chat (image reading); voice needs a speech-to-text key (the button appears once one is set) |
+| Offline approvals queue | A service worker design that never caches private pages; not started |
+| "Minutes saved" in the weekly line | A founder number for what one handled item is worth; the line counts things handled until then |
+| Undo for price-book updates | Prices are never deleted; an undo would end the new ones and restore the old dates; not started |
+| Admins' one-tap from the email | By design admins sign in (two-step); a "stay signed in on this device" choice would need the founder's call on session rules |
+| WhatsApp | On hold (Twilio chosen) |

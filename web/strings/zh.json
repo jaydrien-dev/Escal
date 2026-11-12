@@ -774,5 +774,10 @@
   "import.paste": "TODO-TRANSLATE: 粘贴到这里",
   "import.headings": "TODO-TRANSLATE: 第一行为标题。客户：name, email。价格：supplier, item, price, currency（可选：unit, valid_from, valid_to）。",
   "import.go": "TODO-TRANSLATE: 检查",
-  "import.ready": "TODO-TRANSLATE: 你的名单已作为一张卡放进收件箱。批准之前不会添加任何内容。"
+  "import.ready": "TODO-TRANSLATE: 你的名单已作为一张卡放进收件箱。批准之前不会添加任何内容。",
+  "inbox.found.title": "TODO-TRANSLATE: 这是我在你邮件里发现的",
+  "inbox.found.line": "TODO-TRANSLATE: 已读取 {mail} 封邮件，开启 {clients} 位客户，{prices} 份价格单等你处理。",
+  "inbox.found.start": "TODO-TRANSLATE: 从下面第一张卡开始。",
+  "inbox.myday": "TODO-TRANSLATE: 我的一天",
+  "inbox.keys": "TODO-TRANSLATE: 小提示：按 J 和 K 在卡片之间移动。"
 }

@@ -116,7 +116,7 @@ function card(c: Ctx, d: CardData): string {
 
 export type Flash = { kind: string; id: string } | { error: string } | { ok: string };
 export interface AlertCard { id: string; agent: string; summary: string; reason: string; link: string | null; draft: string | null; lane: 'decide' | 'work' | 'notes'; urgent: boolean }
-export interface InboxExtras { memory: MemoryCard[]; offer: boolean; alerts?: AlertCard[]; handled?: number; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
+export interface InboxExtras { memory: MemoryCard[]; offer: boolean; alerts?: AlertCard[]; handled?: number; found?: { mail: number; clients: number; prices: number } | null; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
 
 const TIERS = ['money', 'commitments', 'identity', 'general'];
 function memoryCard(c: Ctx, m: MemoryCard): string {
@@ -219,6 +219,7 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
     ...alerts.filter((x) => x.lane === 'notes').map((x) => alertCard(c, x)),
   ];
   const cards = [...decide, ...work, ...notes];
+  const found = extra.found && extra.admin ? `<article class="card"><p class="summary">${esc(t(c.lang, 'inbox.found.title'))}</p><p>${esc(t(c.lang, 'inbox.found.line', { mail: extra.found.mail, clients: extra.found.clients, prices: extra.found.prices }))}</p>${cards.length ? `<p class="muted">${esc(t(c.lang, 'inbox.found.start'))}</p>` : ''}</article>` : '';
   // The overview: one tile per lane (tap to jump), a warm number when something is overdue or was passed on, and what got done without anyone.
   const hot = items.some((i) => i.ap.status === 'escalated') || alerts.some((x) => x.urgent);
   const doneN = (extra.away ?? []).reduce((s, x) => s + x.n, 0);
@@ -237,7 +238,7 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
       + `<p class="actions"><a class="btn" href="/inbox?at=${at + 1}">${esc(t(c.lang, 'inbox.notNow'))}</a><a href="/inbox?all=1">${esc(t(c.lang, 'inbox.showEvery', { n: cards.length }))}</a></p>`
     : lane('lane-decide', 'inbox.lane.decide', decide, true) + lane('lane-work', 'inbox.lane.work', work) + lane('lane-notes', 'inbox.lane.notes', notes)
       + (cards.length > 1 && !(flash && 'error' in flash) ? `<p><a href="/inbox?one=1">${esc(t(c.lang, 'inbox.oneByOne'))}</a></p>` : '');
-  return page(c, t(c.lang, 'inbox.title'), `<div data-live-zone="inbox" data-live-topics="inbox,chat"><h1>${esc(t(c.lang, 'inbox.title'))}</h1>${banner}${statusLine}${glance}${extra.ownerHtml ? extra.ownerHtml(c) : ''}${next}${list}</div><script>${PUSH_SCRIPT}</script>`, 'inbox');
+  return page(c, t(c.lang, 'inbox.title'), `<div data-live-zone="inbox" data-live-topics="inbox,chat"><h1>${esc(t(c.lang, extra.admin ? 'inbox.title' : 'inbox.myday'))}</h1>${banner}${statusLine}${glance}${extra.ownerHtml ? extra.ownerHtml(c) : ''}${found}${next}${list}${cards.length > 1 ? `<p class="muted keys">${esc(t(c.lang, 'inbox.keys'))}</p>` : ''}</div><script>${PUSH_SCRIPT}</script>`, 'inbox');
 }
 
 export interface TrailEntry { action: string; actor: string; at: Date | string; after: Record<string, unknown> | null }
