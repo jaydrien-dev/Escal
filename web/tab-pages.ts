@@ -133,7 +133,7 @@ export interface WorkflowView {
 }
 export interface TeamLine { agent: string; goal: string; status: string; turns: number; calls: number; child: boolean }
 export interface BusinessView {
-  admin: boolean; nodes: NodeView[]; agents: { key: string; paused: boolean }[]; workflows: WorkflowView[]; team: TeamLine[]; loops?: { id: string; title: string; agent: string; usesModel: boolean; on: boolean }[];
+  admin: boolean; nodes: NodeView[]; agents: { key: string; paused: boolean }[]; workflows: WorkflowView[]; team: TeamLine[]; loops?: { id: string; title: string; agent: string; goal: string; reads: string[]; usesModel: boolean; on: boolean; stopped: boolean; dismissed: number; last: { status: string; at: Date | string } | null }[];
 }
 
 const itemRow = (c: Ctx, i: ItemView) => `<li><strong>${esc(i.label)}</strong>${i.value ? `: ${esc(i.value)}` : ''}<br><span class="tag">${esc(t(c.lang, `trust.${i.trust}`))}</span>`
@@ -170,8 +170,12 @@ export function businessPage(c: Ctx, v: BusinessView, ops: OpsView, n?: Notice):
       + `<details><summary>${esc(t(c.lang, 'diagram.typeIt'))}</summary><form method="post" action="/business/setup">${field(c, 'diagram.prompt', '<textarea name="prompt" required></textarea>')}<button>${esc(t(c.lang, 'diagram.make'))}</button></form></details>`;
   const agents = v.agents.map((x) => `<li><strong>${esc(agentName(c, x.key))}</strong> <span class="tag${x.paused ? ' paused' : ' on'}">${esc(t(c.lang, x.paused ? 'agents.paused' : 'agents.running'))}</span> `
     + (v.admin ? btn(c, x.paused ? 'agents.resume' : 'agents.pause', `/business/agents/${x.key}/${x.paused ? 'resume' : 'pause'}`, x.paused ? 'primary' : '') : '') + '</li>').join('');
-  const loopsHtml = (v.loops ?? []).length ? `<h3>${esc(t(c.lang, 'loops.title'))}</h3><p class="muted">${esc(t(c.lang, 'loops.note'))}</p><ul class="list">${v.loops!.map((x) => `<li><strong>${esc(x.title)}</strong> <span class="muted">${esc(agentName(c, x.agent))}${x.usesModel ? ` · ${esc(t(c.lang, 'loops.usesModel'))}` : ''}</span> <span class="tag${x.on ? ' on' : ''}">${esc(t(c.lang, x.on ? 'loops.on' : 'loops.off'))}</span> `
-    + (v.admin ? btn(c, x.on ? 'loops.turnOff' : 'loops.turnOn', `/business/loops/${x.id}/${x.on ? 'off' : 'on'}`, x.on ? '' : 'primary') : '') + '</li>').join('')}</ul>` : '';
+  // What each helper does on its own, what it can read, and what it can never do. Plain words; nothing here is a switch for sending or approving, because there is none.
+  const loopLine = (x: NonNullable<BusinessView['loops']>[number]) => `<li><strong>${esc(x.title)}</strong> <span class="tag${x.stopped ? ' paused' : x.on ? ' on' : ''}">${esc(t(c.lang, x.stopped ? 'loops.stopped' : x.on ? 'loops.on' : 'loops.off'))}</span>`
+    + `<br><span class="muted">${esc(x.goal)} ${esc(t(c.lang, 'loops.reads', { what: x.reads.join(', ') || '-' }))}${x.usesModel ? ` · ${esc(t(c.lang, 'loops.usesModel'))}` : ''}${x.dismissed ? ` · ${esc(t(c.lang, 'loops.dismissed', { n: x.dismissed }))}` : ''}${x.last ? ` · ${esc(t(c.lang, 'loops.last', { status: t(c.lang, `loops.run.${x.last.status}`), when: when(c, x.last.at) }))}` : ''}</span> `
+    + (v.admin ? btn(c, x.stopped ? 'loops.turnBackOn' : x.on ? 'loops.turnOff' : 'loops.turnOn', `/business/loops/${x.id}/${x.on && !x.stopped ? 'off' : 'on'}`, x.on && !x.stopped ? '' : 'primary') : '') + '</li>';
+  const loopsHtml = v.loops ? `<h3>${esc(t(c.lang, 'loops.title'))}</h3><p class="muted">${esc(t(c.lang, 'loops.note'))}</p><p class="muted">${esc(t(c.lang, 'loops.cannot'))}</p>`
+    + AGENT_KEYS.map((k) => { const mine = v.loops!.filter((x) => x.agent === k); return mine.length ? `<h3>${esc(agentName(c, k))}</h3><ul class="list">${mine.map(loopLine).join('')}</ul>` : ['research', 'marketing'].includes(k) ? `<h3>${esc(agentName(c, k))}</h3><p class="muted">${esc(t(c.lang, `loops.none.${k}`))}</p>` : ''; }).join('') : '';
   // The running rules come first and are open. The rest is one tap away, folded, so the page stays calm.
   const fold = (key: string, body: string) => `<details class="fold"><summary>${esc(t(c.lang, key))}</summary>${body}</details>`;
   return page(c, t(c.lang, 'tab.business'), `<h1>${esc(t(c.lang, 'tab.business'))}</h1>${banner(n)}`

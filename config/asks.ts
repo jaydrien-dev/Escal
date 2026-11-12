@@ -111,3 +111,11 @@ export const SIGN_IN_PROVIDERS: readonly string[] = ['google'];
 // The helpers' recurring checks (12 Nov 2026). At most this many new alerts from one check in one pass (a broken check cannot flood the Inbox), and how long "remind me" hides one. Placeholders.
 export const MAX_NEW_ALERTS_PER_RUN = 10;
 export const SNOOZE_DAYS = 3;
+// A check that fails this many times in a row stops and asks a person (Loop Engineering rule 4: nothing is tried a third time). Placeholder.
+export const STOP_AFTER_FAILURES = 2;
+// Standing checks of the helpers (12 Nov 2026), all placeholders to tune with real use: business days with no reply to a client's email before it is flagged,
+// business days a live client may sit with no message at all, days before a price ends that it is flagged, and how far back a failed helper job is flagged.
+export const UNANSWERED_AFTER_BUSINESS_DAYS = 2;
+export const QUIET_CLIENT_BUSINESS_DAYS = 5;
+export const PRICE_ENDS_WITHIN_DAYS = 7;
+export const FAILED_JOB_FLAG_DAYS = 3;

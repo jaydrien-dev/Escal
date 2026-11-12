@@ -15,9 +15,12 @@ export const DEFAULT_STAGES = ['Received', 'Quoted', 'Waiting', 'Confirmed', 'Pr
 const MAX_STAGES = 12;
 const fail = (m: string): never => { throw new AccountError(m); };
 
-export async function stageList(a: Actor): Promise<string[]> {
-  const s = (await getOrganisation(a))?.settings as { stages?: unknown } | null | undefined;
+export const stagesFrom = (settings: unknown): string[] => {
+  const s = settings as { stages?: unknown } | null | undefined;
   return Array.isArray(s?.stages) && s.stages.length && s.stages.every((x) => typeof x === 'string') ? s.stages as string[] : DEFAULT_STAGES;
+};
+export async function stageList(a: Actor): Promise<string[]> {
+  return stagesFrom((await getOrganisation(a))?.settings);
 }
 
 export async function setStages(a: Actor, names: string[]): Promise<void> {

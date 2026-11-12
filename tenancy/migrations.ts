@@ -365,6 +365,29 @@ GRANT UPDATE (status, snooze_until, resolved_at, resolved_by) ON loop_alerts TO 
 CREATE INDEX IF NOT EXISTS loop_alerts_by_loop ON loop_alerts (tenant_id, loop, key);
 `,
   },
+  {
+    name: 'plan and state of each pass of a recurring check, and a not-useful mute, 12 Nov 2026',
+    sql: `
+ALTER TABLE loop_alerts DROP CONSTRAINT IF EXISTS loop_alerts_status_check;
+ALTER TABLE loop_alerts ADD CONSTRAINT loop_alerts_status_check CHECK (status IN ('open', 'done', 'dismissed'));
+CREATE TABLE IF NOT EXISTS loop_runs (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  seq bigint GENERATED ALWAYS AS IDENTITY,
+  loop text NOT NULL,
+  status text NOT NULL CHECK (status IN ('running', 'done', 'failed', 'stopped', 'reset')),
+  steps jsonb NOT NULL DEFAULT '[]',
+  found integer NOT NULL DEFAULT 0,
+  raised integer NOT NULL DEFAULT 0,
+  error text,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  ended_at timestamptz
+);
+GRANT SELECT, INSERT ON loop_runs TO escal_app;
+GRANT UPDATE (status, steps, found, raised, error, ended_at) ON loop_runs TO escal_app;
+CREATE INDEX IF NOT EXISTS loop_runs_by_loop ON loop_runs (tenant_id, loop, seq);
+`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

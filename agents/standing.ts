@@ -1,0 +1,129 @@
+import { FAILED_JOB_FLAG_DAYS, PRICE_ENDS_WITHIN_DAYS, QUIET_CLIENT_BUSINESS_DAYS, UNANSWERED_AFTER_BUSINESS_DAYS } from '../config/asks.ts';
+import { businessDaysBetween } from '../chat/followup.ts';
+import { LOST, stagesFrom } from '../chat/clients.ts';
+import type { Agent } from './capabilities.ts';
+import { registerLoop, type Finding, type Loop, type Scope } from './loops.ts';
+
+// What each helper does on its own (founder, 12 Nov 2026). Every one of these only LOOKS at records through the read-only toolbox the loop declared and
+// puts an alert in the Inbox for a person (see agents/loops.ts for the control cycle). None of them uses the model, sends anything, approves anything or
+// changes a record. The thresholds are placeholders in config/asks.ts.
+
+// Helpers with no standing work say why, so the Settings page is honest about it.
+export const NO_STANDING_WORK: Partial<Record<Agent, string>> = {
+  research: 'Works only when asked. It has no standing watcher by design (spec D24).',
+  marketing: 'Has no standing work until a social media or advertising service is connected.',
+};
+
+interface Client { id: string; name: string; stage: string | null; type: string }
+interface Thread { id: string; client_id: string | null }
+interface Msg { id: string; thread_id: string; role: string; author: string | null; content: string; seq: string | number; created_at: Date | string }
+const day = (v: unknown) => (v ? new Date(v as string).toISOString().slice(0, 10) : '');
+
+// Clients still in play: not at the last stage, not Lost.
+async function liveClients(s: Scope): Promise<Client[]> {
+  const stages = stagesFrom(((await s.read<{ settings: unknown }>('organisations'))[0])?.settings), last = stages[stages.length - 1];
+  return (await s.read<Client>('counterparties', { type: 'client' })).filter((c) => (c.stage ?? stages[0]) !== last && c.stage !== LOST);
+}
+async function lastMessage(s: Scope, threadId: string): Promise<Msg | undefined> {
+  return (await s.read<Msg>('chat_messages', { thread_id: threadId })).sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
+}
+const isClientMail = (m: Msg) => m.role === 'user' && m.author === null && m.content.startsWith('New email from');
+
+const unansweredMail: Loop = {
+  id: 'unanswered_mail', agent: 'sales', title: 'Client emails nobody has answered', goal: 'No client is left waiting for an answer.',
+  reads: ['counterparties', 'chat_threads', 'chat_messages', 'organisations'], everyMinutes: 60, usesModel: false,
+  async look(s) {
+    const out: Finding[] = [];
+    const clients = new Map((await liveClients(s)).map((c) => [c.id, c]));
+    for (const th of await s.read<Thread>('chat_threads')) {
+      const c = th.client_id ? clients.get(th.client_id) : undefined, m = c && await lastMessage(s, th.id);
+      if (!c || !m || !isClientMail(m)) continue;
+      const days = businessDaysBetween(new Date(m.created_at), s.now);
+      if (days < UNANSWERED_AFTER_BUSINESS_DAYS) continue;
+      const subject = m.content.match(/^Subject: (.*)$/m)?.[1];
+      out.push({ key: `unanswered:${m.id}`, source: `counterparty:${c.id}`, link: `/chat/t/${th.id}`, urgent: days >= 5,
+        summary: `${c.name} wrote ${days} business days ago and has had no answer`, reason: subject ? `Their last email is "${subject}". Nobody has replied in their chat.` : 'Their last email has no reply in their chat.' });
+    }
+    return out;
+  },
+};
+
+const quietClients: Loop = {
+  id: 'quiet_clients', agent: 'sales', title: 'Clients gone quiet', goal: 'No live client goes unnoticed for a week.',
+  reads: ['counterparties', 'chat_threads', 'chat_messages', 'organisations'], everyMinutes: 360, usesModel: false, repeatAfterDays: 7,
+  async look(s) {
+    const out: Finding[] = [], activity = await s.lastActivity();
+    const clients = new Map((await liveClients(s)).map((c) => [c.id, c]));
+    for (const th of await s.read<Thread>('chat_threads')) {
+      const c = th.client_id ? clients.get(th.client_id) : undefined, at = activity.get(th.id);
+      // A client at Quoted has the quote chaser, and an unanswered email has its own check, so neither is repeated here.
+      if (!c || !at || c.stage === 'Quoted') continue;
+      const m = await lastMessage(s, th.id);
+      if (m && isClientMail(m)) continue;
+      const days = businessDaysBetween(at, s.now);
+      if (days >= QUIET_CLIENT_BUSINESS_DAYS) out.push({ key: `quiet:${c.id}:${c.stage ?? ''}`, source: `counterparty:${c.id}`, link: `/chat/t/${th.id}`, summary: `${c.name} has been at ${c.stage ?? 'the first stage'} for ${days} business days with no message`, reason: 'Nothing has been said in their chat since then. Move them on, or write to them.' });
+    }
+    return out;
+  },
+};
+
+const priceEnds: Loop = {
+  id: 'price_ends', agent: 'admin', title: 'Prices about to end', goal: 'A quote never finds the price book empty by surprise.',
+  reads: ['prices', 'counterparties'], everyMinutes: 360, usesModel: false,
+  async look(s) {
+    const prices = await s.read<{ id: string; counterparty_id: string; item: string; value: string; currency: string; valid_from: Date | string | null; valid_to: Date | string | null }>('prices');
+    const names = new Map((await s.read<{ id: string; name: string }>('counterparties')).map((c) => [c.id, c.name]));
+    const today = s.now.toISOString().slice(0, 10), until = new Date(s.now.getTime() + PRICE_ENDS_WITHIN_DAYS * 86_400_000).toISOString().slice(0, 10);
+    const out: Finding[] = [];
+    for (const p of prices) {
+      const to = day(p.valid_to);
+      if (!to || to < today || to > until) continue;
+      // A later price for the same supplier and item (no end, or ending after this one) means it is covered.
+      if (prices.some((q) => q.id !== p.id && q.counterparty_id === p.counterparty_id && q.item.toLowerCase() === p.item.toLowerCase() && (!q.valid_to || day(q.valid_to) > to))) continue;
+      out.push({ key: `price_ends:${p.id}`, source: `price:${p.id}`, summary: `${names.get(p.counterparty_id) ?? 'A supplier'}'s price for ${p.item} (${p.value} ${p.currency}) ends on ${to}`, reason: 'No newer price for the same item and supplier is on record, so quotes after that date will find none. Ask for a fresh price list.', urgent: to <= day(new Date(s.now.getTime() + 2 * 86_400_000)) });
+    }
+    return out;
+  },
+};
+
+const mailboxHealth: Loop = {
+  id: 'mailbox_health', agent: 'admin', title: 'A mailbox that cannot be read', goal: 'New mail never stops arriving without anyone noticing.',
+  reads: ['mailboxes'], everyMinutes: 30, usesModel: false,
+  async look(s) {
+    return (await s.read<{ connection_id: string; username: string; last_error: string | null }>('mailboxes')).filter((m) => m.last_error).map((m): Finding => ({
+      key: `mailbox:${m.connection_id}:${m.last_error!.slice(0, 60)}`, source: `mailbox:${m.connection_id}`, link: '/settings', urgent: true,
+      summary: `The mailbox ${m.username} could not be read`, reason: `${m.last_error!.slice(0, 200)} New mail from it is not arriving until this is fixed.`,
+    }));
+  },
+};
+
+const overdueActions: Loop = {
+  id: 'overdue_actions', agent: 'secretary', title: 'Meeting action items past their date', goal: 'Nothing promised in a meeting is forgotten.',
+  reads: ['meeting_actions'], everyMinutes: 360, usesModel: false,
+  async look(s) {
+    const today = s.now.toISOString().slice(0, 10);
+    return (await s.read<{ id: string; task: string; due_on: Date | string | null; status: string; source_lines: string }>('meeting_actions', { status: 'open' }))
+      .filter((x) => x.due_on && day(x.due_on) < today)
+      .map((x): Finding => ({ key: `overdue:${x.id}`, source: `meeting_action:${x.id}`, summary: `Overdue: ${x.task}`, reason: `It was due on ${day(x.due_on)}, from a meeting (${x.source_lines}).`, urgent: businessDaysBetween(new Date(x.due_on as string), s.now) > 5 }));
+  },
+};
+
+const failedJobs: Loop = {
+  id: 'failed_jobs', agent: 'builder', title: 'Helper jobs that did not finish', goal: 'A job that quietly failed is never mistaken for one that worked.',
+  reads: ['agent_tasks'], everyMinutes: 60, usesModel: false,
+  async look(s) {
+    const since = s.now.getTime() - FAILED_JOB_FLAG_DAYS * 86_400_000;
+    return (await s.read<{ id: string; goal: string; agent: string; status: string; parent_id: string | null; created_at: Date | string }>('agent_tasks'))
+      .filter((t) => !t.parent_id && (t.status === 'failed' || t.status === 'stopped') && new Date(t.created_at).getTime() >= since)
+      .map((t): Finding => ({ key: `job:${t.id}`, source: `agent_task:${t.id}`, summary: `A helper's job did not finish: ${t.goal.slice(0, 80)}`, reason: `It ended as "${t.status}". Nothing was changed. Ask again, in smaller parts if it was large.` }));
+  },
+};
+
+export const STANDING: Loop[] = [unansweredMail, quietClients, priceEnds, mailboxHealth, overdueActions, failedJobs];
+
+let registered = false;
+export function registerStandingLoops(): void {
+  if (registered) return;
+  registered = true;
+  for (const l of STANDING) registerLoop(l);
+}

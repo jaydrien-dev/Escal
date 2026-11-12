@@ -163,7 +163,7 @@ function alertCard(c: Ctx, x: AlertCard): string {
   return `<article class="card"><header><span>${esc(t(c.lang, 'inbox.from', { agent: t(c.lang, `agent.${x.agent}`) }))}</span>${x.urgent ? `<span class="warn">${esc(t(c.lang, 'inbox.alert.urgent'))}</span>` : ''}</header>`
     + `<p class="summary">${esc(x.summary)}</p><p class="muted">${esc(x.reason)}</p>`
     + (x.draft ? `<pre>${esc(x.draft)}</pre>` : '') + (x.link ? `<p><a href="${esc(x.link)}">${esc(t(c.lang, 'inbox.alert.open'))}</a></p>` : '')
-    + `<form method="post" class="actions"><button class="primary" formaction="${post('done')}">${esc(t(c.lang, 'inbox.alert.done'))}</button><button formaction="${post('snooze')}">${esc(t(c.lang, 'inbox.alert.snooze'))}</button></form></article>`;
+    + `<form method="post" class="actions"><button class="primary" formaction="${post('done')}">${esc(t(c.lang, 'inbox.alert.done'))}</button><button formaction="${post('snooze')}">${esc(t(c.lang, 'inbox.alert.snooze'))}</button><button formaction="${post('dismiss')}">${esc(t(c.lang, 'inbox.alert.dismiss'))}</button></form></article>`;
 }
 
 function taskCard(c: Ctx, k: TaskCard, admin: boolean): string {

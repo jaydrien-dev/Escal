@@ -1010,7 +1010,7 @@ CREATE TABLE loop_alerts (
   draft text,
   lane text NOT NULL DEFAULT 'work' CHECK (lane IN ('decide', 'work', 'notes')),
   urgent boolean NOT NULL DEFAULT false,
-  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dismissed')),
   snooze_until timestamptz,
   raised_at timestamptz NOT NULL DEFAULT now(),
   resolved_at timestamptz,
@@ -1019,6 +1019,23 @@ CREATE TABLE loop_alerts (
 GRANT SELECT, INSERT ON loop_alerts TO escal_app;
 GRANT UPDATE (status, snooze_until, resolved_at, resolved_by) ON loop_alerts TO escal_app;
 CREATE INDEX loop_alerts_by_loop ON loop_alerts (tenant_id, loop, key);
+-- The plan and state of every pass of a recurring check (Loop Engineering rules 1 to 4): the steps, what was found, what was handed over, why it stopped.
+CREATE TABLE loop_runs (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  seq bigint GENERATED ALWAYS AS IDENTITY,
+  loop text NOT NULL,
+  status text NOT NULL CHECK (status IN ('running', 'done', 'failed', 'stopped', 'reset')),
+  steps jsonb NOT NULL DEFAULT '[]',
+  found integer NOT NULL DEFAULT 0,
+  raised integer NOT NULL DEFAULT 0,
+  error text,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  ended_at timestamptz
+);
+GRANT SELECT, INSERT ON loop_runs TO escal_app;
+GRANT UPDATE (status, steps, found, raised, error, ended_at) ON loop_runs TO escal_app;
+CREATE INDEX loop_runs_by_loop ON loop_runs (tenant_id, loop, seq);
 CREATE INDEX chat_messages_by_thread ON chat_messages (tenant_id, thread_id, seq);
 -- The text of every stored document in pieces, for ranked full-text search (founder, 11 Nov 2026: top-tier context). Derived data: the original file is
 -- the record, this only lets a helper find the right passage. Never changed, only added to.

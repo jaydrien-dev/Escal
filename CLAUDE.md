@@ -54,3 +54,22 @@ If this file, `spec.md`, or `master.md` conflict, stop and ask. Do not resolve t
 - Write a handoff at `docs/handoff/SN.md` at the end of each session: what was built, what was tested, what was not tested, decisions made, and questions for the founder.
 - Do not begin the next session. Stop when the current one's Done-when list passes.
 - Do not decide any item in the "Open decisions" list in `master.md`. Record a TBD placeholder and ask.
+
+## Loop Engineering Operating Rules
+When executing multi-step tasks, background routines, or `/goal` loops, follow this autonomous control cycle:
+
+1. **Plan & State Tracking:** Before editing files, break the objective into discrete, verifiable steps in a local state file (e.g., `tasks.md` or `progress.md`) so progress survives context compaction.
+2. **Execute & Observe:** Make small, incremental changes. After every edit, run the relevant deterministic check (tests, linter, type-checker, or build script) and read the full output.
+3. **Maker-Checker Verification:** Never assume a task is complete based on your own summary. Provide concrete proof (e.g., zero exit codes, passing test logs, or updated file counts) or delegate verification to an isolated subagent (`--worktree` or clean context) before declaring victory.
+4. **Circuit Breakers & Escalation:** 
+   - Do not repeat the exact same failing fix more than twice. If an approach fails twice, step back, re-evaluate the root cause, or `/rewind` to a clean state.
+   - If you hit a missing credential, ambiguous product requirement, or destructive action, stop immediately and ask for human approval.
+5. **Compounding Memory:** Whenever you resolve a non-obvious error or receive a correction, log the rule in this `CLAUDE.md` file so future loops do not repeat the mistake.
+
+### Lessons logged (rule 5)
+- Editing files with a Python heredoc turns backslashes (`\n`, `\b`, `\u`) into real newlines or errors and breaks the file (it happened again on 12 Nov, in this very list). Use the Edit tool, a quoted shell heredoc, or `chr(92)`.
+- A new table needs all of: `tenancy/schema.ts`, an idempotent entry in `tenancy/migrations.ts` (a running `npm start` database only gets migrations), the column list in `tenancy/dal.ts`, `tenancy/export.ts`, and a topic in `web/live.ts` if a page shows it. `find()` returns every column, but `insert` and `update` accept only the listed ones (so `created_at` cannot be set).
+- A helper's standing check goes in `agents/standing.ts` through `agents/loops.ts`: a read-only toolbox, findings whose source is a real record, an alert and nothing else. It never gets a way to send, approve or change a record. Add a test in `tests/standing.test.ts`.
+- `tests/tenancy.test.ts` forbids the text `.query(` and `.exec(` outside `tenancy/`, even in a regular expression. Use `.match(` instead.
+- When an instruction points at a file and line that does not hold what was described, search the repository for the phrase before saying it is missing (the loop rules were in this file, not `master.md`).
+- A test that passes alone but fails in the full run is load, not logic: run that file alone, and say so.

@@ -277,9 +277,9 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         }
         return redirect(res, '/inbox?ok=inbox.mem.done');
       }
-      const alert = url.pathname.match(new RegExp(`^/inbox/alert/(${UUID})/(done|snooze)$`));
+      const alert = url.pathname.match(new RegExp(`^/inbox/alert/(${UUID})/(done|snooze|dismiss)$`));
       if (alert && post) {
-        try { await resolveAlert(a, alert[1], alert[2] as 'done' | 'snooze'); }
+        try { await resolveAlert(a, alert[1], alert[2] as 'done' | 'snooze' | 'dismiss'); }
         catch (e) {
           if (!(e instanceof AccountError)) throw e;
           return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));

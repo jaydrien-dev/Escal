@@ -1,3 +1,4 @@
+import { registerStandingLoops } from '../agents/standing.ts';
 import { mkdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +51,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const root = process.env.STORAGE_ROOT ?? './storage';
   mkdirSync(root, { recursive: true });
+  registerStandingLoops(); // the helpers' standing checks; each puts alerts in the Inbox and does nothing else
   const server = await listen(db, { root }, Number(process.env.PORT ?? 3000));
   console.log(`Escal is running at http://localhost:${(server.address() as { port: number }).port}  (data in ${process.env.DATA_DIR ?? './data'}, files in ${root})`);
 }
