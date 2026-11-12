@@ -15,7 +15,7 @@ import { recentTasks } from '../agents/team.ts';
 import { sttEnabled } from '../chat/transcribe.ts';
 import { clientJobs, draftStatusUpdate, getJob, jobLinks, jobTimes, moveClient, whatBlocksClosing } from '../chat/jobs.ts';
 import { LOST, broughtInBy, getClient, peopleWithAccess, pickUp, setClientEmail, setStages, shareClient, stageList, unshareClient } from '../chat/clients.ts';
-import { draftText, addJob, addNote, bulkWaiting, prepareMessage, doAll, doIt, sendingOn, setSending, finishJob, listJobs, listNotes, listPayments, markPayment, checkPayment, notThis, paymentsNeedCheck, promoteNote, setPaymentsNeedCheck, waitingApprovals } from '../chat/session.ts';
+import { draftText, addJob, addNote, bulkWaiting, prepareMessage, doAll, doIt, sendingOn, setSending, finishJob, listJobs, listNotes, listPayments, markPayment, checkPayment, notThis, paymentsNeedCheck, promoteNote, setPaymentsNeedCheck, waitingApprovals, markSupplierPaid } from '../chat/session.ts';
 import { messages, send, sessions, startSession, thread, type ChatDeps } from '../chat/chat.ts';
 import { FLAGS, isEnabled } from '../config/flags.ts';
 import { listConnections, revoke } from '../integrations/integrations.ts';
@@ -37,6 +37,7 @@ import { answerCandidate, completeTask, overrideTask } from '../workflows/tasks.
 import { requestWorkflowActivation, rollback, setDryRun, viewVersion } from '../workflows/engine.ts';
 import { isAgentWorkflow } from '../workflows/design.ts';
 import { activity, activityPage } from './activity.ts';
+import { moneyPage, moneyView } from './money.ts';
 import { importPasted } from '../ingestion/csvimport.ts';
 import { approve, delegate, requestModeChange, revokeDelegation, trustMeter } from '../approvals/approvals.ts';
 import { dailyLimit, setDailyLimit } from '../workflows/usage.ts';
@@ -222,6 +223,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       if (!r.post) return { status: 200, html: jobPage(c, await jobView(a, jobUrl[1]), notice(r)) };
     } catch (e) { if (e instanceof AccountError) return r.post ? { status: 400, html: jobPage(c, await jobView(a, jobUrl[1]), { error: e.message }) } : { to: '/chat' }; throw e; }
   }
+  if (!r.post && p === '/settings/money') return a.role === 'admin' ? { status: 200, html: moneyPage(c, await moneyView(a), url.searchParams.get('ok') === 'money.paid' ? 'money.paid' : undefined) } : { to: '/settings' };
   if (!r.post && p === '/settings/activity') return a.role === 'admin' ? { status: 200, html: activityPage(c, await activity(a)) } : { to: '/settings' };
   if (!r.post && p === '/chat/all') return page('chat', notice(r));
   if (!r.post && p === '/business/memory') return { to: '/memory' };
@@ -393,6 +395,8 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       return done('/inbox', 'import.ready');
     }
     if (p === '/settings/pause/on' || p === '/settings/pause/off') { await setAllPaused(a, p.endsWith('/on')); return done('/settings', p.endsWith('/on') ? 'pause.nowOn' : 'pause.nowOff'); }
+    const mp = p.match(new RegExp(`^/settings/money/paid/(${UUID})$`));
+    if (mp) { await markSupplierPaid(a, mp[1]); return { to: '/settings/money?ok=money.paid' }; }
     if (p === '/settings/payments') { await setPaymentsNeedCheck(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/limit') { await setDailyLimit(a, Number((await r.form()).get('limit'))); return done('/settings', 'settings.saved'); }
     if (p === '/settings/openweb') { await setOpenWeb(a, (await r.form()).get('on') === 'yes'); return done('/settings', 'settings.saved'); }

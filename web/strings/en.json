@@ -791,5 +791,16 @@
   "pause.resume": "Resume",
   "pause.banner": "Everything automatic is paused. Chat and approvals still work.",
   "pause.nowOn": "Paused. Nothing runs on its own until you resume.",
-  "pause.nowOff": "Resumed. Everything is running again."
+  "pause.nowOff": "Resumed. Everything is running again.",
+  "money.title": "Money",
+  "money.note": "What clients owe you and what you owe suppliers, from approved quotes and supplier orders. No payment service is connected, so this is the team's word: a client counts from Confirmed until you mark them Paid, and a supplier order until you mark it paid. Partial payments are not subtracted.",
+  "money.setup": "The stage list needs a stage called Confirmed and one called Paid (in that order) to tell what is owed. Add them in Settings.",
+  "money.owedToYou": "Owed to you",
+  "money.youOwe": "You owe",
+  "money.noneIn": "No client owes you anything right now.",
+  "money.noneOut": "You owe no supplier anything right now.",
+  "money.days": "{n} days",
+  "money.for": "for {client}",
+  "money.markPaid": "We paid this",
+  "money.paid": "Marked as paid."
 }

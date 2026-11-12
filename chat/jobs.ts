@@ -87,6 +87,11 @@ export async function whatBlocksClosing(a: Actor, jobId: string): Promise<string
 
 // Moves a client, and the job it is on, to a stage. With evidence the move rests on a recorded thing; without it a person moved it, and the
 // audit says so. Closing (the last stage) is refused while something is open on the job. Lost cancels the job.
+// Things that follow a move to a stage (the order-to-cash chain registers itself here, chat/chain.ts). A hook that fails never stops the move.
+type StageHook = (a: Actor, clientId: string, stage: string) => Promise<void>;
+const stageHooks: StageHook[] = [];
+export const onStageMoved = (f: StageHook): void => void stageHooks.push(f);
+
 export async function moveClient(a: Actor, clientId: string, stage: string, ev?: Evidence): Promise<void> {
   const c = await getClient(a, clientId);
   if (c.stage === stage) return;
@@ -95,6 +100,7 @@ export async function moveClient(a: Actor, clientId: string, stage: string, ev?:
   const last = (await stageList(a)).at(-1);
   if (job && stage === last) { const open = await whatBlocksClosing(a, job.id); if (open.length) fail(`This job cannot be closed yet. ${open.join(' ')}`); }
   await setClientStage(a, clientId, stage, ev && `${ev.kind}:${ev.ref}`);
+  for (const h of stageHooks) { try { await h(a, clientId, stage); } catch { /* the move stands */ } }
   if (!job) return;
   if (ev) await linkJob(a, job.id, ev.kind, ev.ref, `${ev.kind}:${ev.ref}`);
   const status = stage === last ? 'closed' : stage === LOST ? 'cancelled' : 'open';

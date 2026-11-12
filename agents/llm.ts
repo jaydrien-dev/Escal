@@ -139,6 +139,16 @@ ${text}`, maxTokens: 1000, strict: true, effort: 'low' });
   return typeof name === 'string' && name.trim() && !name.includes('@') ? { name: name.trim() } : {};
 };
 
+// Reads what a person wants from the suppliers: the item and, if said, how many. The platform checks the item really appears in what the person wrote.
+export const llmRfqReader = async (text: string): Promise<{ item?: string; quantity?: number } | null> => {
+  const out = await complete({ user: `A business owner asks about what suppliers charge for something. Reply JSON only: {"item":"<the item or product asked about, exactly as written, or null>","quantity":<the number wanted as a JSON number, or null>}. Never guess.
+
+${text}`, maxTokens: 500, strict: true, effort: 'low' });
+  const p = readJson(out) as { item?: unknown; quantity?: unknown } | null;
+  if (!p || typeof p !== 'object') return null;
+  return { ...(typeof p.item === 'string' && p.item.trim() && { item: p.item.trim() }), ...(typeof p.quantity === 'number' && Number.isFinite(p.quantity) && { quantity: p.quantity }) };
+};
+
 // One plain question to the model for a typed reader that parses the answer itself (the Secretary's minutes). Strict: a cut-off answer is an error.
 export const llmAsk = (prompt: string) => complete({ user: prompt, maxTokens: 8000, strict: true });
 

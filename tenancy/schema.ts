@@ -1038,6 +1038,26 @@ CREATE TABLE loop_runs (
 GRANT SELECT, INSERT ON loop_runs TO escal_app;
 GRANT UPDATE (status, steps, found, raised, error, ended_at) ON loop_runs TO escal_app;
 CREATE INDEX loop_runs_by_loop ON loop_runs (tenant_id, loop, seq);
+-- What we order from a supplier to fill a client's order (founder, 13 Nov 2026): proposed from the approved quote, approved and sent like any message, then marked paid by the team.
+CREATE TABLE supplier_orders (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  client_id uuid NOT NULL,
+  quote_id uuid NOT NULL,
+  supplier_id uuid NOT NULL,
+  items jsonb NOT NULL DEFAULT '[]',
+  total numeric NOT NULL,
+  currency text NOT NULL,
+  status text NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'approved', 'sent', 'paid', 'cancelled')),
+  approval_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  approved_at timestamptz,
+  paid_at timestamptz,
+  paid_by uuid
+);
+GRANT SELECT, INSERT ON supplier_orders TO escal_app;
+GRANT UPDATE (status, approval_id, approved_at, paid_at, paid_by) ON supplier_orders TO escal_app;
+CREATE INDEX supplier_orders_by_quote ON supplier_orders (tenant_id, quote_id, supplier_id);
 CREATE INDEX chat_messages_by_thread ON chat_messages (tenant_id, thread_id, seq);
 -- The text of every stored document in pieces, for ranked full-text search (founder, 11 Nov 2026: top-tier context). Derived data: the original file is
 -- the record, this only lets a helper find the right passage. Never changed, only added to.

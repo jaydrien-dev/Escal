@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { approve, edit, getApproval, reject } from '../approvals/approvals.ts';
-import { draftClientMessage, draftQuote, releaseQuote, type QuoteLine } from '../agents/sales.ts';
+import { draftClientMessage, draftQuote, draftSupplierMessage, releaseQuote, type QuoteLine } from '../agents/sales.ts';
 import { appendAudit } from '../audit/audit.ts';
 import type { Jev } from '../decisions/jev.ts';
 import { addItem, listItems, type Item } from '../memory/memory.ts';
@@ -142,19 +142,20 @@ export async function prepareRepeat(a: Actor, threadId: string, now = new Date()
 }
 
 // The card for this client, still waiting: a quote or a message to them. Anything else reads as missing.
+type MsgKind = 'quote' | 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting' | 'payment_request' | 'supplier_order' | 'rfq';
 async function pending(a: Actor, threadId: string, approvalId: string) {
   const th = await sessionThread(a, threadId);
   const ap = await getApproval(a.dal, approvalId).catch(() => undefined);
   const ref = ap?.proposal.source.ref ?? '';
-  let clientId: string | undefined, kind: 'quote' | 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting' = 'quote', quoteId = '', text = '';
+  let clientId: string | undefined, kind: MsgKind = 'quote', quoteId = '', text = '', supplierIds: string[] = [], orderId: string | null = null;
   if (ref.startsWith('quote:')) { quoteId = ref.slice(6); clientId = (await a.dal.find<{ client_id: string }>('quotes', { id: quoteId }))[0]?.client_id; }
   else if (ref.startsWith('message:')) {
-    const c = (await a.dal.find<{ content: { client_id: string; kind: 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting'; quote_id: string; text: string } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content;
-    clientId = c?.client_id; kind = c?.kind ?? 'confirmation'; quoteId = c?.quote_id ?? ''; text = c?.text ?? '';
+    const c = (await a.dal.find<{ content: { client_id: string; kind: MsgKind; quote_id: string; text: string; supplier_ids?: string[]; order_id?: string | null } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content;
+    clientId = c?.client_id; kind = c?.kind ?? 'confirmation'; quoteId = c?.quote_id ?? ''; text = c?.text ?? ''; supplierIds = c?.supplier_ids ?? []; orderId = c?.order_id ?? null;
   }
   if (!ap || clientId !== th.client_id) return fail('That is not for this client.');
   if (ap.status !== 'pending' && ap.status !== 'escalated') return fail('That has already been dealt with.');
-  return { kind, quoteId, text, client: await getClient(a, th.client_id) };
+  return { kind, quoteId, text, supplierIds, orderId, client: await getClient(a, th.client_id) };
 }
 
 const describe = (q: { items: { item: string; sell: number; quantity: number; currency: string; unit: string | null }[] }) =>
@@ -230,7 +231,7 @@ export async function jobFromChat(a: Actor, threadId: string, text: string): Pro
 type Outbox = { send(m: { to: string; subject: string; text: string; replyTo?: string }): Promise<void> };
 export const sendingOn = (a: Actor) => isEnabled(a.dal, 'third_party_send');
 export async function setSending(a: Actor, on: boolean): Promise<void> { await requireAdmin(a); await setFlag(a.dal, 'third_party_send', on, a.profileId); }
-const sendNote = async (a: Actor) => (await sendingOn(a)) ? 'Sending is on: "Do it" also emails it to the client, if they have an address on record.' : 'Sending is off, so you send it yourself.';
+const sendNote = async (a: Actor, who = 'the client') => (await sendingOn(a)) ? `Sending is on: "Do it" also emails it to ${who}, if they have an address on record.` : 'Sending is off, so you send it yourself.';
 
 async function deliver(a: Actor, client: { id: string; name: string }, kind: string, approvalId: string, subject: string, body: string, sender?: Outbox): Promise<{ sent: boolean; line: string }> {
   if (!(await sendingOn(a))) return { sent: false, line: `Sending is off, so nothing was sent to ${client.name}: send it yourself.` };
@@ -264,9 +265,10 @@ export async function doIt(a: Actor, threadId: string, approvalId: string, sende
   const mine = changed?.text.replace(/\r\n/g, '\n').trim();
   if (mine && kind !== 'quote' && mine !== text.trim()) { await edit(a, approvalId, { text: mine }, changed?.reason?.trim().slice(0, 300) || undefined); text = mine; }
   else await approve(a, approvalId);
+  if (kind === 'supplier_order' || kind === 'rfq') return finishSupplierMessage(a, threadId, p, approvalId, text, sender);
   const stages = await stageList(a);
   const toStage = kind === 'quote' ? 'Quoted' : kind === 'confirmation' ? 'Confirmed' : null;
-  let body = text, subject = kind === 'confirmation' ? 'Your order confirmation' : kind === 'update' ? 'An update on your order' : kind === 'followup' ? 'Following up on your quote' : kind === 'reply' ? 'Re: your message' : kind === 'meeting' ? 'Following up on our meeting' : 'A reminder about your payment';
+  let body = text, subject = kind === 'confirmation' ? 'Your order confirmation' : kind === 'update' ? 'An update on your order' : kind === 'payment_request' ? 'Payment for your order' : kind === 'followup' ? 'Following up on your quote' : kind === 'reply' ? 'Re: your message' : kind === 'meeting' ? 'Following up on our meeting' : 'A reminder about your payment';
   if (kind === 'quote') {
     await releaseQuote(a, quoteId);
     const [q] = await a.dal.find<Parameters<typeof describe>[0]>('quotes', { id: quoteId });
@@ -405,4 +407,133 @@ export async function doAll(a: Actor, originId: string, anchor: string, sender?:
     try { if (!tid) throw new Error('missing'); await doIt(a, tid, id, sender); done++; } catch { left++; }
   }
   await post(a, originId, 'agent', `Approved ${done} quote${done === 1 ? '' : 's'}.${left ? ` ${left} could not be done: already dealt with, or not yours to decide.` : ''}`);
+}
+
+
+// --- The supplier side (founder, 13 Nov 2026) ---------------------------------------------------------------------------------------------
+// A middleman buys to fill what a client orders. Once a client's order is confirmed, one order per supplier is proposed from the approved quote, in the client's
+// chat, with the usual card and one button. A person can also ask suppliers for a price ("ask the suppliers for 500 WIDGET-A") and compare what they charge.
+// Fixed wording, no model writes any of it, and nothing goes to a supplier without "Do it".
+export interface SupplierOrderRow { id: string; client_id: string; quote_id: string; supplier_id: string; items: { item: string; quantity: number; cost: number; currency: string; unit: string | null }[]; total: string | number; currency: string; status: 'proposed' | 'approved' | 'sent' | 'paid' | 'cancelled'; approval_id: string | null; created_at: Date | string; approved_at: Date | string | null }
+
+const orderLines = (items: SupplierOrderRow['items']) => items.map((l) => `- ${l.quantity} × ${l.item} at ${money(l.cost)} ${l.currency}${l.unit ? ` per ${l.unit}` : ''}`).join('\n');
+
+// One order per supplier from the client's latest approved quote, for suppliers that have none yet for that quote. Returns how many were proposed.
+export async function proposeSupplierOrders(a: Actor, threadId: string, quiet = false): Promise<number> {
+  const th = await sessionThread(a, threadId);
+  const client = await getClient(a, th.client_id);
+  const quotes = (await a.dal.find<{ id: string; client_id: string; status: string; items: { item: string; price_id: string; cost: number; quantity: number; currency: string; unit: string | null }[] }>('quotes')).filter((q) => q.client_id === th.client_id && q.status === 'approved');
+  const order = (await a.dal.find<{ action: string; entity: string }>('audit_log')).filter((e) => e.action === 'quote.approved').map((e) => e.entity.slice(6));
+  const q = [...quotes].sort((x, y) => order.indexOf(y.id) - order.indexOf(x.id))[0];
+  if (!q) { if (!quiet) await post(a, threadId, 'agent', `There is no approved quote for ${client.name} yet, so there is nothing to order from suppliers.`); return 0; }
+  const prices = new Map((await a.dal.find<{ id: string; counterparty_id: string }>('prices')).map((p) => [p.id, p.counterparty_id]));
+  const suppliers = new Map((await a.dal.find<{ id: string; name: string; type: string }>('counterparties', { type: 'supplier' })).map((s) => [s.id, s.name]));
+  const have = new Set((await a.dal.find<{ quote_id: string; supplier_id: string; status: string }>('supplier_orders')).filter((o) => o.quote_id === q.id && o.status !== 'cancelled').map((o) => o.supplier_id));
+  const by = new Map<string, typeof q.items>();
+  for (const l of q.items) { const s = prices.get(l.price_id); if (s && suppliers.has(s) && !have.has(s)) by.set(s, [...(by.get(s) ?? []), l]); }
+  let n = 0;
+  for (const [supplierId, lines] of by) {
+    const currencies = new Set(lines.map((l) => l.currency));
+    const total = lines.reduce((s, l) => s + l.cost * l.quantity, 0);
+    const items = lines.map((l) => ({ item: l.item, quantity: l.quantity, cost: l.cost, currency: l.currency, unit: l.unit }));
+    const name = suppliers.get(supplierId)!;
+    const cur = [...currencies][0];
+    const text = `Dear ${name},\n\nWe would like to place this order:\n${orderLines(items)}\nTotal: ${money(total)} ${cur}${currencies.size > 1 ? ' (lines in more than one currency: see each line)' : ''}.\n\nPlease confirm that you can supply it, the delivery date, and how you would like to be paid.`;
+    const orderId = randomUUID();
+    const r = await draftSupplierMessage(a, { clientId: th.client_id, supplierIds: [supplierId], kind: 'supplier_order', quoteId: q.id, orderId, text });
+    await a.dal.insert('supplier_orders', { id: orderId, client_id: th.client_id, quote_id: q.id, supplier_id: supplierId, items, total, currency: cur, approval_id: r.approvalId });
+    await appendAudit(a.dal, { actor: 'agent:sales', action: 'supplier_order.proposed', entity: `counterparty:${th.client_id}`, source: `quote:${q.id}`, after: { order: orderId, supplier: supplierId, approval: r.approvalId } });
+    await post(a, threadId, 'agent', `Here is the order to ${name} for ${client.name}'s order, not done yet:\n\n${text}\n\n"Do it" approves this text. ${await sendNote(a, 'the supplier')}`, r.approvalId);
+    n++;
+  }
+  return n;
+}
+
+// Ask the suppliers for a price on something a client wants. ONE card for all of them: the same fixed words go to each, and "Do it" sends them one by one.
+// Suppliers that have supplied the item before come first; with none, every supplier with an address (at most six) so a person can see who would be asked.
+export type RfqReader = (text: string) => Promise<{ item?: string; quantity?: number } | null>;
+export async function prepareRfq(a: Actor, read: RfqReader, threadId: string, text: string): Promise<void> {
+  const th = await sessionThread(a, threadId);
+  const client = await getClient(a, th.client_id);
+  const got = await read(text).catch(() => null);
+  const item = got?.item?.trim();
+  // The item must be something the person actually said: a model's reading of the request is never taken on its own word.
+  if (!item || !text.toLowerCase().includes(item.toLowerCase())) return void await post(a, threadId, 'agent', 'I could not tell what to ask the suppliers for. Say the item and, if you know it, how many, for example "ask the suppliers for 500 WIDGET-A".', undefined, 'question');
+  const quantity = got?.quantity !== undefined && Number.isFinite(got.quantity) && got.quantity > 0 ? got.quantity : undefined;
+  const suppliers = (await a.dal.find<{ id: string; name: string; email: string | null }>('counterparties', { type: 'supplier' })).filter((s) => s.email);
+  const priced = new Set((await a.dal.find<{ counterparty_id: string; item: string }>('prices')).filter((p) => p.item.toLowerCase() === item.toLowerCase()).map((p) => p.counterparty_id));
+  const chosen = [...suppliers.filter((s) => priced.has(s.id)), ...suppliers.filter((s) => !priced.has(s.id))].slice(0, 6);
+  if (!chosen.length) return void await post(a, threadId, 'agent', 'No supplier has an email address on record, so there is nobody to ask. Add a supplier with an address first.');
+  const body = `Hello,\n\nCould you please give us your best price and delivery time for ${quantity ? `${quantity} × ` : ''}${item}? Please also tell us how long the price is valid and what your payment terms are.\n\nThank you.`;
+  const r = await draftSupplierMessage(a, { clientId: th.client_id, supplierIds: chosen.map((s) => s.id), kind: 'rfq', quoteId: '', text: body });
+  await appendAudit(a.dal, { actor: 'agent:sales', action: 'rfq.prepared', entity: `counterparty:${th.client_id}`, after: { item, quantity: quantity ?? null, suppliers: chosen.length, approval: r.approvalId } });
+  await post(a, threadId, 'agent', `Here is a request for a price on ${item}, for ${client.name}, not done yet. It would go to ${chosen.map((s) => s.name).join(', ')}:\n\n${body}\n\n"Do it" approves this text. ${await sendNote(a, 'each supplier')}`, r.approvalId);
+}
+
+// What the suppliers charge for an item right now, from the price book: valid today, cheapest first, one currency at a time (no exchange rate is guessed).
+export async function compareSuppliers(a: Actor, read: RfqReader, threadId: string, text: string, now = new Date()): Promise<void> {
+  const th = await sessionThread(a, threadId);
+  const got = await read(text).catch(() => null);
+  const item = got?.item?.trim();
+  if (!item || !text.toLowerCase().includes(item.toLowerCase())) return void await post(a, threadId, 'agent', 'I could not tell which item to compare. Say the item, for example "compare the suppliers for WIDGET-A".', undefined, 'question');
+  const today = now.toISOString().slice(0, 10);
+  const names = new Map((await a.dal.find<{ id: string; name: string }>('counterparties', { type: 'supplier' })).map((s) => [s.id, s.name]));
+  const rows = (await a.dal.find<{ counterparty_id: string; item: string; value: string | number; currency: string; unit: string | null; valid_from: Date | string | null; valid_to: Date | string | null }>('prices'))
+    .filter((p) => names.has(p.counterparty_id) && p.item.toLowerCase() === item.toLowerCase() && (!p.valid_from || day(p.valid_from)! <= today) && (!p.valid_to || day(p.valid_to)! >= today));
+  if (!rows.length) return void await post(a, threadId, 'agent', `No supplier has a price for ${item} that is valid today. You can ask them: "ask the suppliers for ${item}". When their replies are approved into the price book, ask me to compare again.`);
+  const byCur = new Map<string, typeof rows>();
+  for (const r of rows) byCur.set(r.currency, [...(byCur.get(r.currency) ?? []), r]);
+  const parts = [...byCur].map(([cur, rs]) => {
+    const sorted = [...rs].sort((x, y) => Number(x.value) - Number(y.value));
+    const list = sorted.map((r) => `- ${names.get(r.counterparty_id)}: ${money(Number(r.value))} ${cur}${r.unit ? ` per ${r.unit}` : ''}${r.valid_to ? ` until ${day(r.valid_to)}` : ''}`).join('\n');
+    return `In ${cur}:\n${list}${sorted.length > 1 ? `\nCheapest: ${names.get(sorted[0].counterparty_id)}.` : ''}`;
+  });
+  void th;
+  await post(a, threadId, 'agent', `${item}, from the price book (prices valid today):\n\n${parts.join('\n\n')}${byCur.size > 1 ? '\n\nThe prices are in different currencies, so they are not compared with each other.' : ''}\n\nThis is what is on record, not a promise: check validity and minimum orders before you quote.`);
+}
+
+// "We paid this supplier": the team's word, audited, no payment service is connected. Anyone in the organisation may mark it.
+export async function markSupplierPaid(a: Actor, orderId: string): Promise<void> {
+  const [o] = await a.dal.find<SupplierOrderRow>('supplier_orders', { id: orderId });
+  if (!o) return fail('That order does not exist.');
+  if (o.status !== 'approved' && o.status !== 'sent') return fail('Only an approved order can be marked as paid.');
+  await a.dal.update('supplier_orders', { status: 'paid', paid_at: new Date().toISOString(), paid_by: a.profileId }, { id: orderId });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'supplier_order.paid', entity: `supplier_order:${orderId}`, source: `quote:${o.quote_id}`, after: { supplier: o.supplier_id, total: Number(o.total), currency: o.currency } });
+}
+
+// "Do it" on an order to a supplier or a request for a price: approved, then sent to each supplier if sending is on and they have an address.
+async function finishSupplierMessage(a: Actor, threadId: string, p: Awaited<ReturnType<typeof pending>>, approvalId: string, text: string, sender?: Outbox): Promise<void> {
+  const suppliers = (await a.dal.find<{ id: string; name: string }>('counterparties', { type: 'supplier' })).filter((s) => p.supplierIds.includes(s.id));
+  const subject = p.kind === 'rfq' ? 'Request for a price' : 'Our order';
+  const lines: string[] = []; let sentAny = false;
+  for (const s of suppliers) { const out = await deliver(a, s, p.kind, approvalId, subject, text, sender); lines.push(`${s.name}: ${out.line}`); sentAny ||= out.sent; }
+  if (p.orderId) {
+    await a.dal.update('supplier_orders', { status: sentAny ? 'sent' : 'approved', approved_at: new Date().toISOString() }, { id: p.orderId });
+    await appendAudit(a.dal, { actor: a.profileId, action: 'supplier_order.approved', entity: `supplier_order:${p.orderId}`, source: `quote:${p.quoteId}`, after: { sent: sentAny, approval: approvalId } });
+  } else await appendAudit(a.dal, { actor: a.profileId, action: 'rfq.approved', entity: `counterparty:${p.client.id}`, after: { suppliers: suppliers.length, sent: sentAny, approval: approvalId } });
+  await post(a, threadId, 'agent', `Done. Approved.\n${lines.join('\n')}${sentAny ? '' : `\n\nHere is the text to send yourself:\n\n${text}`}`);
+}
+
+// The payment request that follows a delivery: fixed wording from the approved quote, one card, one button. (The reminder after it is `prepareMessage`.)
+export async function preparePaymentRequest(a: Actor, threadId: string): Promise<boolean> {
+  const th = await sessionThread(a, threadId);
+  const client = await getClient(a, th.client_id);
+  const quotes = (await a.dal.find<{ id: string; client_id: string; status: string; items: Parameters<typeof describe>[0]['items'] }>('quotes')).filter((q) => q.client_id === th.client_id && q.status === 'approved');
+  const order = (await a.dal.find<{ action: string; entity: string }>('audit_log')).filter((e) => e.action === 'quote.approved').map((e) => e.entity.slice(6));
+  const q = [...quotes].sort((x, y) => order.indexOf(y.id) - order.indexOf(x.id))[0];
+  if (!q) return false;
+  const text = `Dear ${client.name},
+
+Your order has been delivered. Payment of ${totalOf(q)} is now due:
+${describe(q)}
+
+Please tell us the date you pay so we can update our records, and tell us if anything about the delivery is not right.`;
+  const r = await draftClientMessage(a, { clientId: th.client_id, kind: 'payment_request', quoteId: q.id, text });
+  await appendAudit(a.dal, { actor: 'agent:sales', action: 'chain.payment_request_prepared', entity: `counterparty:${th.client_id}`, source: `quote:${q.id}`, after: { approval: r.approvalId } });
+  await post(a, threadId, 'agent', `${client.name}'s order has been delivered. Here is the payment request, not done yet:
+
+${text}
+
+"Do it" approves this text. ${await sendNote(a)}`, r.approvalId);
+  return true;
 }

@@ -586,6 +586,50 @@
     [
       "other",
       "what did we quote last time?"
+    ],
+    [
+      "rfq",
+      "ask the suppliers for 500 widget-a"
+    ],
+    [
+      "rfq",
+      "can you get prices from our suppliers for 200 gaskets"
+    ],
+    [
+      "rfq",
+      "request a price from the suppliers for brackets, about 80 units"
+    ],
+    [
+      "compare",
+      "who is cheapest for widget-a?"
+    ],
+    [
+      "compare",
+      "compare the suppliers for gasket-9"
+    ],
+    [
+      "compare",
+      "which supplier has the best price on brackets"
+    ],
+    [
+      "supplier_order",
+      "order this from the suppliers"
+    ],
+    [
+      "supplier_order",
+      "place the supplier orders for this client"
+    ],
+    [
+      "supplier_order",
+      "buy what we need for this order"
+    ],
+    [
+      "other",
+      "what did we pay the supplier last time?"
+    ],
+    [
+      "other",
+      "is the supplier reliable?"
     ]
   ],
   "mail_needs": [

@@ -322,7 +322,7 @@ export function settingsPage(c: Ctx, v: SettingsView, n?: Notice): string {
   const onboarding = v.admin && v.onboarding.some((o) => !o.done)
     ? `<h2>${esc(t(c.lang, 'onb.title'))}</h2><ol class="list">${v.onboarding.map((o) => `<li>${esc(t(c.lang, `onb.${o.step}`))} · ${esc(t(c.lang, o.done ? 'onb.done' : 'onb.todo'))}</li>`).join('')}</ol>` : '';
   return page(c, t(c.lang, 'tab.settings'), `<h1>${esc(t(c.lang, 'tab.settings'))}</h1>${banner(n)}${v.admin ? '' : `<p class="muted">${esc(t(c.lang, 'settings.adminOnly'))}</p>`}${onboarding}`
-    + `<p><a class="btn" href="/memory">${esc(t(c.lang, 'tab.memory'))}</a> <a class="btn" href="/business">${esc(t(c.lang, 'tab.business'))}</a>${v.admin ? ` <a class="btn" href="/settings/activity">${esc(t(c.lang, 'activity.link'))}</a>` : ''}</p>`
+    + `<p><a class="btn" href="/memory">${esc(t(c.lang, 'tab.memory'))}</a> <a class="btn" href="/business">${esc(t(c.lang, 'tab.business'))}</a>${v.admin ? ` <a class="btn" href="/settings/activity">${esc(t(c.lang, 'activity.link'))}</a> <a class="btn" href="/settings/money">${esc(t(c.lang, 'money.title'))}</a>` : ''}</p>`
     + (v.admin ? `<section class="card"><h2>${esc(t(c.lang, 'pause.title'))}</h2><p class="muted">${esc(t(c.lang, 'pause.intro'))}</p>${v.paused ? btn(c, 'pause.resume', '/settings/pause/off', 'primary') : btn(c, 'pause.now', '/settings/pause/on', 'danger')}</section>` : '')
     + (v.away && (v.away.current || v.away.people.length) ? `<details class="fold"${v.away.current ? ' open' : ''}><summary>${esc(t(c.lang, 'away.title'))}</summary>${v.away.current
       ? `<p>${esc(t(c.lang, 'away.on', { who: v.away.current.who, when: when(c, v.away.current.until) }))}</p>${btn(c, 'away.end', '/settings/away/end', 'primary')}`

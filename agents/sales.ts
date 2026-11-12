@@ -117,12 +117,12 @@ export async function releaseQuote(a: Actor, quoteId: string) {
 
 // A message to the client (an order confirmation or a payment reminder), written from an approved quote with a fixed template: no model
 // writes it, so it can only say what the quote says. It is a draft with a card; nothing is sent from here.
-export async function draftClientMessage(a: Actor, m: { clientId: string; kind: 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting'; quoteId: string; text: string; note?: string }) {
+export async function draftClientMessage(a: Actor, m: { clientId: string; kind: 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting' | 'payment_request'; quoteId: string; text: string; note?: string }) {
   await gate(a, 'sales');
   const [client] = await a.dal.find<{ name: string; type: string }>('counterparties', { id: m.clientId });
   if (client?.type !== 'client') throw new AccountError('no such client');
   const id = randomUUID();
-  const what = m.kind === 'confirmation' ? 'order confirmation' : m.kind === 'update' ? 'status update' : m.kind === 'followup' ? 'follow-up on the quote' : m.kind === 'meeting' ? 'follow-up after the meeting' : m.kind === 'reply' ? 'reply to their email' : 'payment reminder';
+  const what = m.kind === 'confirmation' ? 'order confirmation' : m.kind === 'update' ? 'status update' : m.kind === 'followup' ? 'follow-up on the quote' : m.kind === 'meeting' ? 'follow-up after the meeting' : m.kind === 'reply' ? 'reply to their email' : m.kind === 'payment_request' ? 'payment request' : 'payment reminder';
   const out = await emit(a, 'sales', {
     id, kind: 'message_draft', outputType: 'message', v: NONE,
     content: { client_id: m.clientId, kind: m.kind, quote_id: m.quoteId, text: m.text },
@@ -131,6 +131,31 @@ export async function draftClientMessage(a: Actor, m: { clientId: string; kind: 
       change: `Approve this ${what} for ${client.name}?${m.note ? ` ${m.note}` : ''}`, before: null, after: { text: m.text },
       source: { type: 'message', ref: `message:${id}`, link: `/messages/${id}` },
       confidence: { score: 'pending', reason: m.kind === 'update' || m.kind === 'reply' || m.kind === 'meeting' ? 'Written by a model from what the business has on record; a person must read it.' : `Written from the approved quote with a fixed template (quote:${m.quoteId}); no model wrote it.` },
+      suggested_action: 'approve',
+    },
+  });
+  return { messageId: id, approvalId: out.approvalId! };
+}
+
+// A message to a supplier about a client's order: the order itself, or a request for their price. Fixed wording from the approved quote (or the request the person
+// typed); no model writes it. It sits in the client's chat with the usual card and one button; nothing is sent from here.
+export async function draftSupplierMessage(a: Actor, m: { clientId: string; supplierIds: string[]; kind: 'supplier_order' | 'rfq'; quoteId: string; orderId?: string; text: string }) {
+  await gate(a, 'sales');
+  const [client] = await a.dal.find<{ name: string; type: string }>('counterparties', { id: m.clientId });
+  if (client?.type !== 'client') throw new AccountError('no such client');
+  const suppliers = (await a.dal.find<{ id: string; name: string; type: string }>('counterparties', { type: 'supplier' })).filter((s) => m.supplierIds.includes(s.id));
+  if (!suppliers.length || suppliers.length !== m.supplierIds.length) throw new AccountError('no such supplier');
+  const id = randomUUID();
+  const names = suppliers.map((s) => s.name).join(', ');
+  const out = await emit(a, 'sales', {
+    id, kind: 'message_draft', outputType: 'message', v: NONE,
+    content: { client_id: m.clientId, supplier_ids: m.supplierIds, order_id: m.orderId ?? null, kind: m.kind, quote_id: m.quoteId, text: m.text },
+    card: {
+      step: 'message_review', stepType: 'request_approval',
+      change: m.kind === 'rfq' ? `Approve asking ${suppliers.length === 1 ? names : `${suppliers.length} suppliers (${names})`} for a price, for ${client.name}?` : `Approve this order to ${names} for ${client.name}'s order?`,
+      before: null, after: { text: m.text },
+      source: { type: 'message', ref: `message:${id}`, link: `/messages/${id}` },
+      confidence: { score: 'pending', reason: m.kind === 'rfq' ? 'Written with fixed wording from the request you typed; no model wrote it.' : `Written from the approved quote with a fixed template (quote:${m.quoteId}); no model wrote it.` },
       suggested_action: 'approve',
     },
   });

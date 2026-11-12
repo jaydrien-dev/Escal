@@ -791,5 +791,16 @@
   "pause.resume": "TODO-TRANSLATE: 恢复",
   "pause.banner": "TODO-TRANSLATE: 所有自动运行的事情已暂停。聊天和批准仍然可用。",
   "pause.nowOn": "TODO-TRANSLATE: 已暂停。恢复之前不会有任何自动运行。",
-  "pause.nowOff": "TODO-TRANSLATE: 已恢复。一切重新运行。"
+  "pause.nowOff": "TODO-TRANSLATE: 已恢复。一切重新运行。",
+  "money.title": "TODO-TRANSLATE: 资金",
+  "money.note": "TODO-TRANSLATE: 客户欠你的和你欠供应商的，来自已批准的报价和供应商订单。没有连接支付服务，所以这是团队的说法：客户从“已确认”起计入，直到你标记为“已付款”；供应商订单计入，直到你标记已付款。部分付款不会扣除。",
+  "money.setup": "TODO-TRANSLATE: 阶段列表需要有“Confirmed”和“Paid”两个阶段（按此顺序）才能知道欠款。请在设置中添加。",
+  "money.owedToYou": "TODO-TRANSLATE: 客户欠你",
+  "money.youOwe": "TODO-TRANSLATE: 你欠供应商",
+  "money.noneIn": "TODO-TRANSLATE: 目前没有客户欠你钱。",
+  "money.noneOut": "TODO-TRANSLATE: 目前你没有欠供应商钱。",
+  "money.days": "TODO-TRANSLATE: {n} 天",
+  "money.for": "TODO-TRANSLATE: 为 {client}",
+  "money.markPaid": "TODO-TRANSLATE: 已付款",
+  "money.paid": "TODO-TRANSLATE: 已标记为已付款。"
 }

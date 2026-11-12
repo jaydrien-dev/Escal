@@ -14,7 +14,7 @@ import { CutOffError } from '../agents/llm.ts';
 import { MAX_PARTS, MAX_PART_CHARS } from '../config/asks.ts';
 import { compactThread, contextFor } from '../agents/context.ts';
 import { createClient, stageList, visibleClientIds } from './clients.ts';
-import { jobFromChat, listNotes, prepareBulkQuote, prepareMessage, prepareQuote, prepareRepeat, type QuoteParser } from './session.ts';
+import { compareSuppliers, jobFromChat, listNotes, prepareBulkQuote, prepareMessage, prepareQuote, prepareRepeat, prepareRfq, proposeSupplierOrders, type QuoteParser, type RfqReader } from './session.ts';
 import { changeSummary, type Definition } from '../workflows/definition.ts';
 
 // The Chat (spec 6.4, 7). Every agent can be reached here, but nobody picks one: Jev routes each message (a typed
@@ -27,7 +27,7 @@ export type ChatAgent = Agent;
 // assist: reads uploaded documents in the background. Left out, uploads are only stored (until processPending runs).
 // sender: sends an email when a mail server is set (the invitation link; the daily digest has its own). Left out, nothing is emailed.
 export type ClientReader = (text: string) => Promise<{ name?: string } | null>;
-export interface ChatDeps { ask?: (prompt: string) => Promise<string>; contextWindow?: number; jev: Jev; drafter: Drafter; writer: Writer; quoter?: QuoteParser; clientReader?: ClientReader; team?: TeamDeps; assist?: Assist; sender?: { send(m: { to: string; subject: string; text: string }): Promise<void> } }
+export interface ChatDeps { rfqReader?: RfqReader; ask?: (prompt: string) => Promise<string>; contextWindow?: number; jev: Jev; drafter: Drafter; writer: Writer; quoter?: QuoteParser; clientReader?: ClientReader; team?: TeamDeps; assist?: Assist; sender?: { send(m: { to: string; subject: string; text: string }): Promise<void> } }
 export type ChatResult = { status: 'handled'; agent: ChatAgent; routedBy: 'jev' | 'person' } | { status: 'unsure'; reason: string };
 
 export const ROUTE_QUESTION: JevQuestion = {
@@ -54,6 +54,9 @@ export const ACTION_QUESTION: JevQuestion = {
   criteria: {
     quote: 'Prepare a quote for this client: what to quote, how many, at what price or markup',
     repeat: 'Quote this client the same as their last quote again: the same items, quantities and prices, with nothing new said',
+    rfq: 'Ask the suppliers for a price on something this client wants: what it is and, if said, how many',
+    compare: 'Compare what the suppliers charge for an item, or say which supplier is cheapest',
+    supplier_order: 'Place the order for this client with the suppliers: buy what the approved quote needs',
     confirm: 'Write the order confirmation for this client',
     remind: 'Write a payment reminder for this client',
     job: 'Add a small job or to-do to this client\'s list',
@@ -185,6 +188,9 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
       await say(a, threadId, 'user', text, 'sales');
       await audit(a, 'sales', 'jev', threadId);
       if (q.label === 'repeat') await prepareRepeat(a, threadId);
+      else if (q.label === 'rfq') { if (d.rfqReader) await prepareRfq(a, d.rfqReader, threadId, text); else await say(a, threadId, 'agent', 'Asking suppliers is not connected here, so nothing was prepared.', 'sales'); }
+      else if (q.label === 'compare') { if (d.rfqReader) await compareSuppliers(a, d.rfqReader, threadId, text); else await say(a, threadId, 'agent', 'Comparing suppliers is not connected here.', 'sales'); }
+      else if (q.label === 'supplier_order') { if (!(await proposeSupplierOrders(a, threadId))) await say(a, threadId, 'agent', 'Nothing new to order: each supplier already has an order for this quote, or no line of the quote has a supplier.', 'sales'); }
       else if (q.label === 'quote') { if (d.quoter) await prepareQuote(a, d.quoter, threadId, text); else await say(a, threadId, 'agent', 'Quotes are not connected here, so nothing was prepared.', 'sales'); }
       else if (q.label === 'job') await jobFromChat(a, threadId, text);
       else await prepareMessage(a, threadId, q.label === 'confirm' ? 'confirmation' : 'reminder');

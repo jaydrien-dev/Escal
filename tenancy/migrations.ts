@@ -402,6 +402,30 @@ ALTER TABLE digest_links ADD CONSTRAINT digest_links_action_check CHECK (action 
     sql: `ALTER TABLE source_documents ADD COLUMN IF NOT EXISTS transcript text;
 GRANT UPDATE (transcript) ON source_documents TO escal_app;`,
   },
+  {
+    name: 'orders to suppliers, 13 Nov 2026',
+    sql: `
+CREATE TABLE IF NOT EXISTS supplier_orders (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  client_id uuid NOT NULL,
+  quote_id uuid NOT NULL,
+  supplier_id uuid NOT NULL,
+  items jsonb NOT NULL DEFAULT '[]',
+  total numeric NOT NULL,
+  currency text NOT NULL,
+  status text NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'approved', 'sent', 'paid', 'cancelled')),
+  approval_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  approved_at timestamptz,
+  paid_at timestamptz,
+  paid_by uuid
+);
+GRANT SELECT, INSERT ON supplier_orders TO escal_app;
+GRANT UPDATE (status, approval_id, approved_at, paid_at, paid_by) ON supplier_orders TO escal_app;
+CREATE INDEX IF NOT EXISTS supplier_orders_by_quote ON supplier_orders (tenant_id, quote_id, supplier_id);
+`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

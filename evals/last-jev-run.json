@@ -1,5 +1,5 @@
 {
-  "at": "2026-11-12T05:08:00.347Z",
+  "at": "2026-11-12T05:18:58.402Z",
   "threshold": 0.7,
   "report": [
     {
@@ -11,13 +11,13 @@
       "sure": 56,
       "accuracyWhenSure": 0.9821428571428571,
       "unsureShare": 0,
-      "ece": 0.016071428571428834,
+      "ece": 0.011964285714285634,
       "wrong": [
         {
           "text": "Can you check if the delivery order matches the quote?",
           "want": "builder",
           "got": "sales",
-          "confidence": 0.8
+          "confidence": 0.77
         }
       ]
     },
@@ -30,7 +30,7 @@
       "sure": 12,
       "accuracyWhenSure": 1,
       "unsureShare": 0,
-      "ece": 0.0183333333333332,
+      "ece": 0.015000000000000013,
       "wrong": []
     },
     {
@@ -42,19 +42,19 @@
       "sure": 19,
       "accuracyWhenSure": 1,
       "unsureShare": 0.050000000000000044,
-      "ece": 0.0470000000000001,
+      "ece": 0.055000000000000056,
       "wrong": []
     },
     {
       "suite": "client chat: what is being asked for",
-      "total": 18,
-      "answered": 18,
+      "total": 29,
+      "answered": 29,
       "errors": 0,
       "accuracy": 1,
-      "sure": 16,
+      "sure": 27,
       "accuracyWhenSure": 1,
-      "unsureShare": 0.11111111111111116,
-      "ece": 0.07888888888888887,
+      "unsureShare": 0.06896551724137934,
+      "ece": 0.06413793103448284,
       "wrong": []
     },
     {
@@ -66,7 +66,7 @@
       "sure": 14,
       "accuracyWhenSure": 1,
       "unsureShare": 0,
-      "ece": 0.004285714285714226,
+      "ece": 0.005714285714285672,
       "wrong": []
     },
     {
@@ -78,7 +78,7 @@
       "sure": 16,
       "accuracyWhenSure": 1,
       "unsureShare": 0,
-      "ece": 0.036250000000000115,
+      "ece": 0.03750000000000009,
       "wrong": []
     },
     {
@@ -102,7 +102,7 @@
       "sure": 12,
       "accuracyWhenSure": 1,
       "unsureShare": 0,
-      "ece": 0.016666666666666607,
+      "ece": 0.021666666666666612,
       "wrong": []
     },
     {
@@ -126,7 +126,7 @@
       "sure": 16,
       "accuracyWhenSure": 1,
       "unsureShare": 0.11111111111111116,
-      "ece": 0.10611111111111103,
+      "ece": 0.10388888888888884,
       "wrong": []
     },
     {
@@ -138,7 +138,7 @@
       "sure": 20,
       "accuracyWhenSure": 1,
       "unsureShare": 0,
-      "ece": 0.024499999999999977,
+      "ece": 0.018000000000000016,
       "wrong": []
     }
   ]

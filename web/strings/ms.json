@@ -791,5 +791,16 @@
   "pause.resume": "TODO-TRANSLATE: Sambung semula",
   "pause.banner": "TODO-TRANSLATE: Semua yang automatik dijeda. Sembang dan kelulusan masih berfungsi.",
   "pause.nowOn": "TODO-TRANSLATE: Dijeda. Tiada apa berjalan sendiri sehingga anda sambung semula.",
-  "pause.nowOff": "TODO-TRANSLATE: Disambung semula. Semua berjalan semula."
+  "pause.nowOff": "TODO-TRANSLATE: Disambung semula. Semua berjalan semula.",
+  "money.title": "TODO-TRANSLATE: Wang",
+  "money.note": "TODO-TRANSLATE: Apa yang pelanggan hutang kepada anda dan apa yang anda hutang kepada pembekal, daripada sebut harga yang diluluskan dan pesanan pembekal. Tiada perkhidmatan pembayaran disambungkan, jadi ini ialah kata pasukan: pelanggan dikira dari Confirmed sehingga anda menandakan Paid, dan pesanan pembekal sehingga anda menandakannya dibayar. Bayaran separa tidak ditolak.",
+  "money.setup": "TODO-TRANSLATE: Senarai peringkat memerlukan peringkat bernama Confirmed dan Paid (mengikut susunan itu) untuk mengetahui apa yang terhutang. Tambah di Tetapan.",
+  "money.owedToYou": "TODO-TRANSLATE: Terhutang kepada anda",
+  "money.youOwe": "TODO-TRANSLATE: Anda hutang",
+  "money.noneIn": "TODO-TRANSLATE: Tiada pelanggan berhutang dengan anda sekarang.",
+  "money.noneOut": "TODO-TRANSLATE: Anda tidak berhutang dengan pembekal sekarang.",
+  "money.days": "TODO-TRANSLATE: {n} hari",
+  "money.for": "TODO-TRANSLATE: untuk {client}",
+  "money.markPaid": "TODO-TRANSLATE: Kami telah bayar",
+  "money.paid": "TODO-TRANSLATE: Ditandakan sebagai dibayar."
 }

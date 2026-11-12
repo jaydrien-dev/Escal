@@ -123,3 +123,6 @@ export const FAILED_JOB_FLAG_DAYS = 3;
 export const MAX_LESSONS_IN_PROMPT = 5;
 export const STALE_JOB_MINUTES = 30;
 export const MAX_FAILURE_STREAK = 4;
+// The order-to-cash chain (13 Nov 2026), placeholders: days after a payment request before a reminder is prepared, and how many reminders at most.
+export const PAYMENT_REMIND_AFTER_DAYS = 14;
+export const MAX_PAYMENT_REMINDERS = 2;

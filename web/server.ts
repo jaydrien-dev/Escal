@@ -13,10 +13,11 @@ import { llmWriter } from '../agents/writer.ts';
 import { ownerHtml, ownerView } from './owner.ts';
 import { alertsFor, resolveAlert, runLoops } from '../agents/loops.ts';
 import { allPaused } from '../agents/core.ts';
+import { sweepChainOften } from '../chat/chain.ts';
 import { briefHtml, briefView } from './brief.ts';
 import { todayHtml, todayView } from './today.ts';
 import { assignAction, completeAction, dailyBrief } from '../agents/secretary.ts';
-import { llmAsk, llmBrain, llmClientReader, llmQuoter } from '../agents/llm.ts';
+import { llmAsk, llmBrain, llmClientReader, llmQuoter, llmRfqReader } from '../agents/llm.ts';
 import { runQueued } from '../agents/team.ts';
 import { sweepQuietOften } from '../chat/followup.ts';
 import { proposeLessonsOften } from '../agents/lessons.ts';
@@ -91,7 +92,7 @@ const pageHeaders = (html: string, base: Record<string, string | string[]>) => {
 // The real services. Each fails politely when its key is missing (a person then decides).
 const realDeps = (storage: Storage): ChatDeps => {
   const jev = defaultJev();
-  return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, clientReader: llmClientReader, ask: llmAsk, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { chatTools: true, brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }) } };
+  return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, rfqReader: llmRfqReader, clientReader: llmClientReader, ask: llmAsk, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { chatTools: true, brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }) } };
 };
 export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = realDeps(storage)) {
   // Every page that carries one of the known scripts gets exactly that script allowed by its hash, whichever route sent it (an error page keeps the live updates too).
@@ -382,6 +383,7 @@ export const listen = (db: Queryable, storage: Storage, port = 0, deps?: ChatDep
             const dal = new TenantDal(db, id);
             if (await allPaused(dal)) continue; // the big red button: nothing automatic runs
             await runLoops(dal, d).catch(() => 0); // the helpers' recurring checks put alerts in the Inbox; they never send or change anything
+            await sweepChainOften(dal).catch(() => 0); // the next step of an order is prepared for one tap; nothing is sent
             await proposePricesOften(dal).catch(() => 0); // prices read from documents wait for a person as one card each
             await proposeLessonsOften(dal, d.jev).catch(() => 0); // the same kind of change made again and again becomes one proposal for a person
             await sweepQuietOften(dal).catch(() => 0); // an approved quote met by silence gets a follow-up drafted for one tap; nothing is sent
