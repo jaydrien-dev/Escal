@@ -717,5 +717,18 @@
   "inbox.glance.done": "TODO-TRANSLATE: 今天已替您完成",
   "inbox.lane.decide": "TODO-TRANSLATE: 需要您决定",
   "inbox.lane.work": "TODO-TRANSLATE: 问题和待办",
-  "inbox.lane.notes": "TODO-TRANSLATE: 笔记和整理"
+  "inbox.lane.notes": "TODO-TRANSLATE: 笔记和整理",
+  "inbox.alert.done": "TODO-TRANSLATE: 完成",
+  "inbox.alert.snooze": "TODO-TRANSLATE: 3天后再提醒我",
+  "inbox.alert.open": "TODO-TRANSLATE: 打开",
+  "inbox.alert.urgent": "TODO-TRANSLATE: 紧急",
+  "loops.title": "TODO-TRANSLATE: 自动检查",
+  "loops.note": "TODO-TRANSLATE: 每项检查由一位助手运行，只会在收件箱放一条提醒，不会发送或更改任何内容。使用模型的检查默认关闭。",
+  "loops.usesModel": "TODO-TRANSLATE: 使用模型",
+  "loops.on": "TODO-TRANSLATE: 开",
+  "loops.off": "TODO-TRANSLATE: 关",
+  "loops.turnOn": "TODO-TRANSLATE: 开启",
+  "loops.turnOff": "TODO-TRANSLATE: 关闭",
+  "loops.nowOn": "TODO-TRANSLATE: 该检查已开启。",
+  "loops.nowOff": "TODO-TRANSLATE: 该检查已关闭。"
 }

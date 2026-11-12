@@ -24,7 +24,7 @@ const jev = (calls: string[] = []): Jev => ({
 });
 
 test('there are seven helpers, the observer is gone, and every kind of step has at least one helper who can take it', () => {
-  expect([...AGENTS]).toEqual(['builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy']);
+  expect([...AGENTS]).toEqual(['builder', 'sales', 'admin', 'secretary', 'marketing', 'research']);
   expect(existsSync('observer')).toBe(false);
   for (const t of STEP_TYPES) expect(agentsFor({ type: t }).length, t).toBeGreaterThan(0);
   expect(agentsFor({ type: 'lookup', connector: 'web_page' }).sort()).toEqual(['builder', 'research']); // the two helpers with a browser
@@ -39,7 +39,7 @@ test('a step names its helpers, and only helpers who can do that kind of step; n
   expect(ok({}).ok).toBe(true);
   expect(ok({ agents: ['robot'] })).toMatchObject({ ok: false, problems: [expect.stringContaining('does not exist')] });
   expect(ok({ agents: [] }).ok).toBe(false);
-  expect(ok({ agents: ['sales', 'marketing', 'admin', 'strategy'] }).ok).toBe(false); // at most three
+  expect(ok({ agents: ['sales', 'marketing', 'admin', 'research'] }).ok).toBe(false); // at most three
   expect(ok({ agents: ['sales', 'sales'] }).ok).toBe(false);
   const route = validateDefinition(base([{ id: 's1', type: 'route', label: 'Decide where it goes', agents: ['marketing'] }]), CTX);
   expect(route).toMatchObject({ ok: false, problems: [expect.stringContaining('Marketing agent, which cannot do that kind of step')] });

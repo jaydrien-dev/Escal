@@ -10,7 +10,7 @@ import { richText } from './rich.ts';
 // Chat, Business and Settings (Session 12). Same rules as pages.ts: plain words, no code, escaped text, forms only.
 export type Notice = { ok: string } | { error: string };
 export const banner = (n?: Notice) => !n ? '' : 'error' in n ? `<p class="banner error" role="alert">${esc(n.error)}</p>` : `<p class="banner" role="status">${esc(n.ok)}</p>`;
-const agentName = (c: Ctx, k: string) => t(c.lang, `agent.${k}`);
+const agentName = (c: Ctx, k: string) => t(c.lang, `agent.${k === 'strategy' ? 'admin' : k}`); // rows from before Strategy joined Admin say strategy
 export const btn = (c: Ctx, key: string, action: string, cls = '', extra = '') => `<form method="post" action="${action}" class="inline">${extra}<button${cls ? ` class="${cls}"` : ''}>${esc(t(c.lang, key))}</button></form>`;
 const field = (c: Ctx, key: string, input: string) => `<p><label>${esc(t(c.lang, key))}${input}</label></p>`;
 
@@ -23,7 +23,7 @@ export interface ChatView {
   current: { id: string | null; title: string | null; context?: { percent: number; used: number; limit: number }; client?: { by: string | null; email: string | null; stage: string; stages: string[]; people: { id: string; name: string }[]; jobs: { id: string; title: string; status: 'open' | 'done' }[]; requests: { id: string; reference: string; title: string; stage: string; status: string }[]; notes: { id: string; text: string }[]; access: { id: string; name: string }[]; payments: { id: string; amount: string | number | null; currency: string | null; note: string | null; status: string }[]; admin: boolean } };
 }
 const agentKey = (k: string) => k;
-const AGENT_KEYS = ['builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy'];
+const AGENT_KEYS = ['builder', 'sales', 'admin', 'secretary', 'marketing', 'research'];
 
 // One dot per agent, coloured by a placeholder token (the colours are not approved yet). The name is always available as text.
 const dot = (c: Ctx, k: string) => `<span class="adot a-${k}" role="img" aria-label="${esc(agentName(c, k))}" title="${esc(agentName(c, k))}"></span>`;
@@ -133,7 +133,7 @@ export interface WorkflowView {
 }
 export interface TeamLine { agent: string; goal: string; status: string; turns: number; calls: number; child: boolean }
 export interface BusinessView {
-  admin: boolean; nodes: NodeView[]; agents: { key: string; paused: boolean }[]; workflows: WorkflowView[]; team: TeamLine[];
+  admin: boolean; nodes: NodeView[]; agents: { key: string; paused: boolean }[]; workflows: WorkflowView[]; team: TeamLine[]; loops?: { id: string; title: string; agent: string; usesModel: boolean; on: boolean }[];
 }
 
 const itemRow = (c: Ctx, i: ItemView) => `<li><strong>${esc(i.label)}</strong>${i.value ? `: ${esc(i.value)}` : ''}<br><span class="tag">${esc(t(c.lang, `trust.${i.trust}`))}</span>`
@@ -170,12 +170,14 @@ export function businessPage(c: Ctx, v: BusinessView, ops: OpsView, n?: Notice):
       + `<details><summary>${esc(t(c.lang, 'diagram.typeIt'))}</summary><form method="post" action="/business/setup">${field(c, 'diagram.prompt', '<textarea name="prompt" required></textarea>')}<button>${esc(t(c.lang, 'diagram.make'))}</button></form></details>`;
   const agents = v.agents.map((x) => `<li><strong>${esc(agentName(c, x.key))}</strong> <span class="tag${x.paused ? ' paused' : ' on'}">${esc(t(c.lang, x.paused ? 'agents.paused' : 'agents.running'))}</span> `
     + (v.admin ? btn(c, x.paused ? 'agents.resume' : 'agents.pause', `/business/agents/${x.key}/${x.paused ? 'resume' : 'pause'}`, x.paused ? 'primary' : '') : '') + '</li>').join('');
+  const loopsHtml = (v.loops ?? []).length ? `<h3>${esc(t(c.lang, 'loops.title'))}</h3><p class="muted">${esc(t(c.lang, 'loops.note'))}</p><ul class="list">${v.loops!.map((x) => `<li><strong>${esc(x.title)}</strong> <span class="muted">${esc(agentName(c, x.agent))}${x.usesModel ? ` · ${esc(t(c.lang, 'loops.usesModel'))}` : ''}</span> <span class="tag${x.on ? ' on' : ''}">${esc(t(c.lang, x.on ? 'loops.on' : 'loops.off'))}</span> `
+    + (v.admin ? btn(c, x.on ? 'loops.turnOff' : 'loops.turnOn', `/business/loops/${x.id}/${x.on ? 'off' : 'on'}`, x.on ? '' : 'primary') : '') + '</li>').join('')}</ul>` : '';
   // The running rules come first and are open. The rest is one tap away, folded, so the page stays calm.
   const fold = (key: string, body: string) => `<details class="fold"><summary>${esc(t(c.lang, key))}</summary>${body}</details>`;
   return page(c, t(c.lang, 'tab.business'), `<h1>${esc(t(c.lang, 'tab.business'))}</h1>${banner(n)}`
     + (v.nodes.length ? `<p class="muted">${esc(t(c.lang, 'biz.progress', { n: v.nodes.filter((x) => x.status === 'active').length, total: v.nodes.length }))}</p>` : '')
     + operationsBody(c, ops)
-    + fold('agents.title', `<p class="muted">${esc(t(c.lang, v.admin ? 'agents.intro' : 'agents.introView'))}</p><ul class="list">${agents}</ul>`
+    + fold('agents.title', `<p class="muted">${esc(t(c.lang, v.admin ? 'agents.intro' : 'agents.introView'))}</p><ul class="list">${agents}</ul>${loopsHtml}`
       + `<h3>${esc(t(c.lang, 'team.title'))}</h3>` + (v.team.length ? `<ul class="list">${v.team.map((x) => `<li><strong>${esc(agentName(c, x.agent))}</strong> <span class="tag${x.status === 'running' ? ' on' : x.status === 'failed' || x.status === 'stopped' ? ' paused' : ''}">${esc(t(c.lang, `team.status.${x.status}`))}</span>${x.child ? ` <span class="tag">${esc(t(c.lang, 'team.handedOver'))}</span>` : ''}<br>${esc(x.goal)}<br><span class="muted">${esc(t(c.lang, 'team.counts', { turns: x.turns, calls: x.calls }))}</span></li>`).join('')}</ul>` : `<p class="muted">${esc(t(c.lang, 'team.none'))}</p>`))
     + fold('diagram.title', `<p class="muted">${esc(t(c.lang, 'diagram.intro'))}</p>${diagram}`)
     + fold('wf.title', v.workflows.length ? v.workflows.map((w) => workflowBlock(c, w, v.admin)).join('') : `<p>${esc(t(c.lang, 'wf.empty'))}</p>`), 'business');

@@ -9,6 +9,7 @@ import { onboardingSteps } from '../accounts/onboarding.ts';
 import { acceptRoleOffer, adminWarning, AccountError, changeRole, confirmMfa, invite, reinstate, requireAdmin, startMfa, suspend, visibleAssignments, type Actor, type Role } from '../accounts/accounts.ts';
 import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { AGENT_NAME, AGENTS, pausedAgents, setAgentPaused, type Pausable } from '../agents/core.ts';
+import { loopStates, setLoopOn } from '../agents/loops.ts';
 import { setMarginThreshold } from '../agents/sales.ts';
 import { recentTasks } from '../agents/team.ts';
 import { sttEnabled } from '../chat/transcribe.ts';
@@ -48,7 +49,7 @@ const MAX_UPLOAD = 10_000_000;
 export interface Route { a: Actor; c: Ctx; url: URL; post: boolean; req: IncomingMessage; form: () => Promise<URLSearchParams>; deps: ChatDeps; storage: Storage }
 export type Reply = { status: number; html: string } | { to: string };
 
-const OK_KEYS = ['wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
+const OK_KEYS = ['loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
 const pausable = (k: string): k is Pausable => (AGENTS as readonly string[]).includes(k);
 const agentKey = (k: string) => k;
 const done = (path: string, key: string, agent?: string): Reply => ({ to: `${path}?ok=${key}${agent ? `&agent=${agent}` : ''}` });
@@ -132,7 +133,7 @@ async function businessView(a: Actor, c: Ctx): Promise<BusinessView> {
     const back = live && vs.find((v) => v.status === 'retired' && v.version < live.version);
     workflows.push({ id: w.id, name: w.name, liveVersion: live?.version ?? null, practice: w.dry_run, problem, shown, versions: vs.map((v) => ({ version: v.version, status: v.status, by: by(v.created_by) })), rollbackTo: back?.version ?? null, draftVersionId: draft?.id ?? null });
   }
-  return { admin: a.role === 'admin', nodes, agents: [...AGENTS].map((k) => ({ key: agentKey(k), paused: paused.includes(k) })), workflows, team: a.role === 'admin' ? await recentTasks(a.dal) : [] };
+  return { admin: a.role === 'admin', nodes, agents: [...AGENTS].map((k) => ({ key: agentKey(k), paused: paused.includes(k) })), workflows, team: a.role === 'admin' ? await recentTasks(a.dal) : [], loops: await loopStates(a) };
 }
 
 // Business > Memory: every current item the person may see, narrowed by what they typed. Search is plain matching on the key, field and value.
@@ -300,6 +301,8 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       await firstRun(a, said);
       return done('/business', 'diagram.made');
     }
+    const lp = p.match(/^\/business\/loops\/([a-z][a-z0-9_]*)\/(on|off)$/);
+    if (lp) { await setLoopOn(a, lp[1], lp[2] === 'on'); return done('/business', lp[2] === 'on' ? 'loops.nowOn' : 'loops.nowOff'); }
     let m = p.match(/^\/business\/agents\/(\w+)\/(pause|resume)$/);
     if (m) {
       const key = m[1];

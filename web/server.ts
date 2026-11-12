@@ -11,6 +11,7 @@ import { productionExecutors } from '../workflows/dispatch.ts';
 import { sweepRuns } from '../workflows/engine.ts';
 import { llmWriter } from '../agents/writer.ts';
 import { ownerHtml, ownerView } from './owner.ts';
+import { alertsFor, resolveAlert, runLoops } from '../agents/loops.ts';
 import { briefHtml, briefView } from './brief.ts';
 import { todayHtml, todayView } from './today.ts';
 import { assignAction, completeAction, dailyBrief } from '../agents/secretary.ts';
@@ -106,7 +107,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
   }
 
   const extras = async (a: Actor) => {
-    const x = { memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), tasks: await taskInbox(a), admin: a.role === 'admin' };
+    const x = { memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), tasks: await taskInbox(a), alerts: (await alertsFor(a)).map((x) => ({ id: x.id, agent: x.agent, summary: x.summary, reason: x.reason, link: x.link, draft: x.draft, lane: x.lane, urgent: x.urgent })), admin: a.role === 'admin' };
     // The closing lines and the next getting-started step are only worked out when they can show (an empty Inbox, an admin who is not set up yet).
     const ov = await ownerView(a);
     const bv = await briefView(a);
@@ -117,7 +118,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
   // The number on the Inbox tab and in the browser tab title, on every page. ponytail: recounted per page view; cache it if a tenant gets big.
   async function waiting(a: Actor): Promise<number> {
     const [cards, x] = await Promise.all([inbox(a), extras(a)]);
-    return cards.length + x.memory.length + x.work.length + x.tasks.length + (x.offer ? 1 : 0);
+    return cards.length + x.memory.length + x.work.length + x.tasks.length + x.alerts.length + (x.offer ? 1 : 0);
   }
 
   async function trail(a: Actor, id: string) {
@@ -276,6 +277,15 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         }
         return redirect(res, '/inbox?ok=inbox.mem.done');
       }
+      const alert = url.pathname.match(new RegExp(`^/inbox/alert/(${UUID})/(done|snooze)$`));
+      if (alert && post) {
+        try { await resolveAlert(a, alert[1], alert[2] as 'done' | 'snooze'); }
+        catch (e) {
+          if (!(e instanceof AccountError)) throw e;
+          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
+        }
+        return redirect(res, '/inbox');
+      }
       const task = url.pathname.match(new RegExp(`^/inbox/task/(${UUID})/(done|candidate|override)$`));
       if (task && post) {
         try { await taskAct(a, storage, req, task[1], task[2], () => form(req)); }
@@ -368,6 +378,7 @@ export const listen = (db: Queryable, storage: Storage, port = 0, deps?: ChatDep
         void (async () => {
           for (const id of await listTenantIds(db)) {
             const dal = new TenantDal(db, id);
+            await runLoops(dal, d).catch(() => 0); // the helpers' recurring checks put alerts in the Inbox; they never send or change anything
             await proposePricesOften(dal).catch(() => 0); // prices read from documents wait for a person as one card each
             await proposeLessonsOften(dal, d.jev).catch(() => 0); // the same kind of change made again and again becomes one proposal for a person
             await sweepQuietOften(dal).catch(() => 0); // an approved quote met by silence gets a follow-up drafted for one tap; nothing is sent

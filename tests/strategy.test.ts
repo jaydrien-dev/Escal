@@ -73,9 +73,9 @@ test('strategy output is an approval item only: nothing live changes', async () 
   expect(r.recommendations[0].text).toMatch(/moved up 10\.0%.*1 quote\(s\) use this price/);
   for (const rec of r.recommendations) {
     const [ap] = await s.admin.dal.find<{ status: string; created_by: string; step_type: string }>('approvals', { id: rec.approvalId });
-    expect(ap).toMatchObject({ status: 'pending', created_by: 'agent:strategy', step_type: 'request_approval' });
+    expect(ap).toMatchObject({ status: 'pending', created_by: 'agent:admin', step_type: 'request_approval' });
   }
-  const outs = (await listOutputs(s.admin, 'strategy')) as { approval_id: string | null }[];
+  const outs = (await listOutputs(s.admin, 'admin')) as { approval_id: string | null }[];
   expect(outs).toHaveLength(2);
   expect(outs.every((o) => o.approval_id)).toBe(true);
   // Nothing else moved.
@@ -184,7 +184,7 @@ test('the session resumes with the same chat and diagram after a reload', async 
   expect(again).toEqual(first);
   expect(admin2).toEqual(first);
   expect(first.messages.map((m) => m.role)).toEqual(['user', 'agent', 'user', 'agent', 'agent', 'agent']);
-  expect(first.nodes.filter((n) => n.kind === 'department')).toHaveLength(7);
+  expect(first.nodes.filter((n) => n.kind === 'department')).toHaveLength(6);
   expect(first.nodes.some((n) => n.label === 'Reorder check' && n.status === 'idea')).toBe(true);
   expect(first.research).toMatchObject([{ id: jobId, status: 'queued' }]);
 });
@@ -223,7 +223,7 @@ test('a brainstorm idea shows the Unverified label until evidence is attached', 
   const ws = await workspace(s.emp);
   expect(ws.messages.every((x) => x.label === 'unverified' && x.content.startsWith('Unverified idea:'))).toBe(true);
   expect(ws.nodes.every((n) => n.status === 'idea' && n.label_tag === 'Unverified' && !n.runs)).toBe(true);
-  expect((await listOutputs(s.emp, 'strategy')) as unknown[]).toHaveLength(1);
+  expect((await listOutputs(s.emp, 'admin')) as unknown[]).toHaveLength(1);
 
   await attachEvidence(s.emp, ideas[0].nodeId, { ref: 'source_document:interview#line 2', note: 'a client asked' });
   const after = (await workspace(s.emp)).nodes.find((n) => n.id === ideas[0].nodeId)!;
@@ -249,7 +249,7 @@ test('idea-to-business intake is unreachable with its flag OFF', async () => {
 test('a paused strategy agent does nothing; tenants cannot see each other', async () => {
   const s = await setup();
   await addNode(s, 'idea');
-  await setAgentPaused(s.admin, 'strategy', true);
+  await setAgentPaused(s.admin, 'admin', true);
   await expect(chat(s.emp, 'hello', writerStub('hi'))).rejects.toThrow(AgentPausedError);
   await expect(analyse(s.admin)).rejects.toThrow(AgentPausedError);
   expect(await count(s, 'chat_messages')).toBe(0);
@@ -269,5 +269,5 @@ test('research is its own agent: pausing it stops research, and its summary is i
   await setAgentPaused(s.admin, 'research', false);
   await runResearch(s.admin, job, async () => ({ summary: 'Two notes.', evidence: [{ ref: 'https://example.test/n', note: 'n' }] }));
   expect(await listOutputs(s.admin, 'research')).toMatchObject([{ kind: 'research_summary' }]);
-  expect(await listOutputs(s.admin, 'strategy')).toHaveLength(0);
+  expect(await listOutputs(s.admin, 'admin')).toHaveLength(0);
 });

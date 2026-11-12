@@ -996,6 +996,29 @@ CREATE TABLE meeting_actions (
 );
 GRANT SELECT, INSERT ON meeting_actions TO escal_app;
 GRANT UPDATE (owner_profile_id, due_on, status, done_at, done_by) ON meeting_actions TO escal_app;
+-- Alerts the helpers' recurring checks put in the Inbox (founder, 12 Nov 2026). One row per thing found; a person marks it done or snoozes it.
+CREATE TABLE loop_alerts (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  loop text NOT NULL,
+  agent text NOT NULL,
+  key text NOT NULL,
+  summary text NOT NULL CHECK (summary <> ''),
+  reason text NOT NULL CHECK (reason <> ''),
+  source text NOT NULL CHECK (source <> ''),
+  link text,
+  draft text,
+  lane text NOT NULL DEFAULT 'work' CHECK (lane IN ('decide', 'work', 'notes')),
+  urgent boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
+  snooze_until timestamptz,
+  raised_at timestamptz NOT NULL DEFAULT now(),
+  resolved_at timestamptz,
+  resolved_by uuid
+);
+GRANT SELECT, INSERT ON loop_alerts TO escal_app;
+GRANT UPDATE (status, snooze_until, resolved_at, resolved_by) ON loop_alerts TO escal_app;
+CREATE INDEX loop_alerts_by_loop ON loop_alerts (tenant_id, loop, key);
 CREATE INDEX chat_messages_by_thread ON chat_messages (tenant_id, thread_id, seq);
 -- The text of every stored document in pieces, for ranked full-text search (founder, 11 Nov 2026: top-tier context). Derived data: the original file is
 -- the record, this only lets a helper find the right passage. Never changed, only added to.

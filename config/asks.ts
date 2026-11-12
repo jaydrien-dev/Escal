@@ -107,3 +107,7 @@ export const WORKDAY_END_HOUR = 18;
 // Which sign-in options are offered (founder, 11 Nov 2026: Microsoft is a future addition). Microsoft 365 is built and tested, and switched off here: no
 // button, and its sign-in routes refuse. Add 'microsoft' to turn it back on (its app registration steps are in docs/INTEGRATIONS.md, "Future additions").
 export const SIGN_IN_PROVIDERS: readonly string[] = ['google'];
+
+// The helpers' recurring checks (12 Nov 2026). At most this many new alerts from one check in one pass (a broken check cannot flood the Inbox), and how long "remind me" hides one. Placeholders.
+export const MAX_NEW_ALERTS_PER_RUN = 10;
+export const SNOOZE_DAYS = 3;

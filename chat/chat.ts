@@ -3,6 +3,7 @@ import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { agentChat } from '../agents/chat.ts';
 import { startFromChat, type TeamDeps } from '../agents/team.ts';
 import { AGENTS, type Agent } from '../agents/core.ts';
+import { canonicalAgent } from '../agents/capabilities.ts';
 import type { Writer } from '../agents/writer.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { decide, type Jev, type JevQuestion } from '../decisions/jev.ts';
@@ -34,10 +35,10 @@ export const ROUTE_QUESTION: JevQuestion = {
   instructions: 'Which helper should take this request?',
   criteria: {
     builder: 'Create or change an automatic workflow, check or run one, or the day-to-day work of orders, order confirmations and order status',
-    strategy: 'Look at, plan or brainstorm the business, or ask about prices, margins, ideas or the business diagram',
+    plan: 'Look at, plan or brainstorm the business, or ask about prices, margins, ideas or the business diagram (the Admin helper plans)',
     research: 'Look into a topic on the internet or in other data and report back with sources',
     sales: 'Client enquiries, quotes, messages from clients and replies to them, and deliveries',
-    admin: 'Documents and filing, keeping track of what expires (a licence, a contract or an insurance renewal, and its reminder), expenses, or a question from the team about how things work here',
+    admin: 'Day-to-day back office: documents and filing, keeping track of what expires (a licence, a contract or an insurance renewal, and its reminder), expenses, or a question from the team about how things work here',
     secretary: 'Meetings and time with people: minutes, action items or a follow-up email after a meeting or call, who is free when and finding a time, a reminder about a person or a meeting, or what is on today',
     marketing: 'Marketing briefs and content drafts',
   },
@@ -96,7 +97,7 @@ const isAgent = (x: string): x is ChatAgent => (AGENTS as readonly string[]).inc
 // threadId null is the main conversation.
 // A chat's own messages are asked for by chat (indexed), not by loading every message of every chat.
 export const messages = async (a: Actor, threadId: string | null = null) =>
-  (threadId ? await a.dal.find<Msg>('chat_messages', { thread_id: threadId }) : (await a.dal.find<Msg>('chat_messages')).filter((m) => !m.thread_id)).sort((x, y) => Number(x.seq) - Number(y.seq));
+  (threadId ? await a.dal.find<Msg>('chat_messages', { thread_id: threadId }) : (await a.dal.find<Msg>('chat_messages')).filter((m) => !m.thread_id)).sort((x, y) => Number(x.seq) - Number(y.seq)).map((m) => (m.agent ? { ...m, agent: canonicalAgent(m.agent) as ChatAgent } : m)); // earlier Strategy rows read as Admin
 const say = (a: Actor, threadId: string | null, role: Msg['role'], content: string, agent: ChatAgent | null, label: 'question' | 'complete' | null = null) =>
   a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label, agent, thread_id: threadId });
 
@@ -121,14 +122,14 @@ export async function newThread(a: Actor, o: { title: string; agent: string | nu
   return id;
 }
 
-async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, recorded: boolean, threadId: string | null, work = false) {
+async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, recorded: boolean, threadId: string | null, work = false, plan = false) {
   // Earlier turns of this conversation, without the message being answered. Every agent gets them.
   // Strategy saves the message itself; the others are saved just below.
   // What the helper reads of this chat is managed like a context window: everything so far, or the latest summary plus what came after (agents/context.ts).
   const turns = async (saved: boolean) => { const all = threadId ? await contextFor(a, threadId, d.writer, d.contextWindow) : []; return all.slice(0, saved ? (recorded ? -2 : -1) : undefined); };
-  if (agent === 'strategy') {
+  if (agent === 'admin' && plan) {
     const history = await turns(recorded);
-    try { await strategyChat(a, text, d.writer, recorded, threadId, history); } catch (e) { if (e instanceof AccountError) throw e; throw new AccountError('The Strategy agent could not be reached. Nothing was changed. Try again in a moment.'); }
+    try { await strategyChat(a, text, d.writer, recorded, threadId, history); } catch (e) { if (e instanceof AccountError) throw e; throw new AccountError('The Admin agent could not be reached. Nothing was changed. Try again in a moment.'); }
     return;
   }
   if (!recorded) await say(a, threadId, 'user', text, agent);
@@ -219,7 +220,8 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
     await say(a, threadId, 'agent', UNSURE_TEXT, null, 'question');
     return { status: 'unsure', reason: r.reason };
   }
-  const agent: ChatAgent = r.ok ? r.label as ChatAgent : 'admin';
+  const plan = r.ok && r.label === 'plan'; // planning is the Admin helper's work in its workspace
+  const agent: ChatAgent = r.ok ? (plan ? 'admin' : r.label as ChatAgent) : 'admin';
   if (!r.ok) { await audit(a, 'admin', 'jev', threadId, `unsure, so the Admin helper took it: ${r.reason}`); await dispatch(a, d, 'admin', text, false, threadId); return { status: 'handled', agent: 'admin', routedBy: 'jev' }; }
   let work = false;
   if (agent === 'builder') {
@@ -228,7 +230,7 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
     work = k.label === 'work';
   }
   await audit(a, agent, 'jev', threadId);
-  await dispatch(a, d, agent, text, false, threadId, work);
+  await dispatch(a, d, agent, text, false, threadId, work, plan);
   return { status: 'handled', agent, routedBy: 'jev' };
 }
 
@@ -265,7 +267,7 @@ export async function sessions(a: Actor): Promise<Session[]> {
     if (!act && !th.client_id) continue;
     const seen = new Set(act?.agents ?? []);
     const client = th.client_id ? { id: th.client_id, stage: stages.get(th.client_id) ?? first } : undefined;
-    out.push({ id: th.id, title: th.title, last: act?.last ?? th.created_at, agents: AGENTS.filter((g) => seen.has(g)), ...(client && { client }) });
+    out.push({ id: th.id, title: th.title, last: act?.last ?? th.created_at, agents: AGENTS.filter((g) => seen.has(g) || (g === 'admin' && seen.has('strategy' as ChatAgent))), ...(client && { client }) });
   }
   return out.sort((x, y) => +new Date(y.last) - +new Date(x.last));
 }

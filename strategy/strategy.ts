@@ -11,7 +11,7 @@ import { listCurrent } from '../memory/memory.ts';
 import { startResearch } from '../agents/research.ts';
 import { startRun, type Executors } from '../workflows/engine.ts';
 
-// Strategy agent and workspace (spec 6.1, 6.4). It reads one tenant's records and proposes. It cannot act:
+// Planning (the Admin helper's strategy work) and its workspace (spec 6.1, 6.4). It reads one tenant's records and proposes. It cannot act:
 // every recommendation is an approval card, a node edit is a draft until its card is approved, and only an
 // Active node runs. This folder imports no connector and no sender; the model is passed in as a `Writer`.
 
@@ -27,7 +27,7 @@ interface Msg { id: string; seq: number | string; role: 'user' | 'agent'; conten
 export class FlagOffError extends AccountError {}
 
 export const say = (a: Actor, role: Msg['role'], content: string, o: { unverified?: boolean; nodeId?: string; threadId?: string | null } = {}) =>
-  a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label: o.unverified ? 'unverified' : null, node_id: o.nodeId ?? null, agent: 'strategy', thread_id: o.threadId ?? null });
+  a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label: o.unverified ? 'unverified' : null, node_id: o.nodeId ?? null, agent: 'admin', thread_id: o.threadId ?? null });
 
 export async function node(a: Actor, id: string): Promise<NodeRow> {
   const [n] = await a.dal.find<NodeRow>('strategy_nodes', { id });
@@ -55,7 +55,7 @@ export async function workspace(a: Actor) {
 
 // One prompt, then the diagram (existing businesses): the departments and the workflows already on file.
 export async function firstRun(a: Actor, prompt: string) {
-  await gate(a, 'strategy');
+  await gate(a, 'admin');
   if ((await a.dal.find('strategy_nodes')).length) throw new AccountError('the diagram is already set up');
   if (!prompt.trim()) throw new AccountError('tell me a little about the business first');
   await say(a, 'user', prompt);
@@ -69,24 +69,24 @@ export async function firstRun(a: Actor, prompt: string) {
     await a.dal.insert('strategy_nodes', { id: randomUUID(), kind: 'workflow', origin: 'mapped', label: w.name, workflow_id: w.id, status: w.active_version_id ? 'active' : 'idea' });
   }
   await say(a, 'agent', `I have mapped ${AGENTS.length} departments and ${workflows.length} workflow(s) from what is on file. Only Active items run. Tell me what to look at next.`);
-  await appendAudit(a.dal, { actor: 'agent:strategy', action: 'diagram.created', entity: `tenant:${a.dal.tenantId}`, after: { departments: AGENTS.length, workflows: workflows.length } });
+  await appendAudit(a.dal, { actor: 'agent:admin', action: 'diagram.created', entity: `tenant:${a.dal.tenantId}`, after: { departments: AGENTS.length, workflows: workflows.length } });
 }
 
 // --- Evidence, go or no-go, activation ------------------------------------------------------------------
 
 export async function attachEvidence(a: Actor, nodeId: string, e: Evidence) {
-  await gate(a, 'strategy');
+  await gate(a, 'admin');
   if (!e.ref.trim() || !e.note.trim()) throw new AccountError('evidence needs a source and a note');
   const n = await node(a, nodeId);
   await a.dal.update('strategy_nodes', { evidence: [...n.evidence, e] }, { id: n.id });
-  if (n.status === 'idea') await move(a, n, 'researched', 'agent:strategy', e.ref);
+  if (n.status === 'idea') await move(a, n, 'researched', 'agent:admin', e.ref);
   await appendAudit(a.dal, { actor: a.profileId, action: 'node.evidence', entity: `node:${n.id}`, after: e, source: e.ref });
 }
 
 interface Rec { key: string; text: string; refs: string[]; source: { type: string; ref: string; link: string }; nodeId?: string; reason: string }
 async function recommend(a: Actor, r: Rec) {
   const id = randomUUID();
-  const out = await emit(a, 'strategy', {
+  const out = await emit(a, 'admin', {
     id, kind: 'recommendation', v: NONE, content: { key: r.key, text: r.text, refs: r.refs },
     card: {
       step: 'strategy_recommendation', stepType: 'request_approval', change: r.text, before: null, after: { recommendation: r.text, evidence: r.refs },
@@ -99,7 +99,7 @@ async function recommend(a: Actor, r: Rec) {
 
 // Go or no-go: a researched node with evidence goes to a person as a card. Nothing is built from it.
 export async function proposeNode(a: Actor, nodeId: string, rationale: string) {
-  await gate(a, 'strategy');
+  await gate(a, 'admin');
   const n = await node(a, nodeId);
   if (n.status !== 'researched' || !n.evidence.length) throw new AccountError('only a researched node with evidence can be put forward');
   const r = await recommend(a, {
@@ -107,7 +107,7 @@ export async function proposeNode(a: Actor, nodeId: string, rationale: string) {
     source: { type: 'node', ref: `node:${n.id}`, link: `/business/${n.id}` }, nodeId: n.id,
     reason: `${n.evidence.length} piece(s) of evidence attached`,
   });
-  await move(a, n, 'proposed', 'agent:strategy', `approval:${r.approvalId}`);
+  await move(a, n, 'proposed', 'agent:admin', `approval:${r.approvalId}`);
   await say(a, 'agent', `I put "${n.label}" forward for a go or no-go. It needs a person's decision.`, { nodeId: n.id });
   return r;
 }
@@ -153,14 +153,14 @@ export async function runNode(a: Actor, nodeId: string, trigger: { type: string 
 
 // Editing a node writes a draft and raises a card. The node and its workflow stay as they are until the card is approved.
 export async function editNode(a: Actor, nodeId: string, change: { label?: string; links?: string[] }) {
-  await gate(a, 'strategy');
+  await gate(a, 'admin');
   const n = await node(a, nodeId);
   if (n.draft) throw new AccountError('this node already has a change waiting for a decision');
   if (change.label === undefined && change.links === undefined) throw new AccountError('nothing to change');
   if (change.label !== undefined && !change.label.trim()) throw new AccountError('a node needs a name');
   const known = new Set((await a.dal.find<NodeRow>('strategy_nodes')).map((x) => x.id));
   if (change.links?.some((l) => l === n.id || !known.has(l))) throw new AccountError('a link must point to another node on this diagram');
-  const out = await emit(a, 'strategy', {
+  const out = await emit(a, 'admin', {
     kind: 'node_edit', v: NONE, content: { node_id: n.id, change },
     card: {
       step: 'node_edit', stepType: 'request_approval', change: `Change "${n.label}" on the business diagram?`,
@@ -200,7 +200,7 @@ export async function setPriceMoveThreshold(a: Actor, share: number | null) {
 // or above the organisation's price move setting. Quotes below the margin threshold are grouped into one
 // recommendation. A key stops repeats.
 export async function analyse(a: Actor) {
-  await gate(a, 'strategy');
+  await gate(a, 'admin');
   const settings = ((await getOrganisation(a))?.settings ?? {}) as { price_move_threshold?: number | null };
   const priceMove = settings.price_move_threshold ?? null;
   if (priceMove === null) throw new AccountError('an admin must say how large a price move is worth raising (Settings) before prices can be analysed');
@@ -249,7 +249,7 @@ const RULES = 'You are a brainstorm partner for a business. You cannot act, send
 // Ideas come from the writer, grounded in this tenant's own records where it can cite one. A grounding reference is
 // a hint, not evidence, so every idea stays Unverified until someone attaches evidence. Ideas are nodes in Idea status.
 export async function brainstorm(a: Actor, topic: string, w: Writer) {
-  await gate(a, 'strategy');
+  await gate(a, 'admin');
   const facts: Record<string, string> = {};
   for (const c of (await a.dal.find<Change>('price_changes')).slice(0, 20)) facts[`price_change:${c.id}`] = `a price went from ${c.previous_value} to ${c.new_value}`;
   for (const q of (await a.dal.find<QuoteRow>('quotes')).slice(0, 20)) facts[`quote:${q.id}`] = `a quote (${q.status}) with margin ${q.margin ?? 'unknown'}`;
@@ -267,13 +267,13 @@ export async function brainstorm(a: Actor, topic: string, w: Writer) {
     await say(a, 'agent', `Unverified idea: ${i.text}${i.grounding.length ? ` (based on ${i.grounding[0]})` : ''}`, { unverified: true, nodeId: id });
     made.push({ nodeId: id, ...i });
   }
-  await emit(a, 'strategy', { kind: 'brainstorm', v: { model: w.model, prompt: w.promptVersion }, content: { topic, ideas: made } });
+  await emit(a, 'admin', { kind: 'brainstorm', v: { model: w.model, prompt: w.promptVersion }, content: { topic, ideas: made } });
   return made;
 }
 
 // `recorded`: the person's message is already saved (they were asked which agent, then chose this one).
 export async function chat(a: Actor, text: string, w: Writer, recorded = false, threadId: string | null = null, history: Turn[] = []) {
-  await gate(a, 'strategy');
+  await gate(a, 'admin');
   if (!text.trim()) throw new AccountError('write a message first');
   if (!recorded) await say(a, 'user', text, { threadId });
   const { nodes } = await workspace(a);
@@ -290,7 +290,7 @@ export async function chat(a: Actor, text: string, w: Writer, recorded = false, 
 // Records the idea as a node and queues desk research. Nothing is built; a person still decides every go.
 export async function startIdeaIntake(a: Actor, idea: string) {
   if (!(await isEnabled(a.dal, 'idea_to_business_intake'))) throw new FlagOffError('Idea-to-business intake is switched off.');
-  await gate(a, 'strategy');
+  await gate(a, 'admin');
   if (!idea.trim()) throw new AccountError('tell me about your idea');
   const id = randomUUID();
   await a.dal.insert('strategy_nodes', { id, kind: 'workflow', origin: 'intake', label: idea.trim().slice(0, 120) });

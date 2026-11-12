@@ -148,7 +148,8 @@ main:has(.chat-shell) .top{margin:0;padding:var(--space-1) var(--space-4)}
 main:has(.chat-shell) footer{display:none}
 .chat-shell{display:grid;grid-template-columns:minmax(0,1fr);height:calc(100dvh - 7rem)}
 .chat-side{display:none}
-.chat-main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;min-height:0}
+.chat-main{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;min-width:0;min-height:0}
+.chat-main>.chat-head{grid-row:1}.chat-main>.ctx{grid-row:2;display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;padding:var(--space-1) var(--space-4);border-bottom:0.0625rem solid var(--border-subtle)}.chat-main>.chat-scroll{grid-row:3}.chat-main>.composer{grid-row:4}
 .chat-head{display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-4);border-bottom:0.0625rem solid var(--border-subtle)}
 .chat-head h1{margin:0;font-size:var(--body-lg-size);line-height:var(--body-lg-line);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-head .btn{margin-left:auto;min-height:2.25rem;white-space:nowrap}
@@ -158,7 +159,7 @@ main:has(.chat-shell) footer{display:none}
 ol.bubbles{list-style:none;margin:0;padding:0}
 .b{display:flex;gap:var(--space-2);margin:0 0 var(--space-4);align-items:flex-start}
 .b.user{flex-direction:column;align-items:flex-end}
-.bubble{max-width:100%;min-width:0;border:0.0625rem solid var(--border-subtle);border-radius:var(--radius-lg);background:var(--surface-0);padding:var(--space-2) var(--space-4)}
+.bubble{max-width:100%;min-width:0;overflow-wrap:anywhere;border:0.0625rem solid var(--border-subtle);border-radius:var(--radius-lg);background:var(--surface-0);padding:var(--space-2) var(--space-4)}
 .b.user .bubble{max-width:85%;background:var(--surface-0);border-color:var(--border-control)}
 .b.agent .bubble{flex:1 1 auto;box-shadow:var(--shadow-card)}
 .b.typing .bubble{font-style:italic;opacity:.75}.b.typing .bubble::after{content:'.';animation:typing 1.2s steps(1,end) infinite}@keyframes typing{0%{content:'.'}33%{content:'..'}66%{content:'...'}}form.composer.sending .send{opacity:.6}@media (prefers-reduced-motion:reduce){.b.typing .bubble::after{animation:none;content:'...'}}

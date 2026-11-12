@@ -11,16 +11,15 @@ import { agentResearcher, inSlot, type TeamDeps } from './team.ts';
 import { earlier, type Writer } from './writer.ts';
 
 // Chat for the helpers (builder's day-to-day work, sales and service, admin, marketing) and research.
-// The strategy agent and the builder have their own chat code. Chat reads and drafts only: this file
+// Planning (the Admin helper's workspace) and the builder have their own chat code. Chat reads and drafts only: this file
 // imports no connector and no sender, and every change still has to go through an approval card.
 
 const FOCUS: Partial<Record<Agent, string>> = {
   builder: 'building and running workflows, and the day-to-day work: orders, order confirmations and order status',
   sales: 'enquiries, quotes, incoming client messages, replies and deliveries',
-  admin: 'documents, deadlines, filing, and questions from the team about how things work here',
+  admin: 'documents, deadlines, filing, questions from the team about how things work here, and planning the business',
   secretary: 'meetings, minutes, action items, follow-ups, finding a time and what is on today',
   marketing: 'briefs and content drafts',
-  strategy: 'planning the business',
 };
 const rules = (agent: Agent) => `You are the ${AGENT_NAME[agent]} for a business, helping with ${FOCUS[agent] ?? 'its area'}. You can only read and draft: you cannot send, change or approve anything, `
   + 'and anything that goes out or changes a record needs a person to approve it. The only facts you may state about this business are the ones listed under "What the business has on record" and, in a client session, under "Notes in this client session".'

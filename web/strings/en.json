@@ -717,5 +717,18 @@
   "inbox.glance.done": "done for you today",
   "inbox.lane.decide": "Needs your decision",
   "inbox.lane.work": "Questions and to-dos",
-  "inbox.lane.notes": "Notes and tidy-ups"
+  "inbox.lane.notes": "Notes and tidy-ups",
+  "inbox.alert.done": "Done",
+  "inbox.alert.snooze": "Remind me in 3 days",
+  "inbox.alert.open": "Open",
+  "inbox.alert.urgent": "Urgent",
+  "loops.title": "Automatic checks",
+  "loops.note": "Each check is run by one helper, only puts an alert in the Inbox, and never sends or changes anything. Checks that use the model start off.",
+  "loops.usesModel": "uses the model",
+  "loops.on": "On",
+  "loops.off": "Off",
+  "loops.turnOn": "Turn on",
+  "loops.turnOff": "Turn off",
+  "loops.nowOn": "That check is on.",
+  "loops.nowOff": "That check is off."
 }

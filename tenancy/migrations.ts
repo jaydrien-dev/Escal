@@ -338,6 +338,33 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS document_chunks_search ON document_chunks USING GIN (tsv);
       GRANT SELECT, INSERT ON document_chunks TO escal_app;`,
   },
+  {
+    name: 'alerts from the recurring checks of the helpers, 12 Nov 2026',
+    sql: `
+CREATE TABLE IF NOT EXISTS loop_alerts (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  loop text NOT NULL,
+  agent text NOT NULL,
+  key text NOT NULL,
+  summary text NOT NULL CHECK (summary <> ''),
+  reason text NOT NULL CHECK (reason <> ''),
+  source text NOT NULL CHECK (source <> ''),
+  link text,
+  draft text,
+  lane text NOT NULL DEFAULT 'work' CHECK (lane IN ('decide', 'work', 'notes')),
+  urgent boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
+  snooze_until timestamptz,
+  raised_at timestamptz NOT NULL DEFAULT now(),
+  resolved_at timestamptz,
+  resolved_by uuid
+);
+GRANT SELECT, INSERT ON loop_alerts TO escal_app;
+GRANT UPDATE (status, snooze_until, resolved_at, resolved_by) ON loop_alerts TO escal_app;
+CREATE INDEX IF NOT EXISTS loop_alerts_by_loop ON loop_alerts (tenant_id, loop, key);
+`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

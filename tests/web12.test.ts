@@ -33,7 +33,7 @@ const jevStub = (calls: unknown[] = []): Jev => ({
       const text = String((state as { request?: string }).request ?? '');
       if (q.type === 'choice' && 'client' in q.criteria) return { model: 'jev-test-1', answers: { q: choice(/new client/i.test(text) ? 'client' : 'other', 0.95) } }; // is this chat about one client
       if (q.type === 'choice' && 'build' in q.criteria) return { model: 'jev-test-1', answers: { q: choice(/workflow/.test(text) ? 'build' : 'work', 0.95) } }; // the Builder: a workflow, or day-to-day work
-      return { model: 'jev-test-1', answers: { q: /maybe/.test(text) ? choice('builder', 0.4) : choice(/workflow/.test(text) ? 'builder' : /look into/i.test(text) ? 'research' : /order/.test(text) ? 'builder' : /launch/.test(text) ? 'marketing' : 'strategy', 0.95) } };
+      return { model: 'jev-test-1', answers: { q: /maybe/.test(text) ? choice('builder', 0.4) : choice(/workflow/.test(text) ? 'builder' : /look into/i.test(text) ? 'research' : /order/.test(text) ? 'builder' : /launch/.test(text) ? 'marketing' : 'plan', 0.95) } };
     },
   },
 });
@@ -91,7 +91,7 @@ test('Chat routes a workflow request to the builder and shows the routing; other
 
     await s.go(`${path}/send`, { body: { text: 'How are my margins looking?' } }); // same session, another agent
     page = (await s.go(path)).text;
-    expect(page).toContain('Handled by the Strategy agent');
+    expect(page).toContain('Handled by the Admin agent');
     expect(page).toContain('Here is what I see.');
     expect(page).not.toMatch(/\{"|undefined|\[object/);
   } finally { s.server.close(); }
@@ -110,7 +110,7 @@ test('an unsure Jev hands the message to the Admin helper and nobody is picked f
 
     await s.go(`${path}/send`, { body: { text: 'How are my margins looking?' } }); // answers the question; routed afresh
     page = (await s.go(path)).text;
-    expect(page).toContain('From the Strategy agent');
+    expect(page).toContain('From the Admin agent');
     expect(page.match(/<p class="msg-text">maybe change how we handle things/g)).toHaveLength(1); // the first message is saved once
   } finally { s.server.close(); }
 
@@ -409,7 +409,7 @@ test('every message starts or continues a session; each session keeps its own me
     expect(home).toContain('Last active');
     expect(home.match(/href="\/chat\/t\//g)).toHaveLength(2);
     const row = home.split('<li>').find((x) => x.includes('Where is order 12'))!;
-    expect(row.match(/class="adot a-\w+"/g)).toEqual(['class="adot a-builder"', 'class="adot a-strategy"']); // the agents that took part, by name too
+    expect(row.match(/class="adot a-\w+"/g)).toEqual(['class="adot a-builder"', 'class="adot a-admin"']); // the agents that took part, by name too
     expect(row).toContain('aria-label="the Builder"');
     expect(home).not.toContain('View all chats'); // only two sessions
     expect(home).not.toMatch(/name="agent"|<select/); // nobody picks an agent
@@ -438,7 +438,7 @@ test('the landing page shows six recent sessions, newest first, with View all; t
     expect(all).toContain('class="list scroll"');
     for (const p of paths) expect(all).toContain(`href="${p}"`);
     expect(all).toContain('aria-label="the Builder"'); // the legend names all seven helpers
-    expect(all.match(/<span class="adot a-\w+"[^>]*><\/span> the /g)).toHaveLength(7);
+    expect(all.match(/<span class="adot a-\w+"[^>]*><\/span> the /g)).toHaveLength(6);
     expect((await s.go('/chat/all')).text).toContain('Back to chat');
   } finally { s.server.close(); }
 });

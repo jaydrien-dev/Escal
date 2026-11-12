@@ -717,5 +717,18 @@
   "inbox.glance.done": "TODO-TRANSLATE: siap untuk anda hari ini",
   "inbox.lane.decide": "TODO-TRANSLATE: Perlu keputusan anda",
   "inbox.lane.work": "TODO-TRANSLATE: Soalan dan tugas",
-  "inbox.lane.notes": "TODO-TRANSLATE: Nota dan kemas"
+  "inbox.lane.notes": "TODO-TRANSLATE: Nota dan kemas",
+  "inbox.alert.done": "TODO-TRANSLATE: Selesai",
+  "inbox.alert.snooze": "TODO-TRANSLATE: Ingatkan saya dalam 3 hari",
+  "inbox.alert.open": "TODO-TRANSLATE: Buka",
+  "inbox.alert.urgent": "TODO-TRANSLATE: Segera",
+  "loops.title": "TODO-TRANSLATE: Semakan automatik",
+  "loops.note": "TODO-TRANSLATE: Setiap semakan dijalankan oleh satu pembantu, hanya meletakkan amaran dalam Peti Masuk, dan tidak menghantar atau mengubah apa-apa. Semakan yang menggunakan model bermula dalam keadaan mati.",
+  "loops.usesModel": "TODO-TRANSLATE: menggunakan model",
+  "loops.on": "TODO-TRANSLATE: Hidup",
+  "loops.off": "TODO-TRANSLATE: Mati",
+  "loops.turnOn": "TODO-TRANSLATE: Hidupkan",
+  "loops.turnOff": "TODO-TRANSLATE: Matikan",
+  "loops.nowOn": "TODO-TRANSLATE: Semakan itu dihidupkan.",
+  "loops.nowOff": "TODO-TRANSLATE: Semakan itu dimatikan."
 }

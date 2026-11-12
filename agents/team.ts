@@ -120,10 +120,9 @@ export const SPECS: Record<Agent, Spec> = {
   research: { system: BASE('research', 'Look into the topic in the business memory and on the public web pages you are allowed to read, and report what the sources say.'), tools: [searchMemory, readDocument, readWebPage], maxTurns: 10, evidence: true },
   builder: { system: BASE('builder', 'You lead bigger jobs: split the job into self-contained pieces, hand each to the right helper with delegate (several at once run side by side), then combine their reports and keep their sources.'), tools: [searchMemory, readDocument, listPrices, delegate], maxTurns: 8, evidence: true },
   sales: { system: BASE('sales', 'Work on enquiries, quotes and client matters from what is on record.'), tools: [searchMemory, readDocument, listPrices], maxTurns: 6, evidence: true },
-  admin: { system: BASE('admin', 'Work on documents, deadlines, filing and how things work here.'), tools: [searchMemory, readDocument], maxTurns: 6, evidence: false },
+  admin: { system: BASE('admin', 'Work on documents, deadlines, filing and how things work here, and think through prices, margins and options from what is on record.'), tools: [searchMemory, readDocument, listPrices], maxTurns: 6, evidence: true },
   secretary: { system: BASE('secretary', 'Work on meetings and time: what was decided or promised in a meeting document, when people are free, what is on, what follows from a meeting. You only propose times and write text; you never book or send.'), tools: [searchMemory, readDocument, findFreeSlots], maxTurns: 6, evidence: true },
   marketing: { system: BASE('marketing', 'Work on briefs and content from what is on record.'), tools: [searchMemory], maxTurns: 6, evidence: false },
-  strategy: { system: BASE('strategy', 'Think through prices, margins and options from what is on record.'), tools: [searchMemory, listPrices], maxTurns: 6, evidence: true },
 };
 
 // --- A task: queued, run, recorded ------------------------------------------------------------------------------------------------------------

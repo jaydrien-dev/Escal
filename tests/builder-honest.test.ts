@@ -58,7 +58,8 @@ test('when the model runs out of room the reply says so plainly, creates nothing
 
 test('a model that names a helper who cannot do a step does not sink the draft: the platform assigns the right one', async () => {
   const db = await appDb(), o = await org(db);
-  const wrong = def('s1', 'Compare the details'); // the model puts a compute step with a helper that cannot compute
+  const wrong = def('s1', 'Pick who handles it'); // the model puts a route step with a helper that cannot route
+  (wrong.steps[0] as { type: string }).type = 'route';
   (wrong.steps[0] as { agents?: string[] }).agents = ['admin'];
   const r = await buildWorkflow(o.actor, drafter([{ definition: wrong }]), { request: 'Handle a request' });
   expect(r.status).toBe('drafted');

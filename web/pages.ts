@@ -115,7 +115,8 @@ function card(c: Ctx, d: CardData): string {
 }
 
 export type Flash = { kind: string; id: string } | { error: string } | { ok: string };
-export interface InboxExtras { memory: MemoryCard[]; offer: boolean; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
+export interface AlertCard { id: string; agent: string; summary: string; reason: string; link: string | null; draft: string | null; lane: 'decide' | 'work' | 'notes'; urgent: boolean }
+export interface InboxExtras { memory: MemoryCard[]; offer: boolean; alerts?: AlertCard[]; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
 
 const TIERS = ['money', 'commitments', 'identity', 'general'];
 function memoryCard(c: Ctx, m: MemoryCard): string {
@@ -156,6 +157,15 @@ function workCard(c: Ctx, w: WorkCard): string {
 
 // A step a person does (Session 13D): what the platform prepared, what shows it is done, and one form to say so. If the platform found
 // something that looks like the work but was not sure, it asks that first. Admin options (skip, finish without proof) are folded away.
+// An alert a helper's recurring check raised: who, what, why it matters, any prepared text, and two plain buttons. Nothing here sends or changes anything.
+function alertCard(c: Ctx, x: AlertCard): string {
+  const post = (verb: string) => `/inbox/alert/${x.id}/${verb}`;
+  return `<article class="card"><header><span>${esc(t(c.lang, 'inbox.from', { agent: t(c.lang, `agent.${x.agent}`) }))}</span>${x.urgent ? `<span class="warn">${esc(t(c.lang, 'inbox.alert.urgent'))}</span>` : ''}</header>`
+    + `<p class="summary">${esc(x.summary)}</p><p class="muted">${esc(x.reason)}</p>`
+    + (x.draft ? `<pre>${esc(x.draft)}</pre>` : '') + (x.link ? `<p><a href="${esc(x.link)}">${esc(t(c.lang, 'inbox.alert.open'))}</a></p>` : '')
+    + `<form method="post" class="actions"><button class="primary" formaction="${post('done')}">${esc(t(c.lang, 'inbox.alert.done'))}</button><button formaction="${post('snooze')}">${esc(t(c.lang, 'inbox.alert.snooze'))}</button></form></article>`;
+}
+
 function taskCard(c: Ctx, k: TaskCard, admin: boolean): string {
   const post = (verb: string) => `/inbox/task/${k.id}/${verb}`;
   const ask = k.candidate
@@ -183,30 +193,33 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
       + (g.items.every(bulkSafe) ? `<form method="post" action="/approvals/approve-group" class="actions">${g.items.map((x) => `<input type="hidden" name="id" value="${x.id}">`).join('')}<button class="primary">${esc(t(c.lang, 'inbox.approveGroup', { n: cards.length }))}</button></form>` : '')
       + `<details><summary>${esc(t(c.lang, 'inbox.showAll', { n: cards.length }))}</summary>${cards.join('')}</details></article>`;
   });
-  const waiting = items.length + extra.memory.length + (extra.work?.length ?? 0) + (extra.tasks?.length ?? 0) + (extra.offer ? 1 : 0);
+  const waiting = items.length + extra.memory.length + (extra.alerts?.length ?? 0) + (extra.work?.length ?? 0) + (extra.tasks?.length ?? 0) + (extra.offer ? 1 : 0);
   c.waiting = waiting; // the tab title and the Inbox tab show the same number
   const next = extra.next ? `<article class="card"><header><span>${esc(t(c.lang, 'inbox.next', { done: extra.next.done, of: extra.next.of }))}</span></header><p class="summary">${esc(t(c.lang, `onb.${extra.next.step}`))}</p><p><a class="btn primary" href="${extra.next.at}">${esc(t(c.lang, 'inbox.next.go'))}</a></p></article>` : '';
   // Nothing waiting is a result, not an error: say so, and say what got done without the person.
   const clear = `<article class="card clear"><p class="summary">${esc(t(c.lang, 'inbox.allClear'))}</p>`
     + ((extra.away ?? []).length ? `<p class="muted">${esc(t(c.lang, 'inbox.away'))}</p><ul class="list">${extra.away!.map((x) => `<li>${esc(t(c.lang, x.key, { n: x.n }))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t(c.lang, 'inbox.empty'))}</p>`) + '</article>';
   // Three quiet lanes instead of one stack: decisions first, then questions and to-dos, then notes and tidy-ups. Same cards, same buttons; only the grouping changed.
+  const alerts = extra.alerts ?? [];
   const mem = extra.memory, quiet = (m: MemoryCard) => !!m.routine || m.kind === 'tidy_up';
   const bulk = (n: number, key: string, action: string, btn: string) => `<article class="card"><p class="summary">${esc(t(c.lang, key, { n }))}</p><form method="post" action="${action}" class="actions"><button class="primary">${esc(t(c.lang, btn))}</button></form></article>`;
   const decide = [
     ...(extra.offer ? [`<article class="card"><p class="summary">${esc(t(c.lang, 'inbox.mem.offer'))}</p><form method="post" action="/settings/offer/accept"><button class="primary">${esc(t(c.lang, 'members.accept'))}</button></form></article>`] : []),
     ...mem.filter((m) => !quiet(m)).map((m) => memoryCard(c, m)),
     ...rows,
+    ...alerts.filter((x) => x.lane === 'decide').map((x) => alertCard(c, x)),
   ];
-  const work = [...(extra.tasks ?? []).map((k) => taskCard(c, k, !!extra.admin)), ...(extra.work ?? []).map((w) => workCard(c, w))];
+  const work = [...(extra.tasks ?? []).map((k) => taskCard(c, k, !!extra.admin)), ...(extra.work ?? []).map((w) => workCard(c, w)), ...alerts.filter((x) => x.lane === 'work').map((x) => alertCard(c, x))];
   const notes = [
     ...(mem.filter((m) => m.routine).length > 1 ? [bulk(mem.filter((m) => m.routine).length, 'inbox.mem.routineAll', '/inbox/memory/approve-routine', 'inbox.mem.approveRoutine')] : []),
     ...(mem.filter((m) => m.kind === 'tidy_up').length > 1 ? [bulk(mem.filter((m) => m.kind === 'tidy_up').length, 'inbox.mem.tidyAll', '/inbox/tidy/archive-all', 'inbox.mem.archiveAll')] : []),
     ...(mem.filter((m) => m.kind === 'memory_approval' && !m.needsTier).length > 1 ? [`<article class="card"><form id="memsel" method="post" action="/inbox/memory/approve-selected" class="actions"><button class="primary">${esc(t(c.lang, 'inbox.mem.approveSelected'))}</button></form>${extra.all ? '' : `<p><a href="/inbox?all=1">${esc(t(c.lang, 'inbox.mem.tickSome'))}</a></p>`}</article>`] : []),
     ...mem.filter(quiet).map((m) => memoryCard(c, m)),
+    ...alerts.filter((x) => x.lane === 'notes').map((x) => alertCard(c, x)),
   ];
   const cards = [...decide, ...work, ...notes];
   // The overview: one tile per lane (tap to jump), a warm number when something is overdue or was passed on, and what got done without anyone.
-  const hot = items.some((i) => i.ap.status === 'escalated');
+  const hot = items.some((i) => i.ap.status === 'escalated') || alerts.some((x) => x.urgent);
   const doneN = (extra.away ?? []).reduce((s, x) => s + x.n, 0);
   const tile = (id: string, n: number, key: string, warn = false) => n ? `<a href="#${id}"${warn ? ' class="hot"' : ''}><b>${n}</b>${esc(t(c.lang, key))}</a>` : '';
   const glance = cards.length ? `<nav class="glance" aria-label="${esc(t(c.lang, 'inbox.glance'))}">${tile('lane-decide', decide.length, 'inbox.glance.decide', hot)}${tile('lane-work', work.length, 'inbox.glance.work', (extra.tasks ?? []).some((k) => k.overdue))}${tile('lane-notes', notes.length, 'inbox.glance.notes')}${doneN ? `<span><b>${doneN}</b>${esc(t(c.lang, 'inbox.glance.done'))}</span>` : ''}</nav>` : '';
