@@ -15,7 +15,7 @@ export const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => ENTITIES
 export const TABS = ['inbox', 'chat', 'settings'] as const;
 export type Tab = (typeof TABS)[number] | 'business' | 'memory';
 
-export interface Ctx { lang: Lang; path: string; waiting?: number }
+export interface Ctx { lang: Lang; path: string; waiting?: number; paused?: boolean; admin?: boolean }
 export interface CardData { ap: ApprovalRow; workflow: string | null; names: Map<string, string> }
 
 const THEME = colour('brand');
@@ -35,7 +35,9 @@ export function page(c: Ctx, title: string, body: string, activeTab?: Tab): stri
   return `<!doctype html><html lang="${c.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`
     + `<title>${c.waiting ? `(${c.waiting}) ` : ''}${esc(title)} · ${esc(t(c.lang, 'badge.early'))}</title><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="${esc(THEME)}"><style>${css}</style></head><body>`
     + `<a class="skip" href="#main">${esc(t(c.lang, 'skip'))}</a><div class="app${active ? ' has-nav' : ''}">${nav}<main id="main">`
-    + `<div class="top"><p class="badge" role="status">${esc(t(c.lang, 'badge.early'))}</p></div>${body}`
+    + `<div class="top"><p class="badge" role="status">${esc(t(c.lang, 'badge.early'))}</p></div>`
+    + (c.paused ? `<div class="banner error" role="status"><p>${esc(t(c.lang, 'pause.banner'))}</p>${c.admin ? `<form method="post" action="/settings/pause/off"><button class="primary">${esc(t(c.lang, 'pause.resume'))}</button></form>` : ''}</div>` : '')
+    + body
     + `<footer><p>${esc(t(c.lang, 'lang.label'))}: ${langs}</p>${process.env.SUPPORT_EMAIL ? `<p>${esc(t(c.lang, 'help.line', { email: process.env.SUPPORT_EMAIL }))}</p>` : ''}${out}</footer></main></div></body></html>`;
 }
 

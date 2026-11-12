@@ -16,12 +16,14 @@ import { dispatchRuns, productionExecutors } from '../workflows/dispatch.ts';
 import { watchTasks } from '../workflows/tasks.ts';
 import { scanShadow, triggerShadows } from '../workflows/shadow.ts';
 import { listTenantIds, TenantDal, type Queryable } from '../tenancy/dal.ts';
+import { allPaused } from '../agents/core.ts';
 import { fetchMessage, listFolders, login, openFolder, searchText, tlsTransport, uidsAfter, type Auth, type ImapTransport } from './imap.ts';
 import { open } from './integrations.ts';
 import type { FetchOpts } from './net.ts';
 import { appendTestMessage, createTestFolder } from './imap.ts';
 import { OAUTH, redeem, refresh, scopeOf, type OAuthProvider } from './oauth.ts';
 import { intakeClientMail } from '../chat/intake.ts';
+import { guardMail } from '../chat/fraudguard.ts';
 import type { QuoteParser } from '../chat/session.ts';
 import { parseEml } from '../ingestion/eml.ts';
 import { getCredentials, putCredentials, seal, type Credentials } from './secrets.ts';
@@ -175,6 +177,9 @@ async function ingestOne(dal: TenantDal, id: string, m: Mailbox, folder: string,
   await appendAudit(dal, { actor: 'system:mailbox', action: 'mailbox.message_ingested', entity: `connection:${id}`, source: `source_document:${r.ingested.id}`, after: { provider: m.host, folder, message_id: mid } });
   // A new message in a folder people receive in is a real trigger. Older mail brought in by a search is not.
   if (live && (!m.sent_folders.includes(folder) || folder === TEST_FOLDER_NAME)) { // the test folder holds inbound-style mail whatever the form says
+    // Mail that asks to change where money is paid is flagged for a person before anything else (chat/fraudguard.ts). A problem here never stops mail from being read.
+    try { const eml = parseEml(raw); await guardMail(dal, d.jev, { sender, senderName, replyTo: eml.replyTo, subject, text: eml.text, documentId: r.ingested.id }); }
+    catch (e) { await appendAudit(dal, { actor: 'system:mailbox', action: 'mailbox.guard_failed', entity: `connection:${id}`, after: { reason: e instanceof Error ? e.message.slice(0, 160) : 'unknown' } }); }
     // Mail from a client opens or joins that client's chat (chat/intake.ts). Whether it is from a client is Jev's decision; a problem here never stops mail from being read.
     try { await intakeClientMail(dal, d.jev, { sender, senderName, subject, text: parseEml(raw).text, documentId: r.ingested.id, own: [m.username] }, d.writer ? { writer: d.writer, quoter: d.quoter } : undefined); }
     catch (e) { await appendAudit(dal, { actor: 'system:mailbox', action: 'mailbox.intake_failed', entity: `connection:${id}`, after: { reason: e instanceof AccountError ? e.message : 'could not open a client chat' } }); }
@@ -253,6 +258,7 @@ export async function pollOnce(db: Queryable, d: MailDeps, tenants?: string[]): 
   let n = 0;
   for (const tenant of ids) {
     const dal = new TenantDal(db, tenant);
+    if (await allPaused(dal)) continue; // the big red button
     for (const c of await dal.find<{ id: string }>('integration_connections', { provider: 'mailbox', status: 'connected' })) n += (await pullMailbox(dal, c.id, d)).imported;
   }
   return n;
@@ -270,7 +276,7 @@ export function startPolling(db: Queryable, d: MailDeps, seconds: number): () =>
 // safe messages to read while real mail is refused. The folder is the only place it ever writes (see integrations/imap.ts), admin only, audited.
 const TEST_FOLDER_NAME = 'Escal-test';
 const TEST_MAIL_DIR = join(import.meta.dirname, '..', 'fixtures', 'synthetic');
-const TEST_MAIL = ['multi-supplier', 'amendment', 'mid-validity-change', 'mixed-language', 'order-confirmation', 'client-enquiry', 'client-question', 'client-thanks'];
+const TEST_MAIL = ['multi-supplier', 'amendment', 'mid-validity-change', 'mixed-language', 'order-confirmation', 'client-enquiry', 'client-question', 'client-thanks', 'payment-change'];
 export async function addTestMail(a: Actor, id: string, d: MailDeps): Promise<number> {
   await requireAdmin(a);
   let n = 0;

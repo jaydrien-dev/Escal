@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { AccountError, type Actor, type STEP_TYPES } from '../accounts/accounts.ts';
+import { AccountError, requireAdmin, type Actor, type STEP_TYPES } from '../accounts/accounts.ts';
 import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
 import { createApproval, createWorkflow } from '../approvals/approvals.ts';
 import { appendAudit } from '../audit/audit.ts';
@@ -14,6 +14,21 @@ import { recordUsage } from '../memory/memory.ts';
 export { AGENTS, AGENT_NAME, type Agent } from './capabilities.ts';
 import { AGENTS, AGENT_NAME, type Agent } from './capabilities.ts';
 export class AgentPausedError extends AccountError {}
+
+// The big red button (founder, 13 Nov 2026): everything that works on its own stops, at once, until an admin says go. What stops: the helpers' standing checks,
+// jobs they start on their own, the one-minute sweeps, reading the mailboxes and files, the daily plan, standing orders and the order-to-cash chain. What does
+// not: a person asking for something in the chat, and approving what is already waiting. Nothing is lost: it all picks up again on resume.
+export async function allPaused(dal: { find<T>(table: string, where?: Record<string, unknown>): Promise<T[]> }): Promise<boolean> {
+  const [o] = await dal.find<{ settings: { paused_all?: boolean } | null }>('organisations');
+  return o?.settings?.paused_all === true;
+}
+export async function setAllPaused(a: Actor, on: boolean): Promise<void> {
+  await requireAdmin(a);
+  if ((await allPaused(a.dal)) === on) return;
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
+  await updateOrganisation(a, { settings: { ...settings, paused_all: on } });
+  await appendAudit(a.dal, { actor: a.profileId, action: on ? 'platform.paused' : 'platform.resumed', entity: `tenant:${a.dal.tenantId}`, after: { paused: on } });
+}
 
 
 // Model and prompt an output was made with; 'none' when no model was involved.

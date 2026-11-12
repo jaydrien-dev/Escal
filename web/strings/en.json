@@ -784,5 +784,12 @@
   "chat.otherClientsHint": "Open one and say what you need. It becomes yours too, with everything you can do on your own clients.",
   "chat.byName": "brought in by {name}",
   "chat.byMail": "came in by email",
-  "source.copied": "This is the text the platform copied from the picture or PDF. The line numbers are the ones every value cites. Check it against the original."
+  "source.copied": "This is the text the platform copied from the picture or PDF. The line numbers are the ones every value cites. Check it against the original.",
+  "pause.title": "Pause everything",
+  "pause.intro": "One button stops everything that works on its own: the helpers' checks and jobs, reading mail and files, the daily plan, standing orders and the order chain. You can still chat and approve what is waiting. Nothing is lost; it all carries on when you resume.",
+  "pause.now": "Pause everything",
+  "pause.resume": "Resume",
+  "pause.banner": "Everything automatic is paused. Chat and approvals still work.",
+  "pause.nowOn": "Paused. Nothing runs on its own until you resume.",
+  "pause.nowOff": "Resumed. Everything is running again."
 }

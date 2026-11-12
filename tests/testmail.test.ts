@@ -26,7 +26,7 @@ function fake() {
 }
 
 test('every built-in test email is synthetic: it passes the real-data screen', () => {
-  const names = ['multi-supplier', 'amendment', 'mid-validity-change', 'mixed-language', 'order-confirmation', 'client-enquiry', 'client-question', 'client-thanks'];
+  const names = ['multi-supplier', 'amendment', 'mid-validity-change', 'mixed-language', 'order-confirmation', 'client-enquiry', 'client-question', 'client-thanks', 'payment-change'];
   expect(readdirSync(DIR)).toEqual(expect.arrayContaining(names.map((n) => `${n}.eml`)));
   for (const n of names) expect(() => refuseRealData(readFileSync(join(DIR, `${n}.eml`), 'utf8')), n).not.toThrow();
 });
@@ -61,13 +61,13 @@ test('an admin adds the built-in test emails to a connected mailbox; it is audit
   const deps: MailDeps = { st: storage(), assist: fixtureAssist(a), router: pendingRouter, connect: f.connect, net: { env: ENV, fetch: vi.fn() as unknown as typeof fetch } };
   await expect(addTestMail(await authenticate(db, emp.token), id, deps)).rejects.toThrow('admin only');
   expect(f.appended).toHaveLength(0);
-  expect(await addTestMail(a, id, deps)).toBe(8);
-  expect(f.appended).toHaveLength(8);
+  expect(await addTestMail(a, id, deps)).toBe(9);
+  expect(f.appended).toHaveLength(9);
   expect(f.appended.every((m) => m.command === 'APPEND "Escal-test" (\\Seen)')).toBe(true);
   expect(f.sent.filter((c) => !/^(LOGIN|AUTHENTICATE|LOGOUT|CREATE "Escal-test")/.test(c))).toEqual([]); // no other command was sent
   expect(f.appended.some((m) => m.body.includes('Quote for WIDGET-A'))).toBe(true);
   const [aud] = await a.dal.find<{ after: { folder: string; messages: number } }>('audit_log', { action: 'mailbox.test_mail_added' });
-  expect(aud.after).toEqual({ folder: 'Escal-test', messages: 8 });
+  expect(aud.after).toEqual({ folder: 'Escal-test', messages: 9 });
 });
 
 import { setFolders, setSentFolders } from '../integrations/mailbox.ts';
@@ -84,7 +84,7 @@ test('the test folder is never a sent folder, so its mail is read as inbound; a 
   const deps: MailDeps = { st: storage(), assist: fixtureAssist(a), router: pendingRouter, connect: f.connect, net: { env: ENV, fetch: vi.fn() as unknown as typeof fetch } };
   await addTestMail(a, id, deps); await addTestMail(a, id, deps);
   const ids = f.appended.map((m) => m.body.match(/^Message-ID: (.*)\r$/m)![1]);
-  expect(ids).toHaveLength(16);
-  expect(new Set(ids).size).toBe(16); // every message of both runs is its own mail
+  expect(ids).toHaveLength(18);
+  expect(new Set(ids).size).toBe(18); // every message of both runs is its own mail
   expect(ids.every((x) => /^<tm-[0-9a-f]{8}-\d+@example\.test>$/.test(x))).toBe(true);
 });

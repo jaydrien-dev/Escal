@@ -253,7 +253,7 @@ export function memoryPage(c: Ctx, v: MemoryView, n?: Notice): string {
 // --- Settings ---------------------------------------------------------------------------------
 
 export interface SettingsView {
-  admin: boolean; mfaEnabled: boolean; mfaSecret?: string; warning: string | null; away?: { people: { id: string; name: string }[]; current: { who: string; until: Date | string } | null };
+  admin: boolean; mfaEnabled: boolean; mfaSecret?: string; warning: string | null; paused?: boolean; away?: { people: { id: string; name: string }[]; current: { who: string; until: Date | string } | null };
   members: { id: string; name: string; email: string; role: string; status: string; me: boolean }[];
   memoryAccess: string; margin: number | null; priceMove: number | null; languages: string[]; dailyLimit: number;
   connections: { id: string; provider: string; scopes: string[]; status: string }[]; flags: { flag: string; enabled: boolean }[]; at: Date | string;
@@ -323,6 +323,7 @@ export function settingsPage(c: Ctx, v: SettingsView, n?: Notice): string {
     ? `<h2>${esc(t(c.lang, 'onb.title'))}</h2><ol class="list">${v.onboarding.map((o) => `<li>${esc(t(c.lang, `onb.${o.step}`))} · ${esc(t(c.lang, o.done ? 'onb.done' : 'onb.todo'))}</li>`).join('')}</ol>` : '';
   return page(c, t(c.lang, 'tab.settings'), `<h1>${esc(t(c.lang, 'tab.settings'))}</h1>${banner(n)}${v.admin ? '' : `<p class="muted">${esc(t(c.lang, 'settings.adminOnly'))}</p>`}${onboarding}`
     + `<p><a class="btn" href="/memory">${esc(t(c.lang, 'tab.memory'))}</a> <a class="btn" href="/business">${esc(t(c.lang, 'tab.business'))}</a>${v.admin ? ` <a class="btn" href="/settings/activity">${esc(t(c.lang, 'activity.link'))}</a>` : ''}</p>`
+    + (v.admin ? `<section class="card"><h2>${esc(t(c.lang, 'pause.title'))}</h2><p class="muted">${esc(t(c.lang, 'pause.intro'))}</p>${v.paused ? btn(c, 'pause.resume', '/settings/pause/off', 'primary') : btn(c, 'pause.now', '/settings/pause/on', 'danger')}</section>` : '')
     + (v.away && (v.away.current || v.away.people.length) ? `<details class="fold"${v.away.current ? ' open' : ''}><summary>${esc(t(c.lang, 'away.title'))}</summary>${v.away.current
       ? `<p>${esc(t(c.lang, 'away.on', { who: v.away.current.who, when: when(c, v.away.current.until) }))}</p>${btn(c, 'away.end', '/settings/away/end', 'primary')}`
       : `<p class="muted">${esc(t(c.lang, 'away.intro'))}</p><form method="post" action="/settings/away">${field(c, 'away.who', `<select name="to" required>${v.away.people.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>`)}${field(c, 'away.until', '<input name="until" type="date" required>')}<button class="primary">${esc(t(c.lang, 'away.set'))}</button></form>`}</details>` : '')

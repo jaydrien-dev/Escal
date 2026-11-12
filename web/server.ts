@@ -12,6 +12,7 @@ import { sweepRuns } from '../workflows/engine.ts';
 import { llmWriter } from '../agents/writer.ts';
 import { ownerHtml, ownerView } from './owner.ts';
 import { alertsFor, resolveAlert, runLoops } from '../agents/loops.ts';
+import { allPaused } from '../agents/core.ts';
 import { briefHtml, briefView } from './brief.ts';
 import { todayHtml, todayView } from './today.ts';
 import { assignAction, completeAction, dailyBrief } from '../agents/secretary.ts';
@@ -207,6 +208,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
       if (!post && /^\/settings\//.test(url.pathname)) console.log(`A visit to ${url.pathname} arrived with no signed-in session, so it was sent to sign in first.`);
       return redirect(res, !post && /^\/settings\//.test(url.pathname) ? `/login?next=${encodeURIComponent(url.pathname + url.search)}` : '/login');
     }
+    c.paused = await allPaused(a.dal); c.admin = a.role === 'admin'; // one banner on every page while everything automatic is paused
     if (url.pathname === '/logout' && post) {
       await logout(a);
       return redirect(res, '/login', { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Max-Age=0` });
@@ -378,6 +380,7 @@ export const listen = (db: Queryable, storage: Storage, port = 0, deps?: ChatDep
         void (async () => {
           for (const id of await listTenantIds(db)) {
             const dal = new TenantDal(db, id);
+            if (await allPaused(dal)) continue; // the big red button: nothing automatic runs
             await runLoops(dal, d).catch(() => 0); // the helpers' recurring checks put alerts in the Inbox; they never send or change anything
             await proposePricesOften(dal).catch(() => 0); // prices read from documents wait for a person as one card each
             await proposeLessonsOften(dal, d.jev).catch(() => 0); // the same kind of change made again and again becomes one proposal for a person

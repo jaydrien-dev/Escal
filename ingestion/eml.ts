@@ -1,7 +1,7 @@
 // Minimal MIME reader for forwarded emails: headers, plain text body, attachments.
 // ponytail: assumes UTF-8 text parts; other charsets need a decoder (add when a real mailbox shows one).
 export interface Attachment { filename: string; mediaType: string; bytes: Buffer }
-export interface Eml { from: string; subject: string; date: string; text: string; attachments: Attachment[] }
+export interface Eml { from: string; replyTo: string; subject: string; date: string; text: string; attachments: Attachment[] }
 
 type Headers = Record<string, string>;
 
@@ -66,7 +66,7 @@ export function parseEml(raw: Buffer): Eml {
   walk(raw, out);
   const html = out.htmls.join('\n').replace(/<br\s*\/?>|<\/p>|<\/tr>/gi, '\n').replace(/<[^>]+>/g, '');
   return {
-    from: words(headers.from ?? ''), subject: words(headers.subject ?? ''), date: headers.date ?? '',
+    from: words(headers.from ?? ''), replyTo: words(headers['reply-to'] ?? ''), subject: words(headers.subject ?? ''), date: headers.date ?? '',
     text: (out.texts.length ? out.texts.join('\n') : html).replace(/\r\n/g, '\n'),
     attachments: out.attachments,
   };

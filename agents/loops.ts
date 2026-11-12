@@ -6,7 +6,7 @@ import { MAX_NEW_ALERTS_PER_RUN, SNOOZE_DAYS, STOP_AFTER_FAILURES } from '../con
 import type { TenantDal } from '../tenancy/dal.ts';
 import { mayRunAutomatically } from '../workflows/usage.ts';
 import type { Agent } from './capabilities.ts';
-import { pausedAgents } from './core.ts';
+import { allPaused, pausedAgents } from './core.ts';
 
 // The helpers' standing work, run as a control cycle (CLAUDE.md, Loop Engineering Operating Rules; founder, 12 Nov 2026).
 //
@@ -123,7 +123,7 @@ export async function resolveAlert(a: Actor, id: string, verb: 'done' | 'snooze'
 
 // --- the checker: plain code, no model -------------------------------------------------------------------------------------------------------
 const SOURCES: Record<string, [string, string]> = {
-  counterparty: ['counterparties', 'id'], price: ['prices', 'id'], quote: ['quotes', 'id'], agent_task: ['agent_tasks', 'id'], meeting_action: ['meeting_actions', 'id'], mailbox: ['mailboxes', 'connection_id'], workflow: ['workflows', 'id'],
+  counterparty: ['counterparties', 'id'], price: ['prices', 'id'], quote: ['quotes', 'id'], agent_task: ['agent_tasks', 'id'], meeting_action: ['meeting_actions', 'id'], mailbox: ['mailboxes', 'connection_id'], workflow: ['workflows', 'id'], source_document: ['source_documents', 'id'],
 };
 async function problem(dal: TenantDal, f: Finding): Promise<string | null> {
   if (!f.key?.trim() || !f.summary?.trim() || !f.reason?.trim() || !f.source?.trim()) return 'a finding needs a key, a summary, a reason and a source';
@@ -134,11 +134,19 @@ async function problem(dal: TenantDal, f: Finding): Promise<string | null> {
   return (await dal.find(t[0], { [t[1]]: m[2] })).length ? null : `the source "${f.source}" is not a record of this organisation`;
 }
 
-async function insertAlert(dal: TenantDal, l: Loop, f: Finding): Promise<string> {
+async function insertAlert(dal: TenantDal, l: { id: string; agent: Agent }, f: Finding): Promise<string> {
   const id = randomUUID();
   await dal.insert('loop_alerts', { id, loop: l.id, agent: l.agent, key: f.key, summary: f.summary.trim().slice(0, 300), reason: f.reason.trim().slice(0, 300), source: f.source, link: f.link ?? null, draft: f.draft ?? null, lane: f.lane ?? 'work', urgent: !!f.urgent });
   await appendAudit(dal, { actor: `agent:${l.agent}`, action: 'loop.raised', entity: `loop_alert:${id}`, source: f.source, after: { loop: l.id, key: f.key } });
   return id;
+}
+
+// For a check that is triggered by an event (a mail arriving) instead of a timer: the same checker and the same one-alert-per-thing rule, no pass of its own.
+export async function raiseAlert(dal: TenantDal, who: { id: string; agent: Agent }, f: Finding): Promise<string | null> {
+  const why = await problem(dal, f);
+  if (why) throw new Error(why);
+  if ((await dal.find<AlertRow>('loop_alerts', { loop: who.id })).some((x) => x.key === f.key)) return null;
+  return insertAlert(dal, who, f);
 }
 
 // Dedupe and memory: not while one is open or snoozed, never after a person said it was not useful, and after "done" only if the loop asks to repeat.
@@ -167,7 +175,7 @@ function scopeFor(dal: TenantDal, l: Loop, now: Date, deps: unknown): Scope {
 const lastRun = new Map<string, number>();
 export async function runLoops(dal: TenantDal, deps: unknown, now = new Date()): Promise<number> {
   const loops = registeredLoops();
-  if (!loops.length) return 0;
+  if (!loops.length || (await allPaused(dal))) return 0; // the big red button
   const set = switches((await getOrganisation(system(dal)))?.settings), paused = await pausedAgents(system(dal));
   let raised = 0;
   for (const l of loops) {

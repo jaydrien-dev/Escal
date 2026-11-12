@@ -331,3 +331,20 @@ test('mail in the Escal-test folder opens a client session even when that folder
   await pullMailbox(a.dal, id, { ...deps, jev, assist: fixtureAssist(a, () => []) });
   expect((await a.dal.find<{ name: string; email: string }>('counterparties', { type: 'client' })).map((c) => c.email)).toEqual(['mei@northwind.example.test']);
 });
+
+
+// --- the fraud guard on the real mail path ------------------------------------------------------------------------------------------------------------------
+import { alertsFor } from '../agents/loops.ts';
+test('a mail asking to change payment details raises a warning when it is read, and ordinary mail raises none', async () => {
+  const db = await appDb();
+  const folders = { INBOX: { validity: 7, messages: [mail(1, 'pay-1', fixture('payment-change.eml')), mail(2, 'plain-1', fixture('client-thanks.eml'))] } };
+  const { actor: a, id, deps } = await setup(db, 'a@x.test', folders);
+  const jev = allowPrivacy({ threshold: 0.7, client: { async call(_s, qs) { const q = qs.q as unknown as { criteria: Record<string, string> }; const keys = Object.keys(q.criteria); return { model: 'j', answers: { q: { type: 'choice', choice: keys.includes('change') ? 'change' : keys[0], confidence: 0.95 } } }; } } });
+  const r = await pullMailbox(a.dal, id, { ...deps, jev });
+  expect(r.imported).toBe(2);
+  const warned = (await alertsFor(a)).filter((x) => x.loop === 'fraud_guard');
+  expect(warned).toHaveLength(1);
+  expect(warned[0].summary).toContain('asks to change payment details');
+  expect(warned[0].reason).toContain('Replies would go to a different address than it came from.');
+  expect(warned[0].reason).not.toContain('GB29NWBK60161331926819');
+});

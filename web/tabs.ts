@@ -8,7 +8,7 @@ import { appendAudit } from '../audit/audit.ts';
 import { onboardingSteps } from '../accounts/onboarding.ts';
 import { acceptRoleOffer, adminWarning, AccountError, changeRole, confirmMfa, invite, reinstate, requireAdmin, startMfa, suspend, visibleAssignments, type Actor, type Role } from '../accounts/accounts.ts';
 import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts';
-import { AGENT_NAME, AGENTS, pausedAgents, setAgentPaused, type Pausable } from '../agents/core.ts';
+import { AGENT_NAME, AGENTS, allPaused, pausedAgents, setAgentPaused, setAllPaused, type Pausable } from '../agents/core.ts';
 import { loopStates, setLoopOn } from '../agents/loops.ts';
 import { setMarginThreshold } from '../agents/sales.ts';
 import { recentTasks } from '../agents/team.ts';
@@ -52,7 +52,7 @@ const MAX_UPLOAD = 10_000_000;
 export interface Route { a: Actor; c: Ctx; url: URL; post: boolean; req: IncomingMessage; form: () => Promise<URLSearchParams>; deps: ChatDeps; storage: Storage }
 export type Reply = { status: number; html: string } | { to: string };
 
-const OK_KEYS = ['import.ready', 'trust.asked', 'away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
+const OK_KEYS = ['pause.nowOn', 'pause.nowOff', 'import.ready', 'trust.asked', 'away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
 const pausable = (k: string): k is Pausable => (AGENTS as readonly string[]).includes(k);
 const agentKey = (k: string) => k;
 const done = (path: string, key: string, agent?: string): Reply => ({ to: `${path}?ok=${key}${agent ? `&agent=${agent}` : ''}` });
@@ -187,6 +187,7 @@ async function settingsView(a: Actor, mfaSecret?: string, choosing?: { id: strin
     languages: (org?.languages as string[] | undefined) ?? ['en'], dailyLimit: await dailyLimit(a.dal), stages: await stageList(a), paymentsNeedCheck: await paymentsNeedCheck(a), sendingOn: await sendingOn(a),
     connections: await listConnections(a.dal),
     away: await awayView(a),
+    paused: await allPaused(a.dal),
     flags: await Promise.all(FLAGS.map(async (flag) => ({ flag, enabled: await isEnabled(a.dal, flag) }))), at: new Date(),
     onboarding: await onboardingSteps(a),
     mailboxes: await listMailboxes(a.dal), choosing, workplace: await listWorkplace(a.dal), picking,
@@ -391,6 +392,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       await importPasted(a, r.storage, kind, f.get('text') ?? '');
       return done('/inbox', 'import.ready');
     }
+    if (p === '/settings/pause/on' || p === '/settings/pause/off') { await setAllPaused(a, p.endsWith('/on')); return done('/settings', p.endsWith('/on') ? 'pause.nowOn' : 'pause.nowOff'); }
     if (p === '/settings/payments') { await setPaymentsNeedCheck(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/limit') { await setDailyLimit(a, Number((await r.form()).get('limit'))); return done('/settings', 'settings.saved'); }
     if (p === '/settings/openweb') { await setOpenWeb(a, (await r.form()).get('on') === 'yes'); return done('/settings', 'settings.saved'); }

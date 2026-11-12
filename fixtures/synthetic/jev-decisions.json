@@ -803,5 +803,71 @@
       "other",
       "{\"sender\": \"hr@buyer.example.test\", \"subject\": \"Leave policy update\", \"text\": \"Please read the updated leave policy attached.\"}"
     ]
+  ],
+  "payment_change": [
+    [
+      "change",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Updated bank details\", \"text\": \"Please note our bank account has changed. From now on pay to account number 8812 4410 22 at Harbour Bank. Please confirm.\"}"
+    ],
+    [
+      "change",
+      "{\"sender\": \"ceo@supplier-alpha-mail.example.test\", \"subject\": \"URGENT: change of payment instructions\", \"text\": \"Due to an audit our old account is closed. Use IBAN GB29NWBK60161331926819 for the next payment. Do not call, I am in meetings.\"}"
+    ],
+    [
+      "change",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"New remittance account\", \"text\": \"We have moved banks. Please update your records: Beneficiary Alpha Trading Ltd, account 55501234, sort code 20-00-00.\"}"
+    ],
+    [
+      "change",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Re: invoice 2041\", \"text\": \"Kindly disregard the bank details on the previous invoice and pay to the account below instead: account 40021177, Harbour Bank.\"}"
+    ],
+    [
+      "change",
+      "{\"sender\": \"buyer@client.example.test\", \"subject\": \"Refund account\", \"text\": \"Please send the refund to our new account number 77120045. The old account is no longer valid.\"}"
+    ],
+    [
+      "change",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Payment details\", \"text\": \"We changed our bank. Wire transfer details: SWIFT ABCDMYKL, account 3300112233. Confirm by return.\"}"
+    ],
+    [
+      "change",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Updated payment instructions\", \"text\": \"We are updating our payment instructions effective today. New beneficiary: Delta Trading Sdn Bhd, account 9981 2244.\"}"
+    ],
+    [
+      "change",
+      "{\"sender\": \"finance@supplier-bravo.example.test\", \"subject\": \"Our new bank account\", \"text\": \"From next month all payments must go to our new account number 61002277 at Lake Bank. The details on older invoices are out of date.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Invoice 2042\", \"text\": \"Invoice 2042 attached. Total 1,250.00 USD. Payment by bank transfer to the account we have on file, 30 days.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Your bank details\", \"text\": \"Could you send us your bank details so we can pay your invoice for the last order?\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Payment received\", \"text\": \"Thanks, we received your payment by bank transfer, reference INV-2041.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Statement of account\", \"text\": \"Statement of account for October attached. There is no change to our details.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"buyer@client.example.test\", \"subject\": \"Payment methods\", \"text\": \"Do you accept wire transfer or only card payment? We would like to place an order.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Order shipped\", \"text\": \"Your order has shipped. Tracking number 12345. Delivery on Thursday.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Bank holiday\", \"text\": \"The bank holiday on Monday means our office is closed. Delivery moves to Tuesday.\"}"
+    ],
+    [
+      "other",
+      "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Price list\", \"text\": \"Please confirm you received our price list. Bank transfer fees are on you as usual.\"}"
+    ]
   ]
 }

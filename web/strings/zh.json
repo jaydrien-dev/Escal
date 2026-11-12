@@ -784,5 +784,12 @@
   "chat.otherClientsHint": "TODO-TRANSLATE: 打开一位客户并说出你的需求，他也会成为你的客户，你可以像处理自己的客户一样处理他。",
   "chat.byName": "TODO-TRANSLATE: 由 {name} 带来",
   "chat.byMail": "TODO-TRANSLATE: 通过邮件进来",
-  "source.copied": "TODO-TRANSLATE: 这是平台从图片或 PDF 中抄下的文字。每个数值引用的就是这里的行号。请与原件核对。"
+  "source.copied": "TODO-TRANSLATE: 这是平台从图片或 PDF 中抄下的文字。每个数值引用的就是这里的行号。请与原件核对。",
+  "pause.title": "TODO-TRANSLATE: 全部暂停",
+  "pause.intro": "TODO-TRANSLATE: 一个按钮就能停止所有自动运行的事情：助手的检查和任务、读取邮件和文件、每日计划、长期指令和订单链。你仍然可以聊天并批准等待中的事项。不会丢失任何内容，恢复后一切继续。",
+  "pause.now": "TODO-TRANSLATE: 全部暂停",
+  "pause.resume": "TODO-TRANSLATE: 恢复",
+  "pause.banner": "TODO-TRANSLATE: 所有自动运行的事情已暂停。聊天和批准仍然可用。",
+  "pause.nowOn": "TODO-TRANSLATE: 已暂停。恢复之前不会有任何自动运行。",
+  "pause.nowOff": "TODO-TRANSLATE: 已恢复。一切重新运行。"
 }

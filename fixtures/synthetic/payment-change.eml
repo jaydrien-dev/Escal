@@ -1,0 +1,19 @@
+From: "Supplier Alpha Accounts" <accounts@supplier-alpha-billing.example.test>
+Reply-To: payments@alpha-collect.example.test
+To: sales@buyer.example.test
+Subject: URGENT - updated bank details
+Date: Thu, 12 Nov 2026 09:15:00 +0800
+Message-ID: <paychange-1@supplier-alpha-billing.example.test>
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Dear customer,
+
+Please note that our bank account has changed with immediate effect. All future payments, including the open invoice 2041, must go to the new account:
+
+Beneficiary: Alpha Trading Ltd
+IBAN: GB29NWBK60161331926819
+
+Do not call the office about this, our phones are down. Please confirm by return.
+
+Accounts team

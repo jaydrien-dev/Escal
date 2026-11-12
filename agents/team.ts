@@ -14,7 +14,7 @@ import { mayRunAutomatically } from '../workflows/usage.ts';
 import { AGENT_NAME, AGENTS, CAPABILITIES, type Agent } from './capabilities.ts';
 import { brief } from './brief.ts';
 import { unsupportedFigures } from './checks.ts';
-import { gate } from './core.ts';
+import { allPaused, gate } from './core.ts';
 import { BLOCKED, LESSONS, lessonsBlock, recordLesson, RepeatGuard } from './discipline.ts';
 import { CutOffError, type Brain, type ChatMsg, type ToolSpec } from './llm.ts';
 import type { Researcher } from './research.ts';
@@ -308,6 +308,7 @@ export async function inSlot<T>(f: () => Promise<T>): Promise<T> {
 // Anything still waiting (the server restarted, or a job was queued with no one to start it) is picked up here, side by side. Jobs handed over by
 // another job are never started alone: they belong to their parent.
 export async function runQueued(dal: TenantDal, deps: TeamDeps): Promise<number> {
+  if (await allPaused(dal)) return 0; // the big red button: queued jobs wait
   // A job left "running" by a crash or a restart is closed as failed, so it is seen (the Builder's failed-jobs check flags it) and not stuck for ever.
   for (const t of await dal.find<TaskRow & { created_at: Date | string }>('agent_tasks', { status: 'running' })) {
     if (Date.now() - new Date(t.created_at).getTime() > STALE_JOB_MINUTES * 60_000) await dal.update('agent_tasks', { status: 'failed', result: { summary: 'The server restarted or stopped while this was running, so there is no result.', evidence: [] }, finished_at: new Date().toISOString() }, { id: t.id, status: 'running' });

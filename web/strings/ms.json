@@ -784,5 +784,12 @@
   "chat.otherClientsHint": "TODO-TRANSLATE: Buka satu dan nyatakan apa yang anda perlukan. Ia menjadi milik anda juga, dengan semua yang boleh anda lakukan pada pelanggan anda sendiri.",
   "chat.byName": "TODO-TRANSLATE: dibawa masuk oleh {name}",
   "chat.byMail": "TODO-TRANSLATE: masuk melalui e-mel",
-  "source.copied": "TODO-TRANSLATE: Ini ialah teks yang disalin platform daripada gambar atau PDF. Nombor baris ialah yang dirujuk oleh setiap nilai. Semak dengan yang asal."
+  "source.copied": "TODO-TRANSLATE: Ini ialah teks yang disalin platform daripada gambar atau PDF. Nombor baris ialah yang dirujuk oleh setiap nilai. Semak dengan yang asal.",
+  "pause.title": "TODO-TRANSLATE: Jeda semua",
+  "pause.intro": "TODO-TRANSLATE: Satu butang menghentikan semua yang berjalan sendiri: semakan dan tugas pembantu, pembacaan e-mel dan fail, pelan harian, arahan tetap dan rantaian pesanan. Anda masih boleh berbual dan meluluskan apa yang menunggu. Tiada apa hilang; semuanya sambung apabila anda sambung semula.",
+  "pause.now": "TODO-TRANSLATE: Jeda semua",
+  "pause.resume": "TODO-TRANSLATE: Sambung semula",
+  "pause.banner": "TODO-TRANSLATE: Semua yang automatik dijeda. Sembang dan kelulusan masih berfungsi.",
+  "pause.nowOn": "TODO-TRANSLATE: Dijeda. Tiada apa berjalan sendiri sehingga anda sambung semula.",
+  "pause.nowOff": "TODO-TRANSLATE: Disambung semula. Semua berjalan semula."
 }

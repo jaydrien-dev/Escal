@@ -8,6 +8,7 @@ import type { Assist, Storage } from '../extraction/extract.ts';
 import { receive, type Router } from '../ingestion/pipeline.ts';
 import { addItem } from '../memory/memory.ts';
 import { listTenantIds, TenantDal, type Queryable } from '../tenancy/dal.ts';
+import { allPaused } from '../agents/core.ts';
 import { callOut, open, requestWrite, sendApproved, type Net, type Provider } from './integrations.ts';
 import { baseUrl, netFetch, type FetchOpts } from './net.ts';
 import { OAUTH, redeem, refresh, scopeOf, startOAuth, WORKPLACE, type OAuthProvider } from './oauth.ts';
@@ -373,6 +374,7 @@ export async function syncAll(db: Queryable, d: FilesDeps, tenants?: string[]): 
   let n = 0;
   for (const t of tenants ?? await listTenantIds(db)) {
     const dal = new TenantDal(db, t);
+    if (await allPaused(dal)) continue; // the big red button
     for (const c of await dal.find<{ id: string; provider: string; status: string }>('integration_connections', { status: 'connected' })) {
       if (c.provider === 'google_workspace' || c.provider === 'microsoft_365') n += (await syncAccount(dal, c.id, d)).files;
     }
