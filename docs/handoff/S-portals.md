@@ -34,3 +34,25 @@
 **Tested:** 10 tests in `tests/portals.test.ts`, including a full sign-in by form on a local browser (the password never in any prompt, audit entry or form record; saved sealed; used silently the second time), the form checks and expiry, the card's layout, and all the date words. `team`, `flags`, `migrations`, `tenancy`, `web`, `web12`, `live`, `release`, `capabilities`, `portal` suites pass. Lint clean.
 
 **Not tested:** the card in a real browser (no screenshot taken; type-checked and string-tested), a helper starting `use_site` from a live chat (needs model credit), a real E2B run from the platform, the live-update of the card while someone is typing in it.
+
+## Round 3 (13 Nov 2026): everything that could be tested was tested
+
+**Run for real (E2B computer, real model, public practice sites; `tests/portals-e2e.test.ts`, off unless `E2E=1`):**
+- An unseen site (a public bookshop practice site): the model explored it and answered correctly, the platform proposed a recipe, once approved the same job replayed on a fresh computer with 0 model calls and handed back the page it ended on.
+- A PDF on a public site: downloaded, stored as a document, read exactly from its text layer (free).
+- A site with a sign-in (a public practice login): the form appeared, the details were typed by the platform, the site accepted them, they were saved sealed; the password was in no audit entry.
+- A helper in a chat told to use a site: the real model picked `use_site`, the job ran, the report cited the run and said honestly that the figure came from a live read, not the business records.
+- The full scenario suite again in E2B: 68 situations, 67 then 68 of 68 (the one miss was a broken scorer: a backspace character in a regex, the logged trap).
+- The form card in a real browser on a phone and a desktop (`tests/formcard-ui.test.ts`, screenshots looked at): found and fixed two real defects (the card was clipped at the top on a phone; "Done" wrapped onto two lines); what a person types survives a live update.
+
+**Found and fixed by testing:** a sign-in form that posts to an address of its own was blocked as a "write" (now passes only when the form has exactly one password box or carries a password the platform typed; a change-password form is still stopped); the guard once deadlocked asking the page about its forms mid-navigation (now read beforehand); a tiny PDF went to the paid vision reader because the text-layer threshold was 30 characters (now 5); a recipe for a job that only reads a page was useless because replay returned no page text (now returns it), and one-step jobs can be recipes; a test with a weak assertion that passed for the wrong reason; two browser tests that timed out under full-suite load (more headroom).
+
+**Cannot be tested here, and why:**
+- Scanned PDFs and pictures through the vision reader end to end after the changes: the OpenRouter balance is about $0.23 and that call is refused (HTTP 402). They passed before the balance ran down.
+- A real login to a real business portal through the platform path: you agreed the real portal's files stay out of the platform, so I did not.
+- CAPTCHAs, sites that block cloud computers, and sites behind a one-time code on a real phone: no safe public target.
+- Anything that waits longer than the 10-minute window, or survives a server restart (not built; docs/before-launch.md #1).
+- The whole thing from a real chat message through Jev routing: needs Jev configured and model credit; the helper-in-a-chat run above starts one step later (the helper task).
+- Many people using it at once, a long-running soak, and sandbox cost per job in money.
+
+**Test status at commit:** type-check and lint clean. The last complete full-suite run (before these last edits) was 578 of 580, the two misses being browser tests that timed out under load, since given more headroom and passing alone. After the last edits the full suite was started again but stopped because the machine ran out of memory; the suites touching the changes (`portals`, `portal`, `formcard-ui`, `team`, `flags`, `capabilities`, `migrations`, `tenancy`, `web`, `web12`, `live`, `release`) pass when run on their own. Run `npm run check` on a quiet machine to confirm.

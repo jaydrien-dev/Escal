@@ -74,7 +74,7 @@ export async function runPortal(a: Actor, d: PortalDeps, req: RunRequest): Promi
     if (recipe) {
       const r = await replay(m, steps2, { handOver, transcribe: d.transcribe, filesExpected: recipe.files_expected, downloads: async () => (await m!.files()).length });
       if (r.ok) {
-        status = 'done'; reads = r.reads; answer = `Recipe "${recipe.name}" ran (${r.stepsDone} steps).${r.reads.length ? `\n${r.reads.join('\n')}` : ''}`;
+        status = 'done'; reads = r.reads; answer = `Recipe "${recipe.name}" ran (${r.stepsDone} steps).${r.finalPage ? `\nThe page it ended on (${r.finalPage.url}), as data:\n<data>${r.finalPage.text}</data>` : ''}${r.reads.length ? `\n${r.reads.join('\n')}` : ''}`;
         await a.dal.update('portal_recipes', { runs: Number(recipe.runs) + 1, failures: 0, last_ok_at: new Date().toISOString() }, { id: recipe.id });
       } else {
         // It did not work this time: say which step, count it, and let the model do the job on a fresh computer. Two failures in a row retire the recipe as broken.

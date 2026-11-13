@@ -150,8 +150,8 @@ main:has(.chat-shell) .top{margin:0;padding:var(--space-1) var(--space-4)}
 main:has(.chat-shell) footer{display:none}
 .chat-shell{display:grid;grid-template-columns:minmax(0,1fr);height:calc(100dvh - 7rem)}
 .chat-side{display:none}
-.chat-main{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;min-width:0;min-height:0}
-.chat-main>.chat-head{grid-row:1}.chat-main>.ctx{grid-row:2;display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;padding:var(--space-1) var(--space-4);border-bottom:0.0625rem solid var(--border-subtle)}.chat-main>.chat-scroll{grid-row:3}.chat-main>.composer{grid-row:4}
+.chat-main{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto auto;min-width:0;min-height:0}
+.chat-main>.chat-head{grid-row:1}.chat-main>.ctx{grid-row:2;display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;padding:var(--space-1) var(--space-4);border-bottom:0.0625rem solid var(--border-subtle)}.chat-main>.chat-scroll{grid-row:3}.chat-main>.formzone{grid-row:4}.chat-main>.composer{grid-row:5}
 .chat-head{display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-4);border-bottom:0.0625rem solid var(--border-subtle)}
 .chat-head h1{margin:0;font-size:var(--body-lg-size);line-height:var(--body-lg-line);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-head .btn{margin-left:auto;min-height:2.25rem;white-space:nowrap}
@@ -197,8 +197,8 @@ a.btn.primary{background:var(--brand);border-color:var(--brand);color:var(--surf
 .card.clear .summary{font-size:var(--body-lg-size)}
 
 /* The form card (13 Nov 2026): sits over the bottom of the chat, scrolls inside, keeps "remember" (left) and "Done" (right) in sight. */
-.formzone{position:sticky;bottom:0;z-index:3;padding:0 var(--space-2)}
-.formcard{display:flex;flex-direction:column;max-height:min(24rem,60vh);margin:var(--space-2) 0;background:var(--surface-0);border:0.0625rem solid var(--border-control);border-radius:var(--radius-lg);box-shadow:var(--shadow-raised)}
+.formzone{padding:0 var(--space-2);min-height:0}
+.formcard{display:flex;flex-direction:column;max-height:min(22rem,48vh);margin:var(--space-2) 0;background:var(--surface-0);border:0.0625rem solid var(--border-control);border-radius:var(--radius-lg);box-shadow:var(--shadow-raised)}
 .formcard-head{display:flex;justify-content:space-between;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-4);border-bottom:0.0625rem solid var(--border-subtle)}
 .formcard-body{flex:1 1 auto;overflow-y:auto;padding:var(--space-2) var(--space-4)}
 .formcard-foot{display:flex;justify-content:space-between;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-4);border-top:0.0625rem solid var(--border-subtle)}
@@ -208,7 +208,7 @@ a.btn.primary{background:var(--brand);border-color:var(--brand);color:var(--surf
 .chips{display:flex;flex-wrap:wrap;gap:var(--space-1)}.chips label{position:relative}.chips input{position:absolute;opacity:0;inset:0;margin:0}
 .chips span{display:inline-block;min-height:2.5rem;line-height:2.5rem;padding:0 var(--space-4);border:0.0625rem solid var(--border-control);border-radius:var(--radius-lg);background:var(--surface-0)}
 .chips input:checked+span{background:var(--brand);color:var(--surface-0);border-color:var(--brand)}.chips input:focus-visible+span{outline:0.1875rem solid var(--brand);outline-offset:0.125rem}
-.formcard .remember{display:flex;align-items:center;gap:var(--space-1);font-size:var(--label-size)}.formcard .quiet{background:none;border:0;color:var(--muted);text-decoration:underline;cursor:pointer}
+.formcard .remember{display:flex;align-items:center;gap:var(--space-1);font-size:var(--label-size);min-width:0}.formcard-foot .primary{flex:none;white-space:nowrap}.formcard .quiet{background:none;border:0;color:var(--muted);text-decoration:underline;cursor:pointer}
 `;
 
 export const css = cssVariables() + base + ops + chat;

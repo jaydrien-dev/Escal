@@ -27,10 +27,10 @@ export function recipeFromSteps(steps: Step[]): RecipeStep[] | null {
     if (['click', 'type', 'select', 'hover', 'fill_code'].includes(action) && !step.target) continue; // cannot be found again, so cannot be replayed
     out.push(step);
   }
-  return out.filter((s) => s.action !== 'login').length >= 1 && out.length >= 2 ? out : null;
+  return out.some((s) => s.action !== 'login') ? out : null; // anything past the sign-in is worth keeping, even one click
 }
 
-export interface ReplayResult { ok: boolean; failedAt?: number; reason?: string; reads: string[]; stepsDone: number; asked?: boolean }
+export interface ReplayResult { ok: boolean; failedAt?: number; reason?: string; reads: string[]; stepsDone: number; asked?: boolean; finalPage?: { url: string; text: string } }
 
 /** Where the step's target is on the page now: the same kind and words, the nth of them; failing that, the only thing with those words. */
 function find(snap: { elements: { ref: number; role: string; name: string }[] }, t: Target): number | null {
@@ -71,7 +71,9 @@ export async function replay(c: Computer, steps: RecipeStep[], o: { handOver?: H
   }
   const n = await o.downloads();
   if (o.filesExpected && n < o.filesExpected) return { ok: false, failedAt: steps.length, reason: `Expected ${o.filesExpected} file(s) but got ${n}.`, reads, stepsDone: steps.length };
-  return { ok: true, reads, stepsDone: steps.length };
+  // What the recipe ended on: a job that reads a value off a page has nothing else to hand back.
+  const end = await c.snapshot().catch(() => null);
+  return { ok: true, reads, stepsDone: steps.length, ...(end ? { finalPage: { url: end.url, text: end.text.slice(0, 3000) } } : {}) };
 }
 
 // --- parameters: dates that move ---------------------------------------------------------------------------------------------------------

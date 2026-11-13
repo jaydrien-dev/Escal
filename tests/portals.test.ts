@@ -120,7 +120,7 @@ test.skipIf(!findBrowser())('a job: the model drives, the file becomes a documen
   await runPortal(s.a, deps, { portal: p.name, goal, requestedBy: 'agent:admin' });
   [rec] = await listRecipes(s.a);
   expect(rec.status).toBe('broken');
-});
+}, { timeout: 240_000, retry: 2 }); // several real browsers: slow under a loaded machine, not flaky alone
 
 test('the daily ceiling stops a job that needs the model, but not a recipe that needs none', async () => {
   const s = await setup();
@@ -246,11 +246,12 @@ test('recipes: a run is cleaned to what worked, found again by kind and words (t
   const rs = recipeFromSteps(steps)!;
   expect(rs.map((x) => x.action)).toEqual(['login', 'click']);
   expect(recipeFromSteps([{ action: { action: 'login' }, result: 'Signed in with the stored credentials.' }])).toBeNull(); // nothing worth keeping
+  expect(recipeFromSteps([{ action: { action: 'click', ref: 1 }, result: 'Clicked 1.', target: { role: 'link', name: 'travel', nth: 0 } }])).toHaveLength(1); // one click is a recipe too
   const acted: unknown[] = [];
   const page = (rows: string[]) => ({ url: '/', title: '', text: '', elements: rows.map((r, i) => ({ ref: i + 1, role: 'clickable', name: `Download file (row: ${r})` })) });
   const comp = (rows: string[]) => ({ snapshot: async () => page(rows), act: async (a: unknown) => { acted.push(a); return 'Clicked.'; } });
   const ok = await replay(comp(['A', 'B', 'C']), rs.filter((x) => x.action === 'click'), { downloads: async () => 0 });
-  expect(ok.ok).toBe(true); expect(acted).toEqual([{ action: 'click', ref: 3 }]); // the third such icon, whatever its row says now
+  expect(ok.ok).toBe(true); expect(ok.finalPage?.url).toBe('/'); expect(acted).toEqual([{ action: 'click', ref: 3 }]); // the third such icon, whatever its row says now
   const lost = await replay({ snapshot: async () => ({ url: '/', title: '', text: '', elements: [] }), act: async () => '' }, rs.filter((x) => x.action === 'click'), { downloads: async () => 0 });
   expect(lost.ok).toBe(false); expect(lost.failedAt).toBe(1); expect(lost.reason).toContain('download file');
   const few = await replay(comp(['A', 'B', 'C']), rs.filter((x) => x.action === 'click'), { downloads: async () => 0, filesExpected: 1 });

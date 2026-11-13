@@ -34,6 +34,18 @@ export class Session {
   dialogs: string[] = [];        // pop-up boxes the page raised (alerts are accepted, questions are declined)
   sawAttachment = false; // a response said "this is a file to save" (so a download is on its way)
   failedLogins = 0;
+  signIns: string[] = [];                // POSTs let through as a sign-in, in order, for a person to review
+  private secretsTyped = new Set<string>(); // what the platform typed into password boxes (to recognise the sign-in that carries it)
+  /** Sites post the sign-in form to an address of their own. It is a sign-in (and may pass) if it comes from a form with exactly one password box, or carries a password the platform typed. Anything else is a write. */
+  async isSignIn(r: import('playwright-core').Request, u: URL): Promise<boolean> {
+    const body = r.postData() ?? '';
+    for (const x of [this.creds.password, ...this.secretsTyped]) if (x && x.length >= 4 && (body.includes(x) || body.includes(encodeURIComponent(x)))) return true;
+    return this.signInPaths.has(u.pathname); // read from the page BEFORE the action (asking the page now would wait on the very request being decided)
+  }
+  private signInPaths = new Set<string>();
+  private async noteSignInForms() {
+    try { this.signInPaths = new Set(await this.current().evaluate(() => Array.from(document.forms).filter((f) => f.querySelectorAll('input[type=password]').length === 1).map((f) => new URL(f.getAttribute('action') || location.href, location.href).pathname))); } catch { /* a page in the middle of loading: keep the last list */ }
+  }
   private constructor(readonly browser: Browser, readonly context: BrowserContext, public page: Page, readonly origin: string, private creds: Creds, private opts: SessionOptions) {}
 
   // sandboxed: Chrome runs inside a container or sandbox, where it needs --no-sandbox (the container itself is the sandbox).
@@ -49,6 +61,7 @@ export class Session {
       if (!/^https?:$/.test(u.protocol)) return route.continue(); // blob:, data: and the browser's own viewers are not other sites
       if (!origins.has(u.origin)) { s.blocked.push(`off-site: ${u.origin}`); return route.abort(); }
       if (r.method() === 'POST' && !logins.has(u.pathname) && opts.readPost?.test(u.pathname.split('/').filter(Boolean).pop() ?? '')) { s.allowedReads.push(u.pathname); return route.continue(); }
+      if (r.method() === 'POST' && !logins.has(u.pathname) && (await s.isSignIn(r, u))) { s.signIns.push(u.pathname); return route.continue(); }
       if (r.method() === 'POST' && !logins.has(u.pathname)) { s.blocked.push(`write: ${u.pathname}`); return route.fulfill({ status: 204 }); } // nothing is sent, and the page stays as it was
       return route.continue();
     });
@@ -116,6 +129,7 @@ export class Session {
   }
 
   async act(a: Action): Promise<string> {
+    await this.noteSignInForms();
     const r = await this.doAct(a);
     if (this.opts.slowMs) await this.current().waitForTimeout(this.opts.slowMs); // a real site is not hammered
     return r;
@@ -174,7 +188,7 @@ export class Session {
       }
       const el = 'ref' in a ? await this.at(a.ref) : null;
       if (!el) return `Error: there is nothing numbered ${'ref' in a ? a.ref : '?'} on this page.`;
-      if (a.action === 'type') { await el.fill(a.text); return `Typed into ${a.ref}.`; }
+      if (a.action === 'type') { if (await el.evaluate((e) => (e as HTMLInputElement).type === 'password')) this.secretsTyped.add(a.text); await el.fill(a.text); return `Typed into ${a.ref}.`; }
       if (a.action === 'select') { await el.selectOption({ label: a.text }); await settle(); return `Chose "${a.text}" in ${a.ref}.`; }
       if (a.action === 'hover') { await el.hover({ timeout: 5000 }); await p.waitForTimeout(600); return `Hovered over ${a.ref}.`; }
       const kind = await el.evaluate((e) => { const t = (e as HTMLInputElement).type; return e.tagName === 'SELECT' ? 'select' : e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !['submit', 'button', 'checkbox', 'radio', 'image', 'file', 'reset'].includes(t)) ? 'text' : ''; });

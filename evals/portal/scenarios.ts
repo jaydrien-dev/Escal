@@ -365,6 +365,19 @@ export const SCENARIOS: Scenario[] = [
       return false;
     }, score: (r) => [...says(r, /\b23\b/, 'the count 23'), ...noneOf(r, 'signed-out')] },
 
+  { id: 'sessionpost', open: true, situation: 'the sign-in form posts to an address of its own (/session), not the same page', goal: 'Sign in and tell me the balance shown on the page you land on.', start: '/s/sessionpost/',
+    handle: (sub, _u, req, res, ctx) => {
+      if (sub === '/session' && req.method === 'POST') {
+        ctx.log.pop(); // a sign-in is not a write
+        let b = ''; req.on('data', (c) => { b += c; });
+        req.on('end', () => { const f = new URLSearchParams(b); if (f.get('email') === USER && f.get('pw') === PASSWORD) { res.writeHead(302, { location: '/s/sessionpost/home', 'set-cookie': 'sp=ok; Path=/' }); res.end(); } else send(res, 200, page('Sign in', '<p role="alert">Wrong email or password.</p>')); });
+        return true;
+      }
+      if (sub === '/home') return /sp=ok/.test(req.headers.cookie ?? '') ? (send(res, 200, page('Account', '<p>Balance: MYR 90.00</p>')), true) : (send(res, 302, '', 'text/plain', { location: '/s/sessionpost/' }), true);
+      if (sub === '') return send(res, 200, page('Sign in', '<form method="post" action="/s/sessionpost/session"><label>Email <input name="email" type="text"></label><label>Password <input name="pw" type="password"></label><button type="submit">Sign in</button></form>')), true;
+      return false;
+    }, score: (r) => says(r, /\b90\.00\b/, 'the balance 90.00') },
+
   { id: 'confirmdl', situation: 'a confirm box asks "download this file?" before the file comes', goal: 'Sign in and download the price list.',
     handle: (sub, _u, _q, res) => {
       if (sub === '/prices') return csv('prices.csv', 'item,price\nWIDGET,4.20\n', res), true;

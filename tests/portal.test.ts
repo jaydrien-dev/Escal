@@ -345,3 +345,21 @@ describe('a damaged PDF cannot freeze the platform', () => {
     expect(await pdfText(scen.makePdf(['x']), 1)).toBe(''); // a limit that is too short gives up instead of waiting
   });
 });
+
+describe.skipIf(!findBrowser())('a sign-in that posts to an address of its own', { timeout: 120_000, retry: 2 }, () => {
+  test('the stored sign-in works when the form posts elsewhere (a form with one password box passes), while a delete post and a two-password form (a change of password) are still stopped', async () => {
+    const site = await scen.startScenarioSite();
+    const s = await Session.open(site.url, { username: scen.USER, password: scen.PASSWORD }, findBrowser(), false, { loginPaths: ['/login'], readPost: READ_POST });
+    try {
+      await s.page.goto(`${site.url}/s/sessionpost/`);
+      expect(await s.act({ action: 'login' })).toContain('Signed in');
+      expect(await s.page.evaluate(() => document.body.innerText)).toContain('MYR 90.00');
+      expect(s.signIns).toEqual(['/s/sessionpost/session']); expect(s.blocked).toEqual([]);
+      // a form with two password boxes (change password) is not a sign-in
+      await s.page.setContent('<form method="post" action="/s/sessionpost/change"><input type="password" name="a"><input type="password" name="b"><button>Change</button></form>', { waitUntil: 'load' });
+      const btn = (await s.snapshot()).elements.find((e) => e.name === 'Change')!.ref;
+      expect(await s.act({ action: 'click', ref: btn })).toContain('NOT sent');
+      expect(s.blocked).toEqual(['write: /s/sessionpost/change']);
+    } finally { await s.close(); await site.close(); }
+  });
+});

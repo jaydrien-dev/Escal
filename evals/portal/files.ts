@@ -32,7 +32,7 @@ export async function readFileText(name: string, bytes: Buffer, transcribe: Tran
   }
   if (isPdf) {
     const text = await pdfText(bytes); // '' when the file has no text layer, cannot be opened, or took too long
-    if (text.replace(/\s/g, '').length >= 30) return { how: 'text layer', text: cut(text), note: 'Read from the PDF\'s own text layer: exact.' };
+    if (text.replace(/\s/g, '').length >= 5) return { how: 'text layer', text: cut(text), note: 'Read from the PDF\'s own text layer: exact.' };
   }
   if (!transcribe) return { how: 'unreadable', text: '', note: 'This file is a picture (or a scanned PDF) and no vision reader is set up. Say so; do not guess.' };
   try {
