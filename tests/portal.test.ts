@@ -213,12 +213,12 @@ describe.skipIf(!findBrowser())('menus built from plain elements', { timeout: 12
     const portal = await startPortal('v1'); const s = await Session.open(portal.url, creds);
     try {
       await s.page.goto(`${portal.url}/login`);
-      await s.page.setContent('<ul><li style="cursor:pointer" onclick="document.title=\'opened\'"><span>Application</span></li><li><a href="javascript:void(0)" title="Daily Pass"><i style="display:inline-block;width:10px;height:10px"></i></a></li></ul>');
+      await s.page.setContent('<ul><li style="cursor:pointer" onclick="document.title=\'opened\'"><span>Reports</span></li><li><a href="javascript:void(0)" title="Weekly Summary"><i style="display:inline-block;width:10px;height:10px"></i></a></li></ul>');
       const snap = describeSnap(await s.snapshot());
-      expect(snap).toContain('clickable "Application"');
-      expect(snap.match(/"Application"/g)).toHaveLength(1);
-      expect(snap).toContain('link "Daily Pass"');
-      await s.act({ action: 'click', ref: Number(/\[(\d+)\] clickable "Application"/.exec(snap)![1]) });
+      expect(snap).toContain('clickable "Reports"');
+      expect(snap.match(/"Reports"/g)).toHaveLength(1);
+      expect(snap).toContain('link "Weekly Summary"');
+      await s.act({ action: 'click', ref: Number(/\[(\d+)\] clickable "Reports"/.exec(snap)![1]) });
       expect(await s.page.title()).toBe('opened');
     } finally { await s.close(); await portal.close(); }
   });

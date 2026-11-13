@@ -158,7 +158,7 @@ test('recipes: a run is cleaned to what worked, found again by kind and words (t
   const steps = [
     { action: { action: 'login' }, result: 'Signed in with the stored credentials.' },
     { action: { action: 'click', ref: 9 }, result: 'Error: there is nothing numbered 9 on this page.', target: { role: 'link', name: 'x', nth: 0 } },
-    { action: { action: 'click', ref: 4 }, result: 'Clicked 4.', target: { role: 'clickable', name: 'download approval slip', nth: 2 } },
+    { action: { action: 'click', ref: 4 }, result: 'Clicked 4.', target: { role: 'clickable', name: 'download file', nth: 2 } },
     { action: { action: 'find', text: 'x' }, result: 'Found 1' },
     { action: { action: 'done' }, result: '' },
   ];
@@ -166,12 +166,12 @@ test('recipes: a run is cleaned to what worked, found again by kind and words (t
   expect(rs.map((x) => x.action)).toEqual(['login', 'click']);
   expect(recipeFromSteps([{ action: { action: 'login' }, result: 'Signed in with the stored credentials.' }])).toBeNull(); // nothing worth keeping
   const acted: unknown[] = [];
-  const page = (rows: string[]) => ({ url: '/', title: '', text: '', elements: rows.map((r, i) => ({ ref: i + 1, role: 'clickable', name: `Download approval slip (row: ${r})` })) });
+  const page = (rows: string[]) => ({ url: '/', title: '', text: '', elements: rows.map((r, i) => ({ ref: i + 1, role: 'clickable', name: `Download file (row: ${r})` })) });
   const comp = (rows: string[]) => ({ snapshot: async () => page(rows), act: async (a: unknown) => { acted.push(a); return 'Clicked.'; } });
   const ok = await replay(comp(['A', 'B', 'C']), rs.filter((x) => x.action === 'click'), { downloads: async () => 0 });
   expect(ok.ok).toBe(true); expect(acted).toEqual([{ action: 'click', ref: 3 }]); // the third such icon, whatever its row says now
   const lost = await replay({ snapshot: async () => ({ url: '/', title: '', text: '', elements: [] }), act: async () => '' }, rs.filter((x) => x.action === 'click'), { downloads: async () => 0 });
-  expect(lost.ok).toBe(false); expect(lost.failedAt).toBe(1); expect(lost.reason).toContain('download approval slip');
+  expect(lost.ok).toBe(false); expect(lost.failedAt).toBe(1); expect(lost.reason).toContain('download file');
   const few = await replay(comp(['A', 'B', 'C']), rs.filter((x) => x.action === 'click'), { downloads: async () => 0, filesExpected: 1 });
   expect(few.ok).toBe(false); expect(few.reason).toContain('Expected 1 file');
 });

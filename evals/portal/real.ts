@@ -38,7 +38,9 @@ if (recon) {
 } else {
   const username = process.env.PORTAL_USERNAME, password = process.env.PORTAL_PASSWORD;
   if (!username || !password) throw new Error('Set PORTAL_USERNAME and PORTAL_PASSWORD in .env (never in the chat).');
-  const goal = process.env.PORTAL_GOAL ?? 'Sign in, then find the most recent FCZ slips and download them. The account holder has agreed that you may tick the privacy-notice acknowledgement box on the login page if the login needs it (tick that one only, never "Remember me"), and that you may dismiss the cookie message. Hints from the account holder: an announcement pop-up may cover the Log In button (close it first); after login the Application menu (daily and permanent pass applications) and the Company Profile are the main sections, and approved application slips are what get printed, so look there for slips marked FCZ (a Free Commercial Zone pass at the airport) and the list pages (Daily Pass Application for Malaysian, Foreign, MyPR) have a "Download approval slip" icon in each row and are sorted newest first: download the slips of the 3 most recent FCZ rows from the Malaysian list only, one click each, and stop. Menu links with no name may be icons: try them. Tell me which files you downloaded (their names and dates) and anything you could not do. Never submit, apply, pay, change or delete anything.';
+  // The job is written by the person running the trial, in .env (PORTAL_GOAL): it may name what to download and where to look. Nothing about a particular site belongs in the code.
+  const goal = process.env.PORTAL_GOAL;
+  if (!goal) throw new Error('Set PORTAL_GOAL in .env: what to do on the site, in plain words (and where to look, if you know). Add: "Never submit, apply, pay, change or delete anything."');
   // --sandbox: Chrome runs in a fresh E2B sandbox (the password is sent there, over HTTPS with two tokens, and the sandbox is destroyed afterwards). Without it, Chrome runs on this PC.
   const inSandbox = process.argv.includes('--sandbox');
   const remote = inSandbox ? await RemoteComputer.start({ site: url }, { username, password }) : null;
