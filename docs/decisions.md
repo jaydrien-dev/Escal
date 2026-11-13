@@ -353,3 +353,6 @@
 - Forms: any question a helper has for a person is a typed spec drawn as a card in the CHAT only (founder, 13 Nov 2026); what is typed is never stored; a job without a chat cannot ask.
 - Portals: any member may add a portal or approve a recipe; admins keep the on/off switch and retiring. Founder's answer, 13 Nov 2026.
 - Recipe parameters: dates only, in the site's own format; ranges understood in words. Other values (names, numbers) are replayed as recorded.
+- Cards: the same typed spec draws every question card (boxes, tap-to-choose chips, day chips, a comparison table, a preview with "Do it"); only the chat shows them, the Inbox only points to a chat that is waiting. A job with no chat gets one. A person's tap is a source a helper may cite (`form:` ref).
+- Portal jobs started in the product show a "Do it" preview unless an approved recipe will run (founder rule: approval by default); a running job has a live strip with Stop.
+- Snoozing is per person, hides a decision card until 08:00 UTC of the chosen day, and deletes nothing.

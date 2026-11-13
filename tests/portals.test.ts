@@ -146,7 +146,7 @@ test('forms are asked in a chat only: a job with no chat cannot ask; any member 
   await expect(answerForm(emp, open.id, { u: 'a@b.test', p: 'x', c: 'green', d: '2026-11-01' }, false)).rejects.toThrow('choose one of');
   await expect(answerForm(emp, open.id, { u: 'a@b.test', p: 'x', c: 'red', d: 'soon' }, false)).rejects.toThrow('choose a date');
   await answerForm(emp, open.id, { u: 'a@b.test', p: 'hunter2-secret', c: 'red', d: '2026-11-01' }, true);
-  expect(await got).toEqual({ values: { u: 'a@b.test', p: 'hunter2-secret', c: 'red', d: '2026-11-01' }, remember: true });
+  expect(await got).toMatchObject({ values: { u: 'a@b.test', p: 'hunter2-secret', c: 'red', d: '2026-11-01' }, remember: true, id: open.id });
   expect(JSON.stringify(await s.a.dal.find('form_requests'))).not.toContain('hunter2-secret');
   expect(JSON.stringify(await s.a.dal.find('audit_log'))).not.toMatch(/hunter2|a@b\.test/); // who and which fields, never what
   await expect(answerForm(emp, open.id, {}, false)).rejects.toThrow('no longer');

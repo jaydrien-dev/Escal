@@ -8,7 +8,7 @@ import type { FormAnswer, FormSpec } from '../../chat/forms.ts';
 export interface Computer { snapshot(): Promise<Snap>; act(a: Action): Promise<string>; readFile?(name?: string): Promise<{ name: string; bytes: Buffer } | null> }
 /** Asks a person for a one-time code (the platform puts the question in front of them) and waits. null = nobody answered or they declined. */
 export type HandOver = (question: string) => Promise<string | null>;
-export interface RunOptions { handOver?: HandOver; transcribe?: Transcribe; askForm?: (spec: FormSpec) => Promise<FormAnswer | null>; site?: string }
+export interface RunOptions { handOver?: HandOver; transcribe?: Transcribe; askForm?: (spec: FormSpec) => Promise<FormAnswer | null>; site?: string; onStep?: (steps: Step[]) => void | Promise<void>; shouldStop?: () => boolean }
 /** What a person typed into a sign-in form, kept in memory for the platform to save if they asked to remember it. Never shown to the model. */
 export interface LoginInfo { fields: { label: string; value: string; secret: boolean }[]; remember: boolean }
 
@@ -40,7 +40,7 @@ export function targetOf(snap: Snap, ref: number): Target | undefined {
   const same = snap.elements.filter((x) => x.role === e.role && baseName(x.name) === baseName(e.name));
   return { role: e.role, name: baseName(e.name), nth: same.findIndex((x) => x.ref === ref) };
 }
-export interface Outcome { status: 'done' | 'ask' | 'stuck' | 'max_steps' | 'bad_reply'; answer: string; steps: Step[]; modelCalls: number; login?: LoginInfo | null; signedIn?: boolean }
+export interface Outcome { status: 'done' | 'ask' | 'stuck' | 'max_steps' | 'bad_reply' | 'stopped'; answer: string; steps: Step[]; modelCalls: number; login?: LoginInfo | null; signedIn?: boolean }
 
 export const llmDecide: Decide = (system, user) => complete({ system, user, maxTokens: 2000, strict: true, effort: 'low' });
 
@@ -55,6 +55,8 @@ export async function runAgent(session: Computer, goal: string, decide: Decide =
   let warned = 0;
   const notes: string[] = []; // values the model chose to remember (any action may carry a "note"), so a page left behind is not forgotten
   for (let i = 0; i < maxSteps; i++) {
+    if (opts.shouldStop?.()) return { status: 'stopped', answer: 'A person stopped this job.', steps, modelCalls: calls, login, signedIn };
+    await opts.onStep?.(steps);
     const snap = await session.snapshot();
     if (filled && !signedIn && !snap.elements.some((e) => e.secret)) signedIn = true; // the sign-in boxes are gone: it worked
     const known = notes.length ? notes.slice(-12).map((n) => `- ${n}`).join('\n') : '(nothing yet)';

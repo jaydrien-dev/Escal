@@ -1095,6 +1095,7 @@ CREATE TABLE portal_runs (
   goal text NOT NULL,
   requested_by text NOT NULL,
   task_id uuid,
+  thread_id uuid,
   status text NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'waiting_for_person', 'done', 'failed', 'stopped')),
   how text NOT NULL DEFAULT 'model' CHECK (how IN ('model', 'recipe', 'model_after_recipe')),
   answer text,
@@ -1108,7 +1109,7 @@ CREATE TABLE portal_runs (
   finished_at timestamptz
 );
 GRANT SELECT, INSERT ON portal_runs TO escal_app;
-GRANT UPDATE (recipe_id, status, how, answer, steps, document_ids, blocked, model_calls, sandbox_seconds, error, finished_at) ON portal_runs TO escal_app;
+GRANT UPDATE (thread_id, recipe_id, status, how, answer, steps, document_ids, blocked, model_calls, sandbox_seconds, error, finished_at) ON portal_runs TO escal_app;
 -- A recorded way of doing a job on a portal: the steps of a run that worked, by what was clicked (its role and words), not by position. Proposed by a run, used
 -- only after an admin approves it; if the site changes and a step cannot be found, it is marked broken and the model takes over again.
 CREATE TABLE portal_recipes (
@@ -1147,6 +1148,17 @@ CREATE TABLE form_requests (
 );
 GRANT SELECT, INSERT ON form_requests TO escal_app;
 GRANT UPDATE (status, answered_by, answered_at) ON form_requests TO escal_app;
+-- Snoozed Inbox cards (founder, 13 Nov 2026): a card the person cannot deal with now is hidden until a time and then simply reappears. Nothing is decided or deleted.
+CREATE TABLE snoozes (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  kind text NOT NULL CHECK (kind IN ('approval', 'alert')),
+  ref_id uuid NOT NULL,
+  until timestamptz NOT NULL,
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON snoozes TO escal_app;
 CREATE INDEX chat_messages_by_thread ON chat_messages (tenant_id, thread_id, seq);
 -- The text of every stored document in pieces, for ranked full-text search (founder, 11 Nov 2026: top-tier context). Derived data: the original file is
 -- the record, this only lets a helper find the right passage. Never changed, only added to.

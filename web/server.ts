@@ -26,6 +26,8 @@ import { sweepQuietOften } from '../chat/followup.ts';
 import { proposeLessonsOften } from '../agents/lessons.ts';
 import { proposePricesOften } from '../extraction/priceproposal.ts';
 import { readPage } from '../integrations/webpage.ts';
+import { chatsWaiting } from '../chat/forms.ts';
+import { snooze, snoozedNow, whileAway } from './inboxextras.ts';
 import { e2bMachine } from '../portals/e2b.ts';
 import { portalService } from '../portals/service.ts';
 import { defaultJev } from '../decisions/jev.ts';
@@ -97,7 +99,7 @@ const pageHeaders = (html: string, base: Record<string, string | string[]>) => {
 // The real services. Each fails politely when its key is missing (a person then decides).
 const realDeps = (storage: Storage): ChatDeps => {
   const jev = defaultJev();
-  return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, rfqReader: llmRfqReader, clientReader: llmClientReader, ask: llmAsk, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { chatTools: true, brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }), ...(process.env.E2B_API_KEY ? { portals: portalService({ machine: e2bMachine, st: storage }) } : {}) } };
+  return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, rfqReader: llmRfqReader, clientReader: llmClientReader, ask: llmAsk, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { chatTools: true, brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }), ...(process.env.E2B_API_KEY ? { portals: portalService({ machine: e2bMachine, st: storage, preview: true }) } : {}) } };
 };
 export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = realDeps(storage)) {
   // Every page that carries one of the known scripts gets exactly that script allowed by its hash, whichever route sent it (an error page keeps the live updates too).
@@ -108,13 +110,15 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
   async function inbox(a: Actor): Promise<CardData[]> {
     const names = new Map((await a.dal.find<{ id: string; name: string }>('profiles')).map((p) => [p.id, p.name]));
     const workflows = new Map((await a.dal.find<{ id: string; name: string }>('workflows')).map((w) => [w.id, w.name]));
-    const open = (await a.dal.find<ApprovalRow>('approvals')).filter((x) => x.status === 'pending' || x.status === 'escalated');
+    const snoozed = await snoozedNow(a); // a card put off until later is hidden until then, never lost
+    const open = (await a.dal.find<ApprovalRow>('approvals')).filter((x) => (x.status === 'pending' || x.status === 'escalated') && !snoozed.has(x.id));
     const mine = await Promise.all(open.map(async (ap) => (await canDecide(a, ap)) ? ap : null));
     return mine.filter((ap): ap is ApprovalRow => ap !== null).map((ap) => ({ ap, workflow: workflows.get(ap.workflow_id) ?? null, names }));
   }
 
   const extras = async (a: Actor) => {
-    const x = { memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), handled: await handledSince(a.dal, new Date(Date.now() - 86_400_000)), plan: await planItems(a, (await inbox(a)).map((x) => x.ap)), found: a.role === 'admin' ? await foundSoFar(a.dal) : null, goals: a.role === 'admin' ? await (async () => { const g = await goalStatuses(a); return { ok: g.filter((x) => x.ok).length, total: g.length }; })() : null, tasks: await taskInbox(a), alerts: (await alertsFor(a)).map((x) => ({ id: x.id, agent: x.agent, summary: x.summary, reason: x.reason, link: x.link, draft: x.draft, lane: x.lane, urgent: x.urgent })), admin: a.role === 'admin' };
+    const snoozedAlerts = await snoozedNow(a);
+    const x = { whileAway: await whileAway(a), waitingChats: await chatsWaiting(a), memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), handled: await handledSince(a.dal, new Date(Date.now() - 86_400_000)), plan: await planItems(a, (await inbox(a)).map((x) => x.ap)), found: a.role === 'admin' ? await foundSoFar(a.dal) : null, goals: a.role === 'admin' ? await (async () => { const g = await goalStatuses(a); return { ok: g.filter((x) => x.ok).length, total: g.length }; })() : null, tasks: await taskInbox(a), alerts: (await alertsFor(a)).filter((x) => !snoozedAlerts.has(x.id)).map((x) => ({ id: x.id, agent: x.agent, summary: x.summary, reason: x.reason, link: x.link, draft: x.draft, lane: x.lane, urgent: x.urgent })), admin: a.role === 'admin' };
     // The closing lines and the next getting-started step are only worked out when they can show (an empty Inbox, an admin who is not set up yet).
     const ov = await ownerView(a);
     const bv = await briefView(a);
@@ -252,6 +256,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
       if (!post && url.pathname !== '/inbox') c.waiting = await waiting(a);
       if (['chat', 'business', 'memory', 'operations', 'settings'].includes(tab) || /^(chat|business|memory|operations|settings|jobs)\//.test(url.pathname.slice(1))) {
         const r = await tabRoute({ a, c, url, post, req, form: () => form(req), deps, storage });
+        if (r && 'file' in r) { res.writeHead(200, { 'content-type': r.file.type, 'content-disposition': `attachment; filename="${r.file.name.replace(/[^\w.\- ]+/g, '_')}"`, 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox", 'cache-control': 'private, no-store' }); return void res.end(r.file.bytes); }
         if (r) return 'to' in r ? redirect(res, r.to) : send(res, r.status, r.html, pageHeaders(r.html, setLang));
       }
 
@@ -302,6 +307,15 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
           return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
         }
         return redirect(res, '/inbox?ok=inbox.task.closed');
+      }
+      const sn = url.pathname.match(new RegExp(`^/inbox/snooze/(approval|alert)/(${UUID})$`));
+      if (sn && post) {
+        try { await snooze(a, sn[1] as 'approval' | 'alert', sn[2], (await form(req)).get('when') ?? ''); }
+        catch (e) {
+          if (!(e instanceof AccountError)) throw e;
+          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
+        }
+        return redirect(res, '/inbox');
       }
       const work = url.pathname.match(new RegExp(`^/inbox/work/(${UUID})/([\\w-]+)$`));
       if (work && post) {

@@ -12,3 +12,7 @@ Things that are fine for the build and must be fixed or decided before real cust
 | 6 | **Translate the new strings** (Bahasa Malaysia, Mandarin) marked TODO-TRANSLATE: portals, forms. | Rule: every user-facing string has ms and zh | 13 Nov 2026 |
 | 7 | **`ALLOW_HTTP_PORTALS`** is a development switch for plain http test sites. Make sure it is never set in a deployed environment. | A login must not travel in the clear | 13 Nov 2026 |
 | 8 | **Parse stored PDFs outside the main process** (`decisions/jev.ts` reads them with unpdf in-process; a damaged file once froze a whole run). | Robustness | 13 Nov 2026 |
+| 9 | **Snooze times are 08:00 UTC.** A person's own time zone and working hours are not modelled; "tomorrow" may be the middle of someone's night. | Small, but wrong for anyone far from UTC | 13 Nov 2026 |
+| 10 | **Stop ends a job at its next step**, not in the middle of a page load or a long wait for a person; show that honestly in the strip (it does not say "stopping" yet). | Honest about what Stop does | 13 Nov 2026 |
+| 11 | **The "Do it" preview is on for jobs started in the product and off in tests.** Decide whether a person may turn it off for a site they trust, and where. | Approval by default (CLAUDE.md) versus too many taps | 13 Nov 2026 |
+| 12 | **File cards open files as downloads only** (never in the page). Add a safe preview for PDFs and pictures later; do not serve them inline. | Defence in depth | 13 Nov 2026 |

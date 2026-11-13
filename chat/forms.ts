@@ -7,10 +7,17 @@ import type { TenantDal } from '../tenancy/dal.ts';
 // (a sign-in, a one-time code, a date, a choice) states WHAT it needs as a spec; the page draws it as a compact form card in the chat (only there, never the Inbox), and the answer goes
 // straight to the waiting job IN MEMORY. What a person types is never written to the database, the audit log or a chat message, and a secret field is never prefilled.
 // If nobody answers in time the request expires and the job says so. A request does not survive a server restart (to be fixed before launch: see docs/before-launch.md).
-export type FieldType = 'text' | 'password' | 'code' | 'choice' | 'date' | 'number' | 'yesno';
+export type FieldType = 'text' | 'password' | 'code' | 'choice' | 'date' | 'number' | 'yesno' | 'range';
+/** The stretches of days a person can tap (the same words the recipes understand), or pick two dates. */
+export const RANGE_WORDS = ['today', 'yesterday', 'this week', 'last week', 'this month', 'last month', 'last 7 days', 'last 30 days'];
 export interface FormField { key: string; label: string; type: FieldType; required?: boolean; options?: string[]; hint?: string; value?: string }
-export interface FormSpec { title: string; intro?: string; fields: FormField[]; remember?: string | null } // remember: the words beside the "remember" box, or null for no box
-export interface FormAnswer { values: Record<string, string>; remember: boolean }
+export interface FormSpec {
+  title: string; intro?: string; fields: FormField[];
+  remember?: string | null;                                   // the words beside the "remember" box, or null for no box
+  preview?: { lines: string[]; doLabel?: string };           // a "what I am about to do" card: no boxes, buttons "Do it" and "Not now"
+  table?: { head: string[]; rows: string[][] };               // a small table to compare things, shown above the boxes
+}
+export interface FormAnswer { values: Record<string, string>; remember: boolean; id?: string } // id: the question, so a helper can cite the person's answer as its source
 export interface FormRequest { id: string; run_id: string | null; thread_id: string | null; title: string; spec: FormSpec; status: 'open' | 'answered' | 'declined' | 'expired'; created_at: string }
 
 export const WAIT_MS = 10 * 60_000;
@@ -21,7 +28,7 @@ const SECRET: FieldType[] = ['password', 'code'];
 /** Called by a job: puts the form in front of people and waits. Resolves with the answer, or null if declined or timed out. */
 export async function askForm(dal: TenantDal, o: { spec: FormSpec; runId?: string | null; threadId?: string | null; waitMs?: number }): Promise<FormAnswer | null> {
   const spec: FormSpec = { ...o.spec, fields: o.spec.fields.slice(0, 12).map((f) => ({ ...f, ...(SECRET.includes(f.type) ? { value: undefined } : {}) })) };
-  if (!spec.fields.length) throw new Error('A form needs at least one field.');
+  if (!spec.fields.length && !spec.preview) throw new Error('A form needs at least one field, or a preview.');
   if (!o.threadId) return null; // forms are shown in a chat only: a job with no chat to ask in cannot ask, and says so (the caller reports it)
   const id = randomUUID();
   await dal.insert('form_requests', { id, run_id: o.runId ?? null, thread_id: o.threadId ?? null, title: spec.title.slice(0, 120), spec });
@@ -42,7 +49,16 @@ export async function openForms(a: Actor, threadId: string): Promise<FormRequest
 export function checkAnswers(spec: FormSpec, raw: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const f of spec.fields) {
-    const v = (raw[f.key] ?? '').trim();
+    let v = (raw[f.key] ?? '').trim();
+    if (f.type === 'range') {
+      // a tapped stretch of days, or two dates picked (from and to)
+      const from = (raw[`${f.key}__from`] ?? '').trim(), to = (raw[`${f.key}__to`] ?? '').trim();
+      if (!v && from && to) {
+        if (![from, to].every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)))) throw new AccountError(`${f.label}: choose both dates.`);
+        if (from > to) throw new AccountError(`${f.label}: the first date must not be after the second.`);
+        v = `${from}..${to}`;
+      } else if (v && !RANGE_WORDS.includes(v)) throw new AccountError(`${f.label}: choose one of the options.`);
+    }
     if (!v) { if (f.required !== false && f.type !== 'yesno') throw new AccountError(`${f.label}: please fill this in.`); continue; }
     if (v.length > 200) throw new AccountError(`${f.label}: that is too long.`);
     if (f.type === 'code' && !/^[A-Za-z0-9 -]{3,16}$/.test(v)) throw new AccountError(`${f.label}: a code is 3 to 16 letters or digits.`);
@@ -63,7 +79,7 @@ export async function answerForm(a: Actor, id: string, raw: Record<string, strin
   const values = checkAnswers(r.spec, raw);
   await a.dal.update('form_requests', { status: 'answered', answered_by: a.profileId, answered_at: new Date().toISOString() }, { id });
   await appendAudit(a.dal, { actor: a.profileId, action: 'form.answered', entity: `form:${id}`, after: { fields: Object.keys(values), remember: remember && !!r.spec.remember } }); // who and which fields, never what
-  resolve({ values, remember: remember && !!r.spec.remember });
+  resolve({ values, remember: remember && !!r.spec.remember, id });
 }
 
 export async function declineForm(a: Actor, id: string): Promise<void> {
@@ -73,4 +89,19 @@ export async function declineForm(a: Actor, id: string): Promise<void> {
   await a.dal.update('form_requests', { status: 'declined', answered_by: a.profileId, answered_at: new Date().toISOString() }, { id });
   await appendAudit(a.dal, { actor: a.profileId, action: 'form.declined', entity: `form:${id}` });
   resolve(null);
+}
+
+/** A job that was not started from a chat still has to ask in one: the chat it came from, or a new one named for the job (the Inbox then points to it). */
+export async function chatForJob(a: Actor, threadId: string | null | undefined, title: string): Promise<string> {
+  if (threadId) return threadId;
+  const { newThread } = await import('./chat.ts');
+  return newThread(a, { title, agent: null });
+}
+
+/** Chats with a question waiting, for the Inbox to point to (the question itself is only ever shown in the chat). */
+export async function chatsWaiting(a: Actor): Promise<{ id: string; title: string; question: string }[]> {
+  const open = (await a.dal.find<FormRequest>('form_requests', { status: 'open' })).filter((r) => waiting.has(key(a.dal.tenantId, r.id)) && r.thread_id);
+  const threads = await a.dal.find<{ id: string; title: string }>('chat_threads');
+  const seen = new Set<string>();
+  return open.flatMap((r) => { if (seen.has(r.thread_id!)) return []; seen.add(r.thread_id!); return [{ id: r.thread_id!, title: threads.find((t) => t.id === r.thread_id)?.title ?? 'Chat', question: r.spec.title }]; });
 }

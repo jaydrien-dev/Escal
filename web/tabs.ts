@@ -2,7 +2,8 @@ import { proposePricesAll } from '../extraction/priceproposal.ts';
 import { handleUpload } from '../chat/meetings.ts';
 import { contextUsage } from '../agents/context.ts';
 import type { IncomingMessage } from 'node:http';
-import { basename } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { appendAudit } from '../audit/audit.ts';
 import { onboardingSteps } from '../accounts/onboarding.ts';
@@ -40,6 +41,8 @@ import { activity, activityPage } from './activity.ts';
 import { moneyPage, moneyView } from './money.ts';
 import { portalsPage, portalsView } from './portals.ts';
 import { answerForm, declineForm, openForms } from '../chat/forms.ts';
+import { requestStop } from '../portals/runner.ts';
+import { jobsView } from './jobcards.ts';
 import { addPortal, decideRecipe, setPortalStatus, setPortalsOn } from '../portals/portals.ts';
 import { addGoal, goalLabel, goalStatuses, removeGoal } from '../chat/goals.ts';
 import { importPasted } from '../ingestion/csvimport.ts';
@@ -55,7 +58,7 @@ import { businessPage, chatPage, inviteDonePage, memoryPage, settingsPage, jobPa
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const MAX_UPLOAD = 10_000_000;
 export interface Route { a: Actor; c: Ctx; url: URL; post: boolean; req: IncomingMessage; form: () => Promise<URLSearchParams>; deps: ChatDeps; storage: Storage }
-export type Reply = { status: number; html: string } | { to: string };
+export type Reply = { status: number; html: string } | { to: string } | { file: { name: string; bytes: Buffer; type: string } };
 
 const OK_KEYS = ['goals.added', 'goals.removed', 'pause.nowOn', 'pause.nowOff', 'import.ready', 'trust.asked', 'away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
 const pausable = (k: string): k is Pausable => (AGENTS as readonly string[]).includes(k);
@@ -216,11 +219,20 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|upload|stage|undo|share|unshare|promote|job|note|pay|paycheck|do|doall|no|client|email|prepare))?$`));
   const jobDone = p.match(new RegExp(`^/chat/t/(${UUID})/job/(${UUID})/done$`));
   const page = async (tab: 'chat' | 'business' | 'memory' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
-    status, html: tab === 'memory' ? memoryPage(c, await memoryView(a, url), n) : tab === 'chat' ? chatPage(c, { ...(await chatView(a, thr?.[1] ?? null, p === '/chat/all', thr?.[2] === 'client')), forms: thr ? await openForms(a, thr[1]) : [], prefill: url.searchParams.get('say')?.slice(0, 300) }, n) : tab === 'business' ? businessPage(c, await businessView(a, c), await operationsView(a), n) : settingsPage(c, await settingsView(a), n),
+    status, html: tab === 'memory' ? memoryPage(c, await memoryView(a, url), n) : tab === 'chat' ? chatPage(c, { ...(await chatView(a, thr?.[1] ?? null, p === '/chat/all', thr?.[2] === 'client')), forms: thr ? await openForms(a, thr[1]) : [], jobs: thr ? await jobsView(a, thr[1]) : [], prefill: url.searchParams.get('say')?.slice(0, 300) }, n) : tab === 'business' ? businessPage(c, await businessView(a, c), await operationsView(a), n) : settingsPage(c, await settingsView(a), n),
   });
   const tab = p.slice(1) as 'chat' | 'business' | 'memory' | 'settings';
   if (!r.post && p === '/operations') return { to: '/business' }; // Operations became part of Business
   if (!r.post && thr && (!thr[2] || thr[2] === 'client')) { try { return await page('chat', notice(r)); } catch (e) { if (e instanceof AccountError) return { to: '/chat' }; throw e; } }
+  // A file a helper fetched, opened from its card: only one that belongs to a job run in this chat, always as a download.
+  const fileUrl = p.match(new RegExp(`^/chat/t/(${UUID})/file/(${UUID})$`));
+  if (!r.post && fileUrl) {
+    const runs = (await a.dal.find<{ thread_id: string | null; document_ids: string[] }>('portal_runs')).filter((x) => x.thread_id === fileUrl[1] && (x.document_ids ?? []).includes(fileUrl[2]));
+    const [doc] = runs.length ? await a.dal.find<{ filename: string; type: string; file_path: string }>('source_documents', { id: fileUrl[2] }) : [];
+    if (!doc) return { to: `/chat/t/${fileUrl[1]}` };
+    const types: Record<string, string> = { pdf: 'application/pdf', image: 'application/octet-stream', text: 'text/plain; charset=utf-8' };
+    return { file: { name: doc.filename, bytes: await readFile(join(r.storage.root, doc.file_path)), type: types[doc.type] ?? 'application/octet-stream' } };
+  }
   const jobUrl = p.match(new RegExp(`^/jobs/(${UUID})(?:/(update))?$`));
   if (jobUrl) {
     try {
@@ -261,6 +273,8 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const home = homeKey === 'operations' ? 'business' : homeKey;
   try {
     if (thr && thr[2] && thr[2] !== 'share' && thr[2] !== 'unshare') { const cid = (await a.dal.find<{ client_id: string | null }>('chat_threads', { id: thr[1] }))[0]?.client_id; if (cid) await pickUp(a, cid); } // working on a client makes it yours too
+    const sr = p.match(new RegExp(`^/chat/t/(${UUID})/run/(${UUID})/stop$`));
+    if (sr) { await requestStop(a, sr[2]); return { to: `/chat/t/${sr[1]}` }; }
     const fm = p.match(new RegExp(`^/chat/t/(${UUID})/form/(${UUID})/(done|no)$`));
     if (fm) {
       if (fm[3] === 'no') await declineForm(a, fm[2]);

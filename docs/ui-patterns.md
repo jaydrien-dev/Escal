@@ -1,6 +1,6 @@
 # Dynamic cards: a UI tailored to each situation (proposal, 13 Nov 2026)
 
-Founder's brief: instead of one fixed screen, the chat shows a small, tailored interface for whatever the helper needs right now (a form, a choice, a picture of progress), and the Inbox does the same for decisions. Rule from the founder: **the form card lives in the chat only, never in the Inbox.** Everything below is a proposal except the first row. Nothing else is built.
+Founder's brief: instead of one fixed screen, the chat shows a small, tailored interface for whatever the helper needs right now (a form, a choice, a picture of progress), and the Inbox does the same for decisions. Rule from the founder: **the form card lives in the chat only, never in the Inbox.** Status after the build of 13 Nov 2026 is in the State column: Built means built, tested in a real browser on a phone and a desktop, and looked at.
 
 The idea is one mechanism with many shapes: a helper states WHAT it needs as a small typed spec, the platform draws the right card, the answer goes back to the waiting job, nothing typed is stored unless it is a record anyway. New situations then cost a spec, not a screen.
 
@@ -9,13 +9,13 @@ The idea is one mechanism with many shapes: a helper states WHAT it needs as a s
 | Situation | Card | Why it is lazy | State |
 |---|---|---|---|
 | A site wants a sign-in, a code, dates, a pick | **Form card**: boxes, date picker, tap-to-choose chips, "remember" bottom-left, "Done" bottom-right | The platform reads the boxes off the page; the person only types | **Built** (`chat/forms.ts`, `web/formcard.ts`) |
-| A few options and a decision (which of two prices, which client, which branch) | **Choice chips**: one tap, no typing | A tap instead of a sentence | Idea (a form with one choice field; the card exists, the helper tool does not) |
-| A job that will cost money or time (a portal run, a large read) | **Preview card with "Do it"** that states what it will open, that it is read-only, and the cost so far today | Same shape as the quote preview people already know | Idea; reuses the approval pattern |
-| A job is running | **Live strip**: a short timeline ("signed in, opened Statements, downloaded 2 files"), time and spend so far, a Stop button | Nobody wonders whether it is stuck | Idea; the run record already holds the steps |
-| A helper stored a file | **File card**: name, one line of what it says, and the next step as buttons ("use these prices", "file it", "ask about it") | The next click is already chosen | Idea |
-| Two or three things to compare (supplier prices, two quotes) | **Compare card**: a small table, the best cell marked, a pick button per column | The answer is visible without reading | Idea |
+| A few options and a decision (which of two prices, which client, which branch) | **Choice chips**: one tap, no typing | A tap instead of a sentence | **Built**: helper tools `ask_choice`, `ask_dates` (tap this week, last week, this month, last 7 days ... or pick two dates) |
+| A job that will cost money or time (a portal run, a large read) | **Preview card with "Do it"** that states what it will open, that it is read-only, and the cost so far today | Same shape as the quote preview people already know | **Built** for portal jobs: a "Do it" preview before a job that has no approved recipe (on in the product; off in tests) |
+| A job is running | **Live strip**: a short timeline ("signed in, opened Statements, downloaded 2 files"), time and spend so far, a Stop button | Nobody wonders whether it is stuck | **Built**: ticks for what it has done, the step it is on, time, and Stop (a job ends at its next step and says so) |
+| A helper stored a file | **File card**: name, one line of what it says, and the next step as buttons ("use these prices", "file it", "ask about it") | The next click is already chosen | **Built** for files from portal jobs: type badge, name, **Open** (a download, only files of a job in this chat) and **Ask about it** (fills the message box) |
+| Two or three things to compare (supplier prices, two quotes) | **Compare card**: a small table, the best cell marked, a pick button per column | The answer is visible without reading | **Built**: helper tool `compare_options` (a table of 2 to 4 options, tap one) |
 | A helper needs a file only a person has (a statement, a signed form) | **Drop card**: "drop the PDF here", with what it is for | Replaces a back-and-forth | Idea |
-| A date range is needed | **Range chips**: this week / last week / this month / pick | One tap | Idea; the recipe parameters already understand these words |
+| A date range is needed | **Range chips**: this week / last week / this month / pick | One tap | **Built** (same chips; recipes that take a from and a to ask one question) |
 | A change to a record is proposed | **Before / after card** with the source line, "Do it" and "Not this" | The person sees exactly what changes | Partly built (quote previews) |
 | A client's order or job has stages | **Stage line** with the current stage lit | Orientation at a glance | Built for clients |
 | A sign-in needs a person to see the page (a CAPTCHA) | **Take-over view**: a live window onto the helper's browser for the person to solve it, then hand back | Turns "cannot do" into "one tap" | Idea; privacy and cost to decide first |
@@ -26,13 +26,21 @@ The idea is one mechanism with many shapes: a helper states WHAT it needs as a s
 |---|---|---|
 | Many similar approvals | **Group card** with one "approve all" | Built |
 | Several previews waiting | **Plan card** with tick boxes and one button | Built |
-| Something the person cannot handle now | **Snooze chips**: tomorrow / next week / when the client replies | Idea |
-| Something a teammate should handle | **Hand-over chip**: pick a teammate, they see it with the context | Idea |
-| The person has been away | **"While you were away" strip**: what the helpers did, newest first, one line each, undo where possible | Idea (the activity page has the data) |
+| Something the person cannot handle now | **Snooze chips**: tomorrow / Monday / next week, per person, the card comes back by itself | **Built** for decision cards (alerts: not yet drawn with chips) |
+| Something a teammate should handle | **Hand-over chip**: pick a teammate, they see it with the context | Not built |
+| The person has been away | **"While you were away" strip**: what the helpers did, newest first, one line each, undo where possible | **Built**: a collapsed strip of what helpers finished in the last day, from records |
 | Money at risk | **Risk bar** on top: total waiting, oldest, largest | Partly built (owner view) |
-| An alert has an obvious next step | **Inline action** on the alert (reply, requote, call) so nobody opens a chat to start | Idea |
+| An alert has an obvious next step | **Inline action** on the alert (reply, requote, call) so nobody opens a chat to start | Not built |
+| A helper is waiting for a person in a chat | **Pointer card**: says what is asked and jumps to the chat (the question itself stays in the chat, never the Inbox) | **Built** |
 
-## Order I would build them
+## Still not built
+
+- **Drop card** (a helper asks for a file only a person has): needs a file field in the form and the upload path.
+- **Take-over view** (a live window onto a helper's browser to solve a CAPTCHA): changes what we promise about privacy; decide first.
+- **Hand-over chip** and **inline actions** in the Inbox.
+- Snooze chips on alert cards, and "when the client replies" as a snooze.
+
+## Order I would have built them (done in this order, except the last)
 
 1. Choice chips and range chips (a form with one field; tiny).
 2. The preview-with-"Do it" for portal jobs and the live strip (they make the new machine feel safe).

@@ -16,6 +16,7 @@ import { brief } from './brief.ts';
 import { unsupportedFigures } from './checks.ts';
 import { allPaused, gate } from './core.ts';
 import { BLOCKED, LESSONS, lessonsBlock, recordLesson, RepeatGuard } from './discipline.ts';
+import { askForm, chatForJob, RANGE_WORDS } from '../chat/forms.ts';
 import { CutOffError, type Brain, type ChatMsg, type ToolSpec } from './llm.ts';
 import type { Researcher } from './research.ts';
 import { guardClaims, HONEST } from './writer.ts';
@@ -121,6 +122,44 @@ const useSite: Tool = {
     return r.text.slice(0, MAX_TEXT);
   },
 };
+// --- Asking a person with a card in the chat (chat/forms.ts): the job waits for the tap. ----------------------------------------------------
+const needChat = (c: Ctx) => chatForJob(c.a, c.task.thread_id, `${AGENT_NAME[c.task.agent as Agent] ?? 'A helper'} needs you`);
+const asked = async (c: Ctx, spec: Parameters<typeof askForm>[1]['spec']) => {
+  const r = await askForm(c.a.dal, { spec, threadId: await needChat(c), runId: c.task.id });
+  if (!r) throw new Error('Nobody answered (declined, or no one was there in time). Do not guess: call ask_person, or report what you could not decide.');
+  c.seen.add(`form:${r.id}`); // a person's answer is a source a helper may cite
+  return r;
+};
+const askChoice: Tool = {
+  spec: { name: 'ask_choice', description: 'Ask the person to choose by tapping, instead of typing: a decision with 2 to 6 short answers (which client, which of two prices, which branch). Waits for the tap. Use ask_person for an open question.', parameters: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['question', 'options'] } },
+  async run(args, c) {
+    const options = (Array.isArray(args.options) ? args.options : []).map((o) => str(o, 60)).filter(Boolean).slice(0, 6), question = str(args.question, 200);
+    if (options.length < 2 || !question) throw new Error('Give a question and 2 to 6 options.');
+    const r = await asked(c, { title: question, remember: null, fields: [{ key: 'pick', label: question, type: 'choice', options }] });
+    return `The person chose: ${r.values.pick} [form:${r.id}]`;
+  },
+};
+const askDates: Tool = {
+  spec: { name: 'ask_dates', description: 'Ask the person for a stretch of days: they tap this week, last week, this month, last month, last 7 or 30 days, today, yesterday, or pick two dates. Returns the words, or "from..to" in YYYY-MM-DD.', parameters: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] } },
+  async run(args, c) {
+    const question = str(args.question, 200) || 'Which days?';
+    const r = await asked(c, { title: question, remember: null, fields: [{ key: 'days', label: question, type: 'range' }] });
+    return `The person chose: ${r.values.days} (${RANGE_WORDS.includes(r.values.days) ? 'words' : 'from..to'}) [form:${r.id}]`;
+  },
+};
+const compareOptions: Tool = {
+  spec: {
+    name: 'compare_options', description: 'Show the person a small table to compare 2 to 4 options (each with 1 to 6 facts, as name and value) and let them tap the one they want. Use it when the choice depends on several facts, for example the price, lead time and terms of two suppliers. Waits for the tap.',
+    parameters: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, facts: { type: 'object' } }, required: ['name', 'facts'] } } }, required: ['question', 'options'] },
+  },
+  async run(args, c) {
+    const opts = (Array.isArray(args.options) ? args.options : []).slice(0, 4).map((o) => ({ name: str((o as { name?: unknown }).name, 60), facts: Object.fromEntries(Object.entries(((o as { facts?: Record<string, unknown> }).facts ?? {})).slice(0, 6).map(([k, v]) => [str(k, 40), str(String(v), 80)])) })).filter((o) => o.name);
+    if (opts.length < 2) throw new Error('Give 2 to 4 options, each with a name and facts.');
+    const names = [...new Set(opts.map((o) => o.name))], keys = [...new Set(opts.flatMap((o) => Object.keys(o.facts)))];
+    const r = await asked(c, { title: str(args.question, 200) || 'Which one?', remember: null, table: { head: ['', ...opts.map((o) => o.name)], rows: keys.map((k) => [k, ...opts.map((o) => o.facts[k] ?? '-')]) }, fields: [{ key: 'pick', label: 'Your pick', type: 'choice', options: names }] });
+    return `The person chose: ${r.values.pick} [form:${r.id}]`;
+  },
+};
 const listPrices: Tool = {
   spec: { name: 'list_prices', description: 'List prices on file, optionally only items that contain some words. Each has a [ref].', parameters: { type: 'object', properties: { item: { type: 'string' } } } },
   async run(args, c) {
@@ -175,10 +214,10 @@ const BASE = (agent: Agent, focus: string) => `You are the ${AGENT_NAME[agent]} 
   + 'If you are stuck or the job is unclear, call ask_person with one clear question instead of guessing. Do not repeat a tool call that failed twice. ' + HONEST;
 export const SPECS: Record<Agent, Spec> = {
   research: { system: BASE('research', 'Look into the topic in the business memory and on the public web pages you are allowed to read, and report what the sources say.'), tools: [searchMemory, readDocument, readWebPage], maxTurns: 10, evidence: true },
-  builder: { system: BASE('builder', 'You lead bigger jobs: split the job into self-contained pieces, hand each to the right helper with delegate (several at once run side by side), then combine their reports and keep their sources.'), tools: [searchMemory, readDocument, listPrices, listPortals, usePortal, useSite, delegate], maxTurns: 8, evidence: true },
-  sales: { system: BASE('sales', 'Work on enquiries, quotes and client matters from what is on record.'), tools: [searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
-  admin: { system: BASE('admin', 'Work on documents, deadlines, filing and how things work here, and think through prices, margins and options from what is on record.'), tools: [searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
-  secretary: { system: BASE('secretary', 'Work on meetings and time: what was decided or promised in a meeting document, when people are free, what is on, what follows from a meeting. You only propose times and write text; you never book or send.'), tools: [searchMemory, readDocument, findFreeSlots], maxTurns: 6, evidence: true },
+  builder: { system: BASE('builder', 'You lead bigger jobs: split the job into self-contained pieces, hand each to the right helper with delegate (several at once run side by side), then combine their reports and keep their sources.'), tools: [askChoice, askDates, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite, delegate], maxTurns: 8, evidence: true },
+  sales: { system: BASE('sales', 'Work on enquiries, quotes and client matters from what is on record.'), tools: [askChoice, askDates, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
+  admin: { system: BASE('admin', 'Work on documents, deadlines, filing and how things work here, and think through prices, margins and options from what is on record.'), tools: [askChoice, askDates, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
+  secretary: { system: BASE('secretary', 'Work on meetings and time: what was decided or promised in a meeting document, when people are free, what is on, what follows from a meeting. You only propose times and write text; you never book or send.'), tools: [askChoice, askDates, compareOptions, searchMemory, readDocument, findFreeSlots], maxTurns: 6, evidence: true },
   marketing: { system: BASE('marketing', 'Work on briefs and content from what is on record.'), tools: [searchMemory], maxTurns: 6, evidence: false },
 };
 

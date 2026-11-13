@@ -2,6 +2,7 @@ import type { PlanItem } from './plan.ts';
 import { PUSH_SCRIPT } from './live.ts';
 import type { ApprovalRow } from '../approvals/approvals.ts';
 import { LANGS, LANG_NAMES, t, type Lang } from './i18n.ts';
+import { awayStrip, snoozeChips, waitingChatsCard, type AwayLine } from './inboxextras.ts';
 import { agentKey, bulkSafe, confidenceBand, groupInbox, moneyAtRisk, summaryLine } from './inbox.ts';
 import { css } from './style.ts';
 import { colour } from './tokens.ts';
@@ -114,12 +115,12 @@ function card(c: Ctx, d: CardData): string {
     + `<dt>${esc(t(c.lang, 'card.conf.why'))}</dt><dd>${esc(p.confidence.reason)}</dd>`
     + `<dt>${esc(t(c.lang, 'card.workflow'))}</dt><dd>${esc(d.workflow ?? '—')}</dd><dt>${esc(t(c.lang, 'card.step'))}</dt><dd>${esc(human(ap.step))}</dd>`
     + `<dt>${esc(t(c.lang, 'card.escalation'))}</dt><dd>${esc(t(c.lang, ap.escalate_to === 'admin' ? 'card.escalation.admin' : 'card.escalation.person'))}</dd></dl>`
-    + `<p><a href="/approvals/${ap.id}/audit">${esc(t(c.lang, 'card.audit'))}</a></p></details></article>`;
+    + `<p><a href="/approvals/${ap.id}/audit">${esc(t(c.lang, 'card.audit'))}</a></p></details>${snoozeChips(c, 'approval', ap.id)}</article>`;
 }
 
 export type Flash = { kind: string; id: string } | { error: string } | { ok: string };
 export interface AlertCard { id: string; agent: string; summary: string; reason: string; link: string | null; draft: string | null; lane: 'decide' | 'work' | 'notes'; urgent: boolean }
-export interface InboxExtras { memory: MemoryCard[]; offer: boolean; alerts?: AlertCard[]; handled?: number; plan?: PlanItem[]; goals?: { ok: number; total: number } | null; found?: { mail: number; clients: number; prices: number } | null; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
+export interface InboxExtras { memory: MemoryCard[]; offer: boolean; whileAway?: AwayLine[]; waitingChats?: { id: string; title: string; question: string }[]; alerts?: AlertCard[]; handled?: number; plan?: PlanItem[]; goals?: { ok: number; total: number } | null; found?: { mail: number; clients: number; prices: number } | null; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
 
 const TIERS = ['money', 'commitments', 'identity', 'general'];
 function memoryCard(c: Ctx, m: MemoryCard): string {
@@ -199,7 +200,7 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
       + (g.items.every(bulkSafe) ? `<form method="post" action="/approvals/approve-group" class="actions">${g.items.map((x) => `<input type="hidden" name="id" value="${x.id}">`).join('')}<button class="primary">${esc(t(c.lang, 'inbox.approveGroup', { n: cards.length }))}</button></form>` : '')
       + `<details><summary>${esc(t(c.lang, 'inbox.showAll', { n: cards.length }))}</summary>${cards.join('')}</details></article>`;
   });
-  const waiting = items.length + extra.memory.length + (extra.alerts?.length ?? 0) + (extra.work?.length ?? 0) + (extra.tasks?.length ?? 0) + (extra.offer ? 1 : 0);
+  const waiting = items.length + (extra.waitingChats?.length ?? 0) + extra.memory.length + (extra.alerts?.length ?? 0) + (extra.work?.length ?? 0) + (extra.tasks?.length ?? 0) + (extra.offer ? 1 : 0);
   c.waiting = waiting; // the tab title and the Inbox tab show the same number
   const next = extra.next ? `<article class="card"><header><span>${esc(t(c.lang, 'inbox.next', { done: extra.next.done, of: extra.next.of }))}</span></header><p class="summary">${esc(t(c.lang, `onb.${extra.next.step}`))}</p><p><a class="btn primary" href="${extra.next.at}">${esc(t(c.lang, 'inbox.next.go'))}</a></p></article>` : '';
   // Nothing waiting is a result, not an error: say so, and say what got done without the person.
@@ -216,6 +217,7 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
     + (outward ? `<p><span class="warn">${esc(t(c.lang, 'plan.sending', { n: outward }))}</span></p>` : `<p class="muted">${esc(t(c.lang, 'plan.quiet'))}</p>`)
     + `<button class="primary">${esc(t(c.lang, 'plan.go'))}</button></form></article>` : '';
   const decide = [
+    ...((extra.waitingChats ?? []).length ? [waitingChatsCard(c, extra.waitingChats!)] : []),
     ...(planCard ? [planCard] : []),
     ...(extra.offer ? [`<article class="card"><p class="summary">${esc(t(c.lang, 'inbox.mem.offer'))}</p><form method="post" action="/settings/offer/accept"><button class="primary">${esc(t(c.lang, 'members.accept'))}</button></form></article>`] : []),
     ...mem.filter((m) => !quiet(m)).map((m) => memoryCard(c, m)),
@@ -251,7 +253,7 @@ export function inboxPage(c: Ctx, items: CardData[], flash?: Flash, extra: Inbox
       + `<p class="actions"><a class="btn" href="/inbox?at=${at + 1}">${esc(t(c.lang, 'inbox.notNow'))}</a><a href="/inbox?all=1">${esc(t(c.lang, 'inbox.showEvery', { n: cards.length }))}</a></p>`
     : lane('lane-decide', 'inbox.lane.decide', decide, true) + lane('lane-work', 'inbox.lane.work', work) + lane('lane-notes', 'inbox.lane.notes', notes)
       + (cards.length > 1 && !(flash && 'error' in flash) ? `<p><a href="/inbox?one=1">${esc(t(c.lang, 'inbox.oneByOne'))}</a></p>` : '');
-  return page(c, t(c.lang, 'inbox.title'), `<div data-live-zone="inbox" data-live-topics="inbox,chat"><h1>${esc(t(c.lang, extra.admin ? 'inbox.title' : 'inbox.myday'))}</h1>${banner}${statusLine}${glance}${extra.ownerHtml ? extra.ownerHtml(c) : ''}${found}${next}${list}${cards.length > 1 ? `<p class="muted keys">${esc(t(c.lang, 'inbox.keys'))}</p>` : ''}</div><script>${PUSH_SCRIPT}</script>`, 'inbox');
+  return page(c, t(c.lang, 'inbox.title'), `<div data-live-zone="inbox" data-live-topics="inbox,chat"><h1>${esc(t(c.lang, extra.admin ? 'inbox.title' : 'inbox.myday'))}</h1>${banner}${awayStrip(c, extra.whileAway ?? [])}${statusLine}${glance}${extra.ownerHtml ? extra.ownerHtml(c) : ''}${found}${next}${list}${cards.length > 1 ? `<p class="muted keys">${esc(t(c.lang, 'inbox.keys'))}</p>` : ''}</div><script>${PUSH_SCRIPT}</script>`, 'inbox');
 }
 
 export interface TrailEntry { action: string; actor: string; at: Date | string; after: Record<string, unknown> | null }
