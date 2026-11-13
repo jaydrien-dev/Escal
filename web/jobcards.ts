@@ -13,14 +13,14 @@ export interface RunStrip {
 const RECENT_MS = 30 * 60_000;
 
 export async function jobsView(a: Actor, threadId: string, now = new Date()): Promise<RunStrip[]> {
-  const runs = (await a.dal.find<{ id: string; portal_id: string; goal: string; status: string; how: string; steps: JobStep[]; document_ids: string[]; thread_id: string | null; created_at: string; finished_at: string | null }>('portal_runs'))
+  const runs = (await a.dal.find<{ id: string; kind: string; portal_id: string | null; goal: string; status: string; how: string; steps: JobStep[]; document_ids: string[]; thread_id: string | null; created_at: string; finished_at: string | null }>('portal_runs'))
     .filter((r) => r.thread_id === threadId && now.getTime() - +new Date(r.finished_at ?? r.created_at) < RECENT_MS)
     .sort((x, y) => +new Date(x.created_at) - +new Date(y.created_at));
   if (!runs.length) return [];
   const portals = new Map((await a.dal.find<{ id: string; name: string }>('portals')).map((p) => [p.id, p.name]));
   const docs = new Map((await a.dal.find<{ id: string; filename: string; type: string }>('source_documents')).map((d) => [d.id, d]));
   return runs.map((r) => ({
-    id: r.id, portal: portals.get(r.portal_id) ?? '?', goal: r.goal, status: r.status, how: r.how,
+    id: r.id, portal: r.kind === 'computer' ? 'Computer' : portals.get(r.portal_id ?? '') ?? '?', goal: r.goal, status: r.status, how: r.how,
     seconds: Math.max(0, Math.round((new Date(r.finished_at ?? now).getTime() - +new Date(r.created_at)) / 1000)),
     steps: (Array.isArray(r.steps) ? r.steps : []).slice(-12).map((s) => { const x = s as unknown as { action: unknown; name?: string; target?: { name?: string }; result?: string }; return { action: typeof x.action === 'string' ? x.action : String((x.action as { action?: string } | null)?.action ?? ''), name: x.name ?? x.target?.name, result: x.result ?? '' }; }),
     files: (r.document_ids ?? []).flatMap((id) => { const d = docs.get(id); return d ? [{ id, name: d.filename, type: d.type }] : []; }),
@@ -33,7 +33,7 @@ export function stepLabel(s: JobStep): string {
   const n = s.name ? `"${s.name}"` : '';
   const a = s.action;
   const done = a === 'login' ? 'Signed in' : a === 'need_login' ? 'Asked for the sign-in' : a === 'need_code' ? 'Asked for a code' : a === 'click' ? `Opened ${n || 'something'}` : a === 'type' ? 'Typed in a box' : a === 'select' ? 'Chose an option'
-    : a === 'goto' ? 'Went to a page' : a === 'scroll' ? 'Scrolled down' : a === 'find' ? 'Looked for a word on the page' : a === 'read_file' ? 'Read a file' : a === 'wait' ? 'Waited' : a === 'press' ? 'Pressed a key' : a === 'hover' ? `Looked under ${n || 'a menu'}` : a === 'back' ? 'Went back' : a === 'reload' ? 'Reloaded the page' : 'Did a step';
+    : a === 'goto' ? 'Went to a page' : a === 'scroll' ? 'Scrolled down' : a === 'shell' ? 'Ran a command' : a === 'write' ? 'Wrote a file' : a === 'read' ? 'Read a file' : a === 'ls' ? 'Looked at the files' : a === 'keep' ? 'Kept a file for you' : a === 'find' ? 'Looked for a word on the page' : a === 'read_file' ? 'Read a file' : a === 'wait' ? 'Waited' : a === 'press' ? 'Pressed a key' : a === 'hover' ? `Looked under ${n || 'a menu'}` : a === 'back' ? 'Went back' : a === 'reload' ? 'Reloaded the page' : 'Did a step';
   return /^(Error|NOT done|That would change|That tried)/.test(s.result) ? `${done} (did not work)` : done;
 }
 const TYPE: Record<string, string> = { pdf: 'PDF', image: 'Picture', text: 'Text', xlsx: 'Sheet', eml: 'Mail', opaque: 'File' };

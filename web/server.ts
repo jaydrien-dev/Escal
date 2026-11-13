@@ -29,6 +29,7 @@ import { readPage } from '../integrations/webpage.ts';
 import { chatsWaiting } from '../chat/forms.ts';
 import { snooze, snoozedNow, whileAway } from './inboxextras.ts';
 import { e2bMachine } from '../portals/e2b.ts';
+import { e2bWorkspace } from '../portals/workspace.ts';
 import { portalService } from '../portals/service.ts';
 import { defaultJev } from '../decisions/jev.ts';
 import { send as sendChat, type ChatDeps } from '../chat/chat.ts';
@@ -101,7 +102,7 @@ const pageHeaders = (html: string, base: Record<string, string | string[]>) => {
 // The real services. Each fails politely when its key is missing (a person then decides).
 const realDeps = (storage: Storage): ChatDeps => {
   const jev = defaultJev();
-  return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, rfqReader: llmRfqReader, clientReader: llmClientReader, ask: llmAsk, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { chatTools: true, brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }), ...(process.env.E2B_API_KEY ? { portals: portalService({ machine: e2bMachine, st: storage, preview: true }) } : {}) } };
+  return { jev, drafter: llmDrafter(), writer: llmWriter('chat-v1'), quoter: llmQuoter, rfqReader: llmRfqReader, clientReader: llmClientReader, ask: llmAsk, assist: llmAssist(), sender: smtpSender() ?? undefined, team: { chatTools: true, brain: llmBrain, st: storage, jev, readPage: (a, site, path, open) => readPage(a, { st: storage, jev }, site, path, { open }), ...(process.env.E2B_API_KEY ? { portals: portalService({ machine: e2bMachine, st: storage, preview: true, workspace: e2bWorkspace }) } : {}) } };
 };
 export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = realDeps(storage)) {
   // Every page that carries one of the known scripts gets exactly that script allowed by its hash, whichever route sent it (an error page keeps the live updates too).

@@ -361,3 +361,5 @@
 - Hand-over chip: not built, not needed (every client is visible to the whole organisation).
 - Inline alert actions: one-tap chips send a fixed instruction into the client's chat, the same as typing it; only for alerts that point at a client's chat.
 - The sandbox computer now answers eight things (open, snapshot, act, state, close, screenshot, input, takeover); anything else is refused.
+- The helpers' computer: a separate E2B machine (shell, files, Python, Node, a browser, the open internet) that never holds a stored login, the model key or business data except the documents a job names. Off until an admin turns on `machine_computer`; preview, pause, ceiling, Stop and audit apply. Founder chose "Full computer" (13 Nov 2026); logged-in sites stay read-only and approval-gated.
+- The Research helper may use the computer too (it fits public-source work); it still has no logins.

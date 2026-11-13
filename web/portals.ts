@@ -1,4 +1,5 @@
 import { requireAdmin, type Actor } from '../accounts/accounts.ts';
+import { computerOn } from '../portals/computer.ts';
 import { listPortals, listRecipes, portalsOn, type Portal, type Recipe } from '../portals/portals.ts';
 import { t } from './i18n.ts';
 import { esc, page, type Ctx } from './pages.ts';
@@ -7,6 +8,7 @@ import { esc, page, type Ctx } from './pages.ts';
 // one-time code a helper is waiting for. Admin-only except the code box, which any member can use (they are the one holding the phone).
 export interface PortalsView {
   on: boolean;
+  computerOn: boolean;
   portals: (Portal & { recipes: Recipe[] })[];
   runs: { id: string; portal: string; goal: string; status: string; how: string; files: number; when: string }[];
 }
@@ -17,6 +19,7 @@ export async function portalsView(a: Actor): Promise<PortalsView> {
   const names = new Map(portals.map((p) => [p.id, p.name]));
   return {
     on: await portalsOn(a),
+    computerOn: await computerOn(a),
     portals: portals.map((p) => ({ ...p, recipes: recipes.filter((r) => r.portal_id === p.id) })),
     runs: runs.sort((x, y) => +new Date(y.created_at) - +new Date(x.created_at)).slice(0, 10).map((r) => ({ id: r.id, portal: names.get(r.portal_id) ?? '?', goal: r.goal, status: r.status, how: r.how, files: (r.document_ids ?? []).length, when: String(r.created_at).slice(0, 16).replace('T', ' ') })),
   };
@@ -40,7 +43,10 @@ export function portalsPage(c: Ctx, v: PortalsView, flash?: { ok?: string; error
     + `<p><label>${L('portals.username')} <input name="username" required autocomplete="off"></label></p><p><label>${L('portals.password')} <input name="password" type="password" required autocomplete="new-password"></label></p>`
     + `<p><label>${L('portals.extra')}<br><textarea name="extra" rows="2"></textarea></label></p><p><label><input type="checkbox" name="understood" value="1" required> ${L('portals.understood')}</label></p><button class="primary">${L('portals.add')}</button></form>`;
   const runs = v.runs.map((r) => `<li>${esc(r.portal)}: ${esc(r.goal.slice(0, 80))} <span class="muted">${esc(r.status)} · ${L(`portals.how.${r.how}`)} · ${r.files} · ${esc(r.when)}</span></li>`).join('');
-  return page(c, t(c.lang, 'portals.title'), `<h1>${L('portals.title')}</h1>${banner}<p class="muted">${L('portals.note')}</p>${sw}`
+  const comp = `<h2>${L('computer.title')}</h2><p class="muted">${L('computer.note')}</p>` + (v.computerOn
+    ? `<p>${L('computer.on')}</p><form method="post" action="/settings/computer/switch"><input type="hidden" name="on" value="0"><button>${L('portals.turnOff')}</button></form>`
+    : `<p class="banner error">${L('computer.off')}</p><form method="post" action="/settings/computer/switch"><input type="hidden" name="on" value="1"><button class="primary">${L('portals.turnOn')}</button></form>`);
+  return page(c, t(c.lang, 'portals.title'), `<h1>${L('portals.title')}</h1>${banner}<p class="muted">${L('portals.note')}</p>${sw}${comp}`
     + `<ul class="list">${portals || `<li class="muted">${L('portals.none')}</li>`}</ul><p class="muted">${L('portals.recipeNote')}</p>${v.on ? add : ''}`
     + (runs ? `<h2>${L('portals.runs')}</h2><ul class="list">${runs}</ul>` : '') + `<p><a href="/settings">${L('audit.back')}</a></p>`, 'settings');
 }

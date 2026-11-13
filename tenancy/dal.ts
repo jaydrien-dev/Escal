@@ -44,7 +44,7 @@ const TABLES: Record<string, string[]> = {
   chat_messages: ['id', 'role', 'author', 'content', 'label', 'node_id', 'agent', 'thread_id', 'approval_id'],
   goals: ['id', 'kind', 'target', 'active', 'created_by', 'created_at'],
   portals: ['id', 'connection_id', 'name', 'url', 'username', 'extra_origins', 'status', 'created_by', 'created_at'],
-  portal_runs: ['id', 'portal_id', 'recipe_id', 'goal', 'requested_by', 'task_id', 'thread_id', 'status', 'how', 'answer', 'steps', 'document_ids', 'blocked', 'model_calls', 'sandbox_seconds', 'error', 'created_at', 'finished_at'],
+  portal_runs: ['id', 'portal_id', 'kind', 'recipe_id', 'goal', 'requested_by', 'task_id', 'thread_id', 'status', 'how', 'answer', 'steps', 'document_ids', 'blocked', 'model_calls', 'sandbox_seconds', 'error', 'created_at', 'finished_at'],
   portal_recipes: ['id', 'portal_id', 'name', 'goal', 'steps', 'files_expected', 'params', 'status', 'source_run_id', 'approved_by', 'approved_at', 'runs', 'failures', 'last_ok_at', 'created_at'],
   snoozes: ['id', 'kind', 'ref_id', 'until', 'created_by', 'created_at'],
   form_requests: ['id', 'run_id', 'thread_id', 'title', 'spec', 'status', 'answered_by', 'answered_at', 'created_at'],

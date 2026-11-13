@@ -542,6 +542,10 @@ GRANT UPDATE (status, answered_by, answered_at) ON form_requests TO escal_app;
 ALTER TABLE portal_recipes ADD COLUMN IF NOT EXISTS params jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE portal_runs ADD COLUMN IF NOT EXISTS thread_id uuid;
 GRANT UPDATE (thread_id) ON portal_runs TO escal_app;
+ALTER TABLE portal_runs ALTER COLUMN portal_id DROP NOT NULL;
+ALTER TABLE portal_runs ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'portal';
+ALTER TABLE portal_runs DROP CONSTRAINT IF EXISTS portal_runs_kind_check;
+ALTER TABLE portal_runs ADD CONSTRAINT portal_runs_kind_check CHECK (kind IN ('portal', 'computer'));
 -- Snoozed Inbox cards (founder, 13 Nov 2026): a card the person cannot deal with now is hidden until a time and then simply reappears. Nothing is decided or deleted.
 CREATE TABLE IF NOT EXISTS snoozes (
   id uuid PRIMARY KEY,

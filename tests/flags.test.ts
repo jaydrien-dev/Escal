@@ -7,7 +7,7 @@ import { appDb } from './helpers.ts';
 test('every flag defaults OFF', async () => {
   const db = await appDb();
   const dal = new TenantDal(db, await createTenant(db, 'A'));
-  expect(FLAGS).toHaveLength(7);
+  expect(FLAGS).toHaveLength(8);
   for (const f of FLAGS) expect(await isEnabled(dal, f)).toBe(false);
 });
 

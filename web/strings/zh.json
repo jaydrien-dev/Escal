@@ -897,5 +897,9 @@
   "view.typeBtn": "TODO-TRANSLATE: Type",
   "view.up": "TODO-TRANSLATE: Scroll up",
   "view.down": "TODO-TRANSLATE: Scroll down",
-  "view.zoom": "TODO-TRANSLATE: Zoom"
+  "view.zoom": "TODO-TRANSLATE: Zoom",
+  "computer.title": "TODO-TRANSLATE: Computer for helpers",
+  "computer.note": "TODO-TRANSLATE: A fresh computer in the cloud that a helper can use for bigger jobs: run a script, convert or crunch files, build a spreadsheet, compare several public web pages. It has a shell, Python, a browser and the internet. It holds none of your logins and none of your data except the files a job hands it, and what it makes comes back as documents. It is told never to send, post, submit or buy anything, but the platform cannot physically stop it from reaching a public site.",
+  "computer.off": "TODO-TRANSLATE: The computer for helpers is off. When on, helpers can run code and fetch from the whole internet on a computer run by another company (E2B), and the AI model provider reads what they do there. Turn it on only if you are comfortable with that.",
+  "computer.on": "TODO-TRANSLATE: The computer for helpers is on."
 }

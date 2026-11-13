@@ -84,11 +84,11 @@ test('a source the helper never read is refused, a job with no source says so, a
 test('each helper has only its own tools; none can send, change or approve; and what is not on its list cannot be called', async () => {
   const s = await setup();
   const names = Object.fromEntries(Object.entries(SPECS).map(([k, v]) => [k, v.tools.map((t) => t.spec.name).sort()]));
-  expect(names.research).toEqual(['read_document', 'read_page', 'search_memory']);
+  expect(names.research).toEqual(['read_document', 'read_page', 'search_memory', 'use_computer']);
   expect(names.marketing).toEqual(['search_memory']);
   expect(names.builder).toContain('delegate');
   for (const [k, list] of Object.entries(names)) { if (k !== 'builder') expect(list, k).not.toContain('delegate'); }
-  for (const list of Object.values(names)) for (const n of list) expect(n).toMatch(/^(search_memory|read_document|read_page|list_prices|find_free_slots|delegate|list_portals|use_portal|use_site|ask_choice|ask_dates|ask_file|compare_options)$/);
+  for (const list of Object.values(names)) for (const n of list) expect(n).toMatch(/^(search_memory|read_document|read_page|list_prices|find_free_slots|delegate|list_portals|use_portal|use_site|use_computer|ask_choice|ask_dates|ask_file|compare_options)$/);
   // Marketing asks for a tool only research has: it is told no, and no page is read
   let read = 0;
   const deps: TeamDeps = { ...s.deps(brain([() => call('read_page', { site: 'example.test' }), () => call('report', { summary: 'Could not look it up.' })])), readPage: async () => { read++; return { status: 'read', documentId: 'x', text: 'x' }; } };

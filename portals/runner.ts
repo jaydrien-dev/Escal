@@ -22,6 +22,8 @@ export interface MachineSession extends Computer {
 export interface Machine { start(site: { url: string; extraOrigins: string[] }, login: { username: string; password: string; fields?: { label: string; value: string }[] }): Promise<MachineSession> }
 export interface PortalDeps { machine: Machine; st: Storage; decide?: Decide; transcribe?: Transcribe; waitMs?: number; maxSteps?: number; preview?: boolean /* show a Do it card before a job that has no approved recipe */ }
 const stopRequests = new Set<string>();
+export const stopWanted = (runId: string) => stopRequests.has(runId);
+export const clearStop = (runId: string) => stopRequests.delete(runId);
 /** A person pressed Stop on a running job: it ends at its next step and says so. */
 export async function requestStop(a: Actor, runId: string): Promise<void> {
   const [r] = await a.dal.find<{ status: string }>('portal_runs', { id: runId });

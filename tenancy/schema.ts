@@ -1090,7 +1090,8 @@ GRANT UPDATE (status, extra_origins, username) ON portals TO escal_app;
 CREATE TABLE portal_runs (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
-  portal_id uuid NOT NULL,
+  portal_id uuid,                                  -- null for a job on the helpers' own computer (kind = 'computer')
+  kind text NOT NULL DEFAULT 'portal' CHECK (kind IN ('portal', 'computer')),
   recipe_id uuid,
   goal text NOT NULL,
   requested_by text NOT NULL,

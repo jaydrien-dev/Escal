@@ -45,6 +45,7 @@ import { requestStop } from '../portals/runner.ts';
 import { viewFor, viewInput, viewShot } from '../portals/takeover.ts';
 import { takeoverPage } from './takeoverpage.ts';
 import { jobsView } from './jobcards.ts';
+import { setComputerOn } from '../portals/computer.ts';
 import { addPortal, decideRecipe, setPortalStatus, setPortalsOn } from '../portals/portals.ts';
 import { addGoal, goalLabel, goalStatuses, removeGoal } from '../chat/goals.ts';
 import { importPasted } from '../ingestion/csvimport.ts';
@@ -445,6 +446,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       return done('/inbox', 'import.ready');
     }
     if (p === '/settings/pause/on' || p === '/settings/pause/off') { await setAllPaused(a, p.endsWith('/on')); return done('/settings', p.endsWith('/on') ? 'pause.nowOn' : 'pause.nowOff'); }
+    if (p === '/settings/computer/switch') { await setComputerOn(a, (await r.form()).get('on') === '1'); return { to: '/settings/portals' }; }
     if (p === '/settings/portals/switch') { await setPortalsOn(a, (await r.form()).get('on') === '1'); return { to: '/settings/portals' }; }
     if (p === '/settings/portals/add') {
       const f = await r.form();

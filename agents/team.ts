@@ -34,6 +34,8 @@ export type PageReader = (a: Actor, site: string, path: string, open: boolean) =
 export interface PortalService {
   list(a: Actor): Promise<{ name: string; url: string; recipes: string[] }[]>;
   run(a: Actor, req: { portal: string; goal: string; recipe?: string; params?: Record<string, string>; threadId?: string | null; taskId: string; requestedBy: string }): Promise<{ text: string; refs: { ref: string; note: string }[] }>;
+  /** A job on the helpers' own computer: a shell, files, Python, a browser, the internet; it has no logins. Files it makes come back as documents. */
+  computer(a: Actor, req: { goal: string; files?: string[]; threadId?: string | null; taskId: string; requestedBy: string }): Promise<{ text: string; refs: { ref: string; note: string }[] }>;
   /** Any website named in a chat: its portal is made if there is none, and a sign-in is asked for in the chat when the site wants one. */
   runSite(a: Actor, req: { url: string; goal: string; threadId?: string | null; taskId: string; requestedBy: string }): Promise<{ text: string; refs: { ref: string; note: string }[] }>;
 }
@@ -172,6 +174,20 @@ const compareOptions: Tool = {
     return `The person chose: ${r.values.pick} [form:${r.id}]`;
   },
 };
+const useComputer: Tool = {
+  spec: {
+    name: 'use_computer',
+    description: 'Do a job on your own computer: a fresh Linux machine with a shell, Python (pandas, requests, openpyxl, pypdf ...), Node, a browser and the internet. Use it to crunch or convert files, build a spreadsheet or report, fetch and compare several public pages, or run a script: anything bigger than reading one page. It holds NO logins and no business data except documents you hand it (give their ids in files). What it makes comes back as documents with [source_document:] refs. It never sends, posts, submits or buys anything for the business. It costs money and takes minutes: use it only when the job needs a computer. Say the goal in plain words, with what output you want.',
+    parameters: { type: 'object', properties: { goal: { type: 'string' }, files: { type: 'array', items: { type: 'string' }, description: 'Optional: ids of stored documents to hand to the computer (at most 5).' } }, required: ['goal'] },
+  },
+  async run(args, c) {
+    if (!c.deps.portals) throw new Error('The computer is not connected in this setup.');
+    const files = (Array.isArray(args.files) ? args.files : []).map((x) => str(x, 60)).filter((x) => UUID.test(x)).slice(0, 5);
+    const r = await c.deps.portals.computer(c.a, { goal: str(args.goal, 2000), files, threadId: c.task.thread_id, taskId: c.task.id, requestedBy: `agent:${c.task.agent}` });
+    for (const e of r.refs) c.seen.add(e.ref);
+    return r.text.slice(0, MAX_TEXT);
+  },
+};
 const listPrices: Tool = {
   spec: { name: 'list_prices', description: 'List prices on file, optionally only items that contain some words. Each has a [ref].', parameters: { type: 'object', properties: { item: { type: 'string' } } } },
   async run(args, c) {
@@ -225,10 +241,10 @@ const BASE = (agent: Agent, focus: string) => `You are the ${AGENT_NAME[agent]} 
   + 'Cite only what you actually read with your tools, using the [ref] shown beside it; never invent a figure, a name, a date or a source. If you cannot find enough, say exactly what is missing. How you work: first call plan (1 to 6 short steps you can check); then do the steps with your tools; then call report once, with a summary, the sources, and an outcome (found, not_found or unclear) for every step with the sources that back it. '
   + 'If you are stuck or the job is unclear, call ask_person with one clear question instead of guessing. Do not repeat a tool call that failed twice. ' + HONEST;
 export const SPECS: Record<Agent, Spec> = {
-  research: { system: BASE('research', 'Look into the topic in the business memory and on the public web pages you are allowed to read, and report what the sources say.'), tools: [searchMemory, readDocument, readWebPage], maxTurns: 10, evidence: true },
-  builder: { system: BASE('builder', 'You lead bigger jobs: split the job into self-contained pieces, hand each to the right helper with delegate (several at once run side by side), then combine their reports and keep their sources.'), tools: [askChoice, askDates, askFile, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite, delegate], maxTurns: 8, evidence: true },
+  research: { system: BASE('research', 'Look into the topic in the business memory and on the public web pages you are allowed to read, and report what the sources say.'), tools: [useComputer, searchMemory, readDocument, readWebPage], maxTurns: 10, evidence: true },
+  builder: { system: BASE('builder', 'You lead bigger jobs: split the job into self-contained pieces, hand each to the right helper with delegate (several at once run side by side), then combine their reports and keep their sources.'), tools: [useComputer, askChoice, askDates, askFile, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite, delegate], maxTurns: 8, evidence: true },
   sales: { system: BASE('sales', 'Work on enquiries, quotes and client matters from what is on record.'), tools: [askChoice, askDates, askFile, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
-  admin: { system: BASE('admin', 'Work on documents, deadlines, filing and how things work here, and think through prices, margins and options from what is on record.'), tools: [askChoice, askDates, askFile, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
+  admin: { system: BASE('admin', 'Work on documents, deadlines, filing and how things work here, and think through prices, margins and options from what is on record.'), tools: [useComputer, askChoice, askDates, askFile, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
   secretary: { system: BASE('secretary', 'Work on meetings and time: what was decided or promised in a meeting document, when people are free, what is on, what follows from a meeting. You only propose times and write text; you never book or send.'), tools: [askChoice, askDates, askFile, compareOptions, searchMemory, readDocument, findFreeSlots], maxTurns: 6, evidence: true },
   marketing: { system: BASE('marketing', 'Work on briefs and content from what is on record.'), tools: [searchMemory], maxTurns: 6, evidence: false },
 };

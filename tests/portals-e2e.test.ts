@@ -6,7 +6,10 @@ import { e2bMachine } from '../portals/e2b.ts';
 import { decideRecipe, ensureSitePortal, listPortals, listRecipes, setPortalsOn } from '../portals/portals.ts';
 import { runPortal } from '../portals/runner.ts';
 import { portalService } from '../portals/service.ts';
+import { createHash } from 'node:crypto';
 import { RemoteComputer } from '../evals/portal/remote.ts';
+import { runComputer, setComputerOn } from '../portals/computer.ts';
+import { e2bWorkspace } from '../portals/workspace.ts';
 import { PASSWORD, USER } from '../evals/portal/scenarios.ts';
 import { storage } from './fixtures.ts';
 import { allowPrivacy, appDb, org } from './helpers.ts';
@@ -70,6 +73,49 @@ describe.skipIf(!on)('real runs: E2B, the real model, public practice sites', { 
     expect(r.status).toBe('done'); expect(r.answer).toMatch(/secure area|logged in/i);
     expect(JSON.stringify(await a.dal.find('audit_log'))).not.toContain('SuperSecretPassword');
     console.log('saved portal:', JSON.stringify((await listPortals(a)).map((p) => ({ name: p.name, username: p.username }))));
+  });
+
+  test('the REAL helper computer (no model): a shell, Python with its libraries, Node, a browser, the open internet, no secrets on it, files in and out, a time limit, and what it makes becomes a document', async () => {
+    const { a, st } = await setup();
+    await setComputerOn(a, true);
+    const ws = await e2bWorkspace.start();
+    try {
+      const sh = async (cmd: string, timeoutS = 60) => ws.run(cmd, { timeoutS });
+      expect((await sh('python3 -c "import pandas, requests, bs4, openpyxl, pypdf; print(pandas.__version__)"')).exit).toBe(0);
+      expect((await sh('node --version')).out).toMatch(/^v24/);
+      expect((await sh('chromium --version')).exit).toBe(0);
+      expect((await sh('curl -s -o /dev/null -w "%{http_code}" https://example.com')).out.trim()).toBe('200'); // the open internet
+      expect((await sh('env | grep -iE "openrouter|e2b_api|password|secret|credential" || echo none')).out.trim()).toBe('none'); // nothing of ours is on it
+      expect((await sh('ls /home/user /home/user/work')).out).not.toMatch(/\.env|escal/);
+      await ws.write('in/a.bin', Buffer.from([0, 1, 2, 250, 255]));
+      expect([...await ws.read('in/a.bin')]).toEqual([0, 1, 2, 250, 255]); // binary survives both ways
+      expect((await ws.list('in')).map((e) => e.name)).toEqual(['a.bin']);
+      const slow = await sh('sleep 20', 2);
+      expect(slow.exit).not.toBe(0); // a time limit
+      const x = await sh("python3 -c \"import openpyxl; w=openpyxl.Workbook(); w.active.append(['item','qty']); w.active.append(['A',5]); w.save('t.xlsx')\" && ls -la t.xlsx");
+      expect(x.exit).toBe(0);
+      expect((await ws.read('t.xlsx')).subarray(0, 2).toString()).toBe('PK');
+    } finally { await ws.stop(); }
+    // and through the job: what the script keeps is stored as a document with its source
+    const steps = [{ action: 'shell', cmd: "python3 -c \"import hashlib; open('sha.txt','w').write(hashlib.sha256(b'escal').hexdigest())\"" }, { action: 'keep', path: 'sha.txt' }, { action: 'done', answer: 'Wrote sha.txt.' }];
+    let i = 0;
+    const scripted = await runComputer(a, { workspace: e2bWorkspace, st, decide: async () => JSON.stringify(steps[Math.min(i++, steps.length - 1)]) }, { goal: 'hash it', requestedBy: 'agent:admin' });
+    expect(scripted.status).toBe('done'); expect(scripted.files.map((f) => f.name)).toEqual(['sha.txt']);
+    const [doc] = await a.dal.find<{ filename: string; file_path: string }>('source_documents', { id: scripted.files[0].id });
+    const { readFile } = await import('node:fs/promises'); const { join } = await import('node:path');
+    expect((await readFile(join(st.root, doc.file_path), 'utf8')).trim()).toBe(createHash('sha256').update('escal').digest('hex'));
+  });
+
+  test('the REAL helper computer with the REAL model: it writes and runs code, uses the internet, reports only what ran, and keeps a file', async () => {
+    const { a, st } = await setup();
+    await setComputerOn(a, true);
+    const out = await runComputer(a, { workspace: e2bWorkspace, st }, { goal: 'Compute the SHA-256 hash of the text escal (just those five letters, no newline). Fetch https://example.com and find the text of its main heading. Write both values into result.txt, keep that file, and tell me both values.', requestedBy: 'agent:admin' });
+    const [run] = await a.dal.find<{ model_calls: number; steps: { action: string; result: string }[] }>('portal_runs', { id: out.runId });
+    console.log('computer:', out.status, run.model_calls, 'calls;', out.answer.slice(0, 300), '| steps:', run.steps.map((x) => x.action).join(','));
+    expect(out.status).toBe('done');
+    expect(out.answer).toContain(createHash('sha256').update('escal').digest('hex'));
+    expect(out.answer).toMatch(/Example Domain/i);
+    expect(out.files.map((f) => f.name)).toContain('result.txt');
   });
 
   test('a person takes over a REAL sandbox browser: a real picture comes back, their keys go in, and a post passes only while they drive (no model)', async () => {
