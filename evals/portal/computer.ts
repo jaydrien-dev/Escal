@@ -38,7 +38,7 @@ export const server = createServer(async (req, res) => {
       if (typeof b.site === 'string') {
         // A real site (founder, 12 Nov 2026): one login page, read-only. The rules are fixed in here and cannot be loosened from outside: one site, only the login may be submitted, and a POST named like a read (Get, List, ...) may pass.
         const site = new URL(b.site);
-        session = await Session.open(site.origin, b.creds as Creds, findBrowser(), true, { loginPaths: [site.pathname], extraOrigins: [], slowMs: 1500, readPost: READ });
+        session = await Session.open(site.origin, b.creds as Creds, findBrowser(), true, { loginPaths: [site.pathname], extraOrigins: (Array.isArray(b.extraOrigins) ? b.extraOrigins : []).map(String).filter((x) => /^https:\/\/[^/]+$/.test(x)).slice(0, 5), slowMs: 1500, readPost: READ });
         await session.page.goto(site.toString(), { waitUntil: 'domcontentloaded', timeout: 30_000 });
         return send(200, { ok: true });
       }

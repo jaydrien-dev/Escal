@@ -13,7 +13,7 @@ export interface Timings { createMs: number; readyMs: number; openMs: number }
 export class RemoteComputer implements Computer {
   private constructor(readonly sbx: Sandbox, readonly base: string, readonly token: string, readonly timings: Timings, private born: number, readonly logs: string[] = []) {}
 
-  static async start(variant: Variant | { site: string } | { scenario: string }, creds: Creds, o: { network?: { allowInternetAccess?: boolean } } = {}): Promise<RemoteComputer> {
+  static async start(variant: Variant | { site: string; extraOrigins?: string[] } | { scenario: string }, creds: Creds, o: { network?: { allowInternetAccess?: boolean } } = {}): Promise<RemoteComputer> {
     const t0 = Date.now();
     const sbx = await Sandbox.create(TEMPLATE, { timeoutMs: 10 * 60_000, ...(o.network?.allowInternetAccess === false && { allowInternetAccess: false }) });
     const createMs = Date.now() - t0, token = randomBytes(24).toString('hex');

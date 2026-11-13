@@ -25,7 +25,17 @@ export const SYSTEM = [
   'Be brief. Report only what you saw on the pages.',
 ].join('\n');
 
-export interface Step { action: Record<string, unknown>; result: string }
+/** What an action was done on, described by what it is (its kind and words and which of its kind), not by its number: a number changes on every page load. */
+export interface Target { role: string; name: string; nth: number }
+export interface Step { action: Record<string, unknown>; result: string; target?: Target }
+/** The words of an element without the row text that icons in a table carry (so "Download slip (row: ...)" is the same icon next time), lower case. */
+export const baseName = (name: string) => name.replace(/\s*\(row: .*\)\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+export function targetOf(snap: Snap, ref: number): Target | undefined {
+  const e = snap.elements.find((x) => x.ref === ref);
+  if (!e) return undefined;
+  const same = snap.elements.filter((x) => x.role === e.role && baseName(x.name) === baseName(e.name));
+  return { role: e.role, name: baseName(e.name), nth: same.findIndex((x) => x.ref === ref) };
+}
 export interface Outcome { status: 'done' | 'ask' | 'stuck' | 'max_steps' | 'bad_reply'; answer: string; steps: Step[]; modelCalls: number }
 
 export const llmDecide: Decide = (system, user) => complete({ system, user, maxTokens: 2000, strict: true, effort: 'low' });
@@ -77,7 +87,7 @@ export async function runAgent(session: Computer, goal: string, decide: Decide =
       if (!code || typeof a.ref !== 'number') { steps.push({ action: a, result: code ? 'Say which box (ref).' : 'There is no code yet: use need_code first.' }); continue; }
       const r = await session.act({ action: 'type', ref: a.ref, text: code });
       code = null; // a one-time code is typed once
-      steps.push({ action: a, result: r });
+      steps.push({ action: a, result: r, target: targetOf(snap, a.ref) });
       continue;
     }
     const act: Action | null = a.action === 'click' && typeof a.ref === 'number' ? { action: 'click', ref: a.ref }
@@ -89,7 +99,7 @@ export async function runAgent(session: Computer, goal: string, decide: Decide =
       : a.action === 'find' && typeof a.text === 'string' ? { action: 'find', text: a.text }
       : a.action === 'wait' ? { action: 'wait', text: String(a.text ?? '3') }
       : a.action === 'scroll' || a.action === 'back' || a.action === 'reload' ? { action: a.action } : null;
-    steps.push({ action: a, result: act ? await session.act(act) : 'That is not an action you can take.' });
+    steps.push({ action: a, result: act ? await session.act(act) : 'That is not an action you can take.', ...('ref' in (act ?? {}) ? { target: targetOf(snap, (act as { ref: number }).ref) } : {}) });
   }
   return { status: 'max_steps', answer: '', steps, modelCalls: calls };
 }

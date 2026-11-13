@@ -442,6 +442,84 @@ GRANT SELECT, INSERT ON goals TO escal_app;
 GRANT UPDATE (active) ON goals TO escal_app;
 `,
   },
+  {
+    name: 'machine portals, 13 Nov 2026',
+    sql: `
+-- Machine portals (founder, 13 Nov 2026): a website the business uses that has no API. A helper can use it through a temporary cloud computer (browser), read-only.
+-- The login is sealed in connection_secrets (connection_id). status: approved by an admin when added; paused/retired by an admin. Nothing is deleted.
+CREATE TABLE IF NOT EXISTS portals (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  connection_id uuid NOT NULL,
+  name text NOT NULL CHECK (name <> ''),
+  url text NOT NULL,
+  username text NOT NULL,
+  extra_origins jsonb NOT NULL DEFAULT '[]',
+  status text NOT NULL DEFAULT 'approved' CHECK (status IN ('approved', 'paused', 'retired')),
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON portals TO escal_app;
+GRANT UPDATE (status, extra_origins) ON portals TO escal_app;
+-- One job on a portal: what was asked, how it was done (a recorded recipe replayed, or the model driving), what it found and which documents it stored.
+CREATE TABLE IF NOT EXISTS portal_runs (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  portal_id uuid NOT NULL,
+  recipe_id uuid,
+  goal text NOT NULL,
+  requested_by text NOT NULL,
+  task_id uuid,
+  status text NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'waiting_for_person', 'done', 'failed', 'stopped')),
+  how text NOT NULL DEFAULT 'model' CHECK (how IN ('model', 'recipe', 'model_after_recipe')),
+  answer text,
+  steps jsonb NOT NULL DEFAULT '[]',
+  document_ids jsonb NOT NULL DEFAULT '[]',
+  blocked jsonb NOT NULL DEFAULT '[]',
+  model_calls integer NOT NULL DEFAULT 0,
+  sandbox_seconds numeric NOT NULL DEFAULT 0,
+  error text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+GRANT SELECT, INSERT ON portal_runs TO escal_app;
+GRANT UPDATE (recipe_id, status, how, answer, steps, document_ids, blocked, model_calls, sandbox_seconds, error, finished_at) ON portal_runs TO escal_app;
+-- A recorded way of doing a job on a portal: the steps of a run that worked, by what was clicked (its role and words), not by position. Proposed by a run, used
+-- only after an admin approves it; if the site changes and a step cannot be found, it is marked broken and the model takes over again.
+CREATE TABLE IF NOT EXISTS portal_recipes (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  portal_id uuid NOT NULL,
+  name text NOT NULL CHECK (name <> ''),
+  goal text NOT NULL,
+  steps jsonb NOT NULL,
+  files_expected integer NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'approved', 'broken', 'retired')),
+  source_run_id uuid,
+  approved_by uuid,
+  approved_at timestamptz,
+  runs integer NOT NULL DEFAULT 0,
+  failures integer NOT NULL DEFAULT 0,
+  last_ok_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON portal_recipes TO escal_app;
+GRANT UPDATE (status, approved_by, approved_at, runs, failures, last_ok_at) ON portal_recipes TO escal_app;
+-- A run that needs a person (a one-time code). The code itself is never stored: it goes from the person to the waiting run in memory and is typed by the platform.
+CREATE TABLE IF NOT EXISTS portal_requests (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  run_id uuid NOT NULL,
+  question text NOT NULL,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'declined', 'expired')),
+  answered_by uuid,
+  answered_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON portal_requests TO escal_app;
+GRANT UPDATE (status, answered_by, answered_at) ON portal_requests TO escal_app;
+`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

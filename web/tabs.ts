@@ -38,6 +38,8 @@ import { requestWorkflowActivation, rollback, setDryRun, viewVersion } from '../
 import { isAgentWorkflow } from '../workflows/design.ts';
 import { activity, activityPage } from './activity.ts';
 import { moneyPage, moneyView } from './money.ts';
+import { portalsPage, portalsView } from './portals.ts';
+import { addPortal, decideRecipe, setPortalStatus, setPortalsOn } from '../portals/portals.ts';
 import { addGoal, goalLabel, goalStatuses, removeGoal } from '../chat/goals.ts';
 import { importPasted } from '../ingestion/csvimport.ts';
 import { approve, delegate, requestModeChange, revokeDelegation, trustMeter } from '../approvals/approvals.ts';
@@ -226,6 +228,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     } catch (e) { if (e instanceof AccountError) return r.post ? { status: 400, html: jobPage(c, await jobView(a, jobUrl[1]), { error: e.message }) } : { to: '/chat' }; throw e; }
   }
   if (!r.post && p === '/settings/money') return a.role === 'admin' ? { status: 200, html: moneyPage(c, await moneyView(a), url.searchParams.get('ok') === 'money.paid' ? 'money.paid' : undefined) } : { to: '/settings' };
+  if (!r.post && p === '/settings/portals') return a.role === 'admin' ? { status: 200, html: portalsPage(c, await portalsView(a), url.searchParams.get('ok') ? { ok: url.searchParams.get('ok')! } : undefined) } : { to: '/settings' };
   if (!r.post && p === '/settings/activity') return a.role === 'admin' ? { status: 200, html: activityPage(c, await activity(a)) } : { to: '/settings' };
   if (!r.post && p === '/chat/all') return page('chat', notice(r));
   if (!r.post && p === '/business/memory') return { to: '/memory' };
@@ -397,6 +400,16 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       return done('/inbox', 'import.ready');
     }
     if (p === '/settings/pause/on' || p === '/settings/pause/off') { await setAllPaused(a, p.endsWith('/on')); return done('/settings', p.endsWith('/on') ? 'pause.nowOn' : 'pause.nowOff'); }
+    if (p === '/settings/portals/switch') { await setPortalsOn(a, (await r.form()).get('on') === '1'); return { to: '/settings/portals' }; }
+    if (p === '/settings/portals/add') {
+      const f = await r.form();
+      await addPortal(a, { name: f.get('name') ?? '', url: f.get('url') ?? '', username: f.get('username') ?? '', password: f.get('password') ?? '', extraOrigins: (f.get('extra') ?? '').split(/\s+/).filter(Boolean), understood: f.get('understood') === '1' });
+      return { to: '/settings/portals?ok=portals.added' };
+    }
+    const ps = p.match(new RegExp(`^/settings/portals/(${UUID})/(paused|approved|retired)$`));
+    if (ps) { await setPortalStatus(a, ps[1], ps[2] as 'paused' | 'approved' | 'retired'); return { to: '/settings/portals' }; }
+    const pr = p.match(new RegExp(`^/settings/portals/recipe/(${UUID})/(approve|retire)$`));
+    if (pr) { await decideRecipe(a, pr[1], pr[2] as 'approve' | 'retire'); return { to: '/settings/portals' }; }
     const mp = p.match(new RegExp(`^/settings/money/paid/(${UUID})$`));
     if (mp) { await markSupplierPaid(a, mp[1]); return { to: '/settings/money?ok=money.paid' }; }
     if (p === '/settings/goals/add') { const f = await r.form(); await addGoal(a, f.get('kind') ?? '', Number(f.get('n'))); return done('/settings', 'goals.added'); }

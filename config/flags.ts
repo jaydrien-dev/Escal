@@ -2,7 +2,7 @@ import { appendAudit } from '../audit/audit.ts';
 import type { TenantDal } from '../tenancy/dal.ts';
 
 export const FLAGS = [
-  'accounting', 'e_invoicing', 'hr', 'whatsapp', 'third_party_send', 'idea_to_business_intake',
+  'accounting', 'e_invoicing', 'hr', 'whatsapp', 'third_party_send', 'idea_to_business_intake', 'machine_portals',
 ] as const;
 export type Flag = (typeof FLAGS)[number];
 

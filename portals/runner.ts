@@ -1,0 +1,110 @@
+import { AccountError, type Actor } from '../accounts/accounts.ts';
+import { allPaused } from '../agents/core.ts';
+import { appendAudit } from '../audit/audit.ts';
+import { ingest } from '../ingestion/ingest.ts';
+import type { Storage } from '../extraction/extract.ts';
+import { mayRunAutomatically } from '../workflows/usage.ts';
+import { llmDecide, runAgent, type Computer, type Decide } from '../evals/portal/agent.ts';
+import { describeRead, readFileText, type Transcribe } from '../evals/portal/files.ts';
+import { askForCode, WAIT_MS } from './handover.ts';
+import { getPortal, loginOf, portalsOn, type Portal, type Recipe } from './portals.ts';
+import { recipeFromSteps, replay } from './recipes.ts';
+import { randomUUID } from 'node:crypto';
+
+// Running a job on a portal (founder, 13 Nov 2026). The helper names the portal and the goal; this opens a fresh temporary computer, signs in, and either replays an approved
+// recipe (no model) or lets the model drive (with a step budget, the repeat breaker and the "ask a person" exit). Everything is read-only: the browser layer stops every write.
+// Files it downloaded are stored as ordinary documents and go the normal way (reading, review, approval). Spend is counted in the daily ceiling; the pause switch stops it.
+export interface MachineSession extends Computer { files(): Promise<{ name: string; bytes: Buffer }[]>; blocked(): Promise<string[]>; stop(): Promise<void>; seconds(): number }
+export interface Machine { start(site: { url: string; extraOrigins: string[] }, login: { username: string; password: string }): Promise<MachineSession> }
+export interface PortalDeps { machine: Machine; st: Storage; decide?: Decide; transcribe?: Transcribe; waitMs?: number; maxSteps?: number }
+export interface RunRequest { portal: string; goal: string; requestedBy: string; taskId?: string; recipe?: string }
+export interface RunOutcome {
+  runId: string; status: 'done' | 'needs_person' | 'failed' | 'stopped'; how: 'model' | 'recipe' | 'model_after_recipe'; answer: string;
+  files: { id: string; name: string }[]; skipped: string[]; reads: string[]; recipeProposed?: string;
+}
+const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+const safeName = (n: string) => n.replace(/^.*[\\/]/, '').replace(/[^\w.\- ]+/g, '_').slice(0, 100) || 'file';
+
+export async function runPortal(a: Actor, d: PortalDeps, req: RunRequest): Promise<RunOutcome> {
+  if (!(await portalsOn(a))) throw new AccountError('Using portals is switched off for your organisation. An admin can turn it on in Settings.');
+  const portal = await getPortal(a, req.portal);
+  if (portal.status !== 'approved') throw new AccountError(`The portal "${portal.name}" is ${portal.status}.`);
+  if (await allPaused(a.dal)) throw new AccountError('Everything is paused, so nothing was started.');
+  const goal = req.goal.trim().slice(0, 1500);
+  if (!goal) throw new AccountError('Say what the job on the portal is.');
+  const recipes = (await a.dal.find<Recipe>('portal_recipes', { portal_id: portal.id })).filter((r) => r.status === 'approved' && ((req.recipe && norm(r.name) === norm(req.recipe)) || norm(r.goal) === norm(goal)));
+  const recipe = recipes[0];
+  // The ceiling counts model calls; a recipe replay needs none, so it may still run at the limit.
+  if (!recipe && !(await mayRunAutomatically(a.dal))) throw new AccountError('The daily limit for automatic work is reached, so no portal job was started.');
+
+  const runId = randomUUID();
+  await a.dal.insert('portal_runs', { id: runId, portal_id: portal.id, recipe_id: recipe?.id ?? null, goal, requested_by: req.requestedBy, task_id: req.taskId ?? null, how: recipe ? 'recipe' : 'model' });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'portal.run_started', entity: `portal_run:${runId}`, after: { portal: portal.id, name: portal.name, goal: goal.slice(0, 200), by: req.requestedBy, recipe: recipe?.id ?? null } });
+
+  const login = await loginOf(a, portal);
+  const handOver = async (q: string) => { await a.dal.update('portal_runs', { status: 'waiting_for_person' }, { id: runId }); const code = await askForCode(a.dal, runId, q, d.waitMs ?? WAIT_MS); await a.dal.update('portal_runs', { status: 'running' }, { id: runId }); return code; };
+  let how: RunOutcome['how'] = recipe ? 'recipe' : 'model';
+  let answer = '', status: RunOutcome['status'] = 'failed', modelCalls = 0, seconds = 0, error: string | null = null;
+  let steps: unknown[] = [], blocked: string[] = [], reads: string[] = [], proposed: string | undefined;
+  let files: { name: string; bytes: Buffer }[] = [];
+  const open = () => d.machine.start({ url: portal.url, extraOrigins: portal.extra_origins }, login);
+  let m: MachineSession | null = null;
+  try {
+    m = await open();
+    if (recipe) {
+      const r = await replay(m, recipe.steps as never, { handOver, transcribe: d.transcribe, filesExpected: recipe.files_expected, downloads: async () => (await m!.files()).length });
+      if (r.ok) {
+        status = 'done'; reads = r.reads; answer = `Recipe "${recipe.name}" ran (${r.stepsDone} steps).${r.reads.length ? `\n${r.reads.join('\n')}` : ''}`;
+        await a.dal.update('portal_recipes', { runs: Number(recipe.runs) + 1, failures: 0, last_ok_at: new Date().toISOString() }, { id: recipe.id });
+      } else {
+        // It did not work this time: say which step, count it, and let the model do the job on a fresh computer. Two failures in a row retire the recipe as broken.
+        const failures = Number(recipe.failures) + 1;
+        await a.dal.update('portal_recipes', { runs: Number(recipe.runs) + 1, failures, ...(failures >= 2 ? { status: 'broken' } : {}) }, { id: recipe.id });
+        await appendAudit(a.dal, { actor: 'system:portal', action: 'portal.recipe_failed', entity: `portal_recipe:${recipe.id}`, after: { step: r.failedAt, reason: r.reason, broken: failures >= 2 } });
+        if (r.asked) { status = 'needs_person'; answer = `The recipe stopped: ${r.reason}`; }
+        else { await m.stop(); seconds += m.seconds(); m = await open(); how = 'model_after_recipe'; }
+      }
+    }
+    if (status !== 'done' && status !== 'needs_person') {
+      if (how === 'model_after_recipe' && !(await mayRunAutomatically(a.dal))) throw new AccountError('The recipe failed and the daily limit for automatic work is reached, so the model did not take over.');
+      const out = await runAgent(m, goal, d.decide ?? llmDecide, d.maxSteps ?? 25, { handOver, transcribe: d.transcribe });
+      modelCalls = out.modelCalls; steps = out.steps; answer = out.answer;
+      status = out.status === 'done' ? 'done' : out.status === 'ask' ? 'needs_person' : 'stopped';
+      if (status !== 'done') error = `The job ended: ${out.status}.`;
+      files = await m.files();
+      if (status === 'done' && how !== 'recipe') {
+        const rs = recipeFromSteps(out.steps);
+        const dup = (await a.dal.find<Recipe>('portal_recipes', { portal_id: portal.id })).some((r) => r.status !== 'retired' && norm(r.goal) === norm(goal));
+        if (rs && !dup) {
+          proposed = randomUUID();
+          await a.dal.insert('portal_recipes', { id: proposed, portal_id: portal.id, name: goal.slice(0, 60), goal, steps: rs, files_expected: files.length, source_run_id: runId });
+          await appendAudit(a.dal, { actor: 'system:portal', action: 'portal.recipe_proposed', entity: `portal_recipe:${proposed}`, after: { run: runId, steps: rs.length }, source: `portal_run:${runId}` });
+        }
+      }
+    }
+    if (m) { files = files.length ? files : await m.files(); blocked = await m.blocked(); }
+  } catch (e) {
+    status = 'failed'; error = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300);
+    if (m) { files = await m.files().catch(() => []); blocked = await m.blocked().catch(() => []); }
+  } finally { if (m) { seconds += m.seconds(); await m.stop().catch(() => undefined); } }
+
+  // Files become ordinary documents: stored once, read by the normal pipeline, approved by people like anything else.
+  const stored: { id: string; name: string }[] = [], skipped: string[] = [];
+  for (const f of files) {
+    const name = safeName(f.name);
+    try {
+      const doc = await ingest(a, d.st, { filename: name, bytes: f.bytes });
+      stored.push({ id: doc.id, name });
+      await appendAudit(a.dal, { actor: 'system:portal', action: 'portal.file_stored', entity: `source_document:${doc.id}`, after: { name, bytes: f.bytes.length, duplicate: doc.duplicate }, source: `portal_run:${runId}` });
+    } catch (e) { skipped.push(`${name}: ${e instanceof Error ? e.message.slice(0, 120) : 'not stored'}`); }
+  }
+  // A person may be shown what the file says; the text of each stored file is read once here so the helper can cite it.
+  if (!reads.length && stored.length && status === 'done') {
+    for (const f of files.slice(0, 3)) reads.push(describeRead(safeName(f.name), await readFileText(f.name, f.bytes, d.transcribe)));
+  }
+  await a.dal.update('portal_runs', { status: status === 'needs_person' ? 'stopped' : status, how, answer: answer.slice(0, 4000), steps, document_ids: stored.map((s) => s.id), blocked, model_calls: modelCalls, sandbox_seconds: Math.round(seconds), error, finished_at: new Date().toISOString(), ...(recipe ? { recipe_id: recipe.id } : {}) }, { id: runId });
+  await appendAudit(a.dal, { actor: 'system:portal', action: 'portal.run_finished', entity: `portal_run:${runId}`, after: { status, how, files: stored.length, model_calls: modelCalls, sandbox_seconds: Math.round(seconds), writes_stopped: blocked.filter((b) => b.startsWith('write:')).length, error } });
+  return { runId, status, how, answer, files: stored, skipped, reads, recipeProposed: proposed };
+}
+
+export type { Portal };

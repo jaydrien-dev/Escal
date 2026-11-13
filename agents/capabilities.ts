@@ -16,12 +16,12 @@ export interface Capability { does: string; steps: readonly StepKind[]; connecto
 
 export const CAPABILITIES: Record<Agent, Capability> = {
   builder: {
-    does: 'Builds and runs workflows, coordinates the other helpers, and does the day-to-day work (orders, order status). Has a browser for public pages. Can take on any kind of step.',
+    does: 'Builds and runs workflows, coordinates the other helpers, and does the day-to-day work (orders, order status). Has a browser for public pages, and can use a portal (a site the business logs in to, with no API) through a temporary cloud computer, read-only. Can take on any kind of step.',
     steps: ['extract', 'lookup', 'compare', 'compute', 'draft', 'route', 'request_approval', 'send', 'update_record', 'notify', 'log', 'decision', 'wait', 'repeat', 'subprocess', 'end', 'note'], connectors: ['*'],
   },
   sales: {
     does: 'Enquiries, quotes, client messages and replies, deliveries. Will speak to the outside world through message and phone services when they are connected.',
-    steps: ['extract', 'lookup', 'compare', 'compute', 'draft', 'route', 'notify', 'send', 'decision', 'wait', 'repeat', 'end', 'note'], connectors: ['mailbox', 'email'],
+    steps: ['extract', 'lookup', 'compare', 'compute', 'draft', 'route', 'notify', 'send', 'decision', 'wait', 'repeat', 'end', 'note'], connectors: ['mailbox', 'email', 'portal'],
   },
   marketing: {
     does: 'Anything marketing: briefs, content, campaigns. Will use social media and advertising accounts when they are connected.',
@@ -29,7 +29,7 @@ export const CAPABILITIES: Record<Agent, Capability> = {
   },
   admin: {
     does: 'Documents, deadlines, filing and reminders, questions from the team about how things work here, and planning the business: prices, margins, options and the business diagram. Recommendations are proposals for a person, never actions.',
-    steps: ['extract', 'lookup', 'compare', 'compute', 'draft', 'update_record', 'notify', 'log', 'decision', 'wait', 'repeat', 'end', 'note'], connectors: ['google_drive', 'mailbox', 'email'],
+    steps: ['extract', 'lookup', 'compare', 'compute', 'draft', 'update_record', 'notify', 'log', 'decision', 'wait', 'repeat', 'end', 'note'], connectors: ['google_drive', 'mailbox', 'email', 'portal'],
   },
   secretary: {
     does: 'Time and people: meeting minutes, decisions and action items from a transcript, follow-ups after a meeting, who is free when, reminders, and the daily brief of what is on today. Reads the calendar that is connected. Never books, sends or promises anything by itself.',

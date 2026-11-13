@@ -346,3 +346,7 @@
 - Browser agent: text and links a person cannot see (see-through, off the page, aria-hidden) are not shown to the model. Why: that is where pages hide instructions for robots.
 - Browser agent: question boxes are declined unless they only ask about downloading, exporting or printing. Why: a confirm box usually guards a change.
 - Scenario trial runs in E2B, 8 sandboxes at a time (account limit 10). Why: the founder asked for E2B as much as possible; each job gets a fresh sandbox.
+- Portals: a login is sealed like a mailbox password; the whole feature is behind flag `machine_portals` (OFF). Why: typing a login into a cloud computer is a third-party step.
+- Portals: a recipe is stored by what was clicked (role, words, nth), never by position, and used only after an admin approves it; two failures in a row mark it broken. Why: sites change and a wrong replay must not run quietly.
+- Portals: a one-time code is held in server memory only, never stored or audited, typed by the platform. Why: the model and the records must never hold it.
+- `e2b` and `playwright-core` are normal dependencies now (the product starts machines). The machine-agent code stays under `evals/portal/` for now, imported by `portals/`.

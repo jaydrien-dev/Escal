@@ -21,9 +21,11 @@ export async function usageToday(dal: TenantDal, now = new Date()): Promise<Usag
   const tasks = (await dal.find<{ status: string; model_calls: number; created_at: Date | string }>('agent_tasks')).filter((t) => today(new Date(t.created_at)) === today(now));
   // Mail read into a draft (a reply or a quote) is automatic work too: one model call each.
   const drafted = (await dal.find<{ action: string; at: Date | string; after: { calls?: number } | null }>('audit_log')).filter((e) => (e.action === 'client.reply_drafted' || e.action === 'client.quote_read' || e.action === 'chat.compacted' || e.action === 'meeting.minutes_made') && today(new Date(e.at)) === today(now)).reduce((n, e) => n + (e.after?.calls ?? 1), 0);
-  const calls = runs.reduce((n, r) => n + Number(r.model_calls), 0) + tasks.reduce((n, t) => n + Number(t.model_calls), 0) + drafted;
+  // Jobs on portals (a helper's machine) drive the model too: they count against the same ceiling.
+  const portal = (await dal.find<{ status: string; model_calls: number; created_at: Date | string }>('portal_runs')).filter((r) => today(new Date(r.created_at)) === today(now));
+  const calls = runs.reduce((n, r) => n + Number(r.model_calls), 0) + tasks.reduce((n, t) => n + Number(t.model_calls), 0) + portal.reduce((n, r) => n + Number(r.model_calls), 0) + drafted;
   const limit = await dailyLimit(dal);
-  return { calls, stopped: runs.filter((r) => r.status === 'escalated' || r.status === 'rejected').reduce((n, r) => n + Number(r.model_calls), 0) + tasks.filter((t) => t.status === 'failed' || t.status === 'stopped').reduce((n, t) => n + Number(t.model_calls), 0), limit, paused: calls >= limit };
+  return { calls, stopped: runs.filter((r) => r.status === 'escalated' || r.status === 'rejected').reduce((n, r) => n + Number(r.model_calls), 0) + tasks.filter((t) => t.status === 'failed' || t.status === 'stopped').reduce((n, t) => n + Number(t.model_calls), 0) + portal.filter((r) => r.status === 'failed' || r.status === 'stopped').reduce((n, r) => n + Number(r.model_calls), 0), limit, paused: calls >= limit };
 }
 
 // Called before automatic work starts. At the limit nothing starts, and that is written down once a day.
