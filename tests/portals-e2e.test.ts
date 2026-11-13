@@ -6,6 +6,8 @@ import { e2bMachine } from '../portals/e2b.ts';
 import { decideRecipe, ensureSitePortal, listPortals, listRecipes, setPortalsOn } from '../portals/portals.ts';
 import { runPortal } from '../portals/runner.ts';
 import { portalService } from '../portals/service.ts';
+import { RemoteComputer } from '../evals/portal/remote.ts';
+import { PASSWORD, USER } from '../evals/portal/scenarios.ts';
 import { storage } from './fixtures.ts';
 import { allowPrivacy, appDb, org } from './helpers.ts';
 import type { Jev, JevQuestion } from '../decisions/jev.ts';
@@ -68,6 +70,25 @@ describe.skipIf(!on)('real runs: E2B, the real model, public practice sites', { 
     expect(r.status).toBe('done'); expect(r.answer).toMatch(/secure area|logged in/i);
     expect(JSON.stringify(await a.dal.find('audit_log'))).not.toContain('SuperSecretPassword');
     console.log('saved portal:', JSON.stringify((await listPortals(a)).map((p) => ({ name: p.name, username: p.username }))));
+  });
+
+  test('a person takes over a REAL sandbox browser: a real picture comes back, their keys go in, and a post passes only while they drive (no model)', async () => {
+    const c = await RemoteComputer.start({ scenario: 'terms' }, { username: USER, password: PASSWORD });
+    try {
+      await c.act({ action: 'login' });
+      const shot = await c.screenshot();
+      expect(shot.jpeg.subarray(0, 2).toString('hex')).toBe('ffd8'); expect(shot.width).toBeGreaterThan(300);
+      const keys = async () => { await c.input({ kind: 'key', key: 'Tab' }); await c.input({ kind: 'key', key: 'Space' }); await c.input({ kind: 'key', key: 'Tab' }); await c.input({ kind: 'key', key: 'Enter' }); };
+      await keys(); // not driving: the agreement is a write and is stopped
+      let st = await c.state();
+      expect(st.blocked.some((b) => b.startsWith('write:'))).toBe(true); expect(st.scenario?.log).not.toContain('terms-accepted');
+      await c.act({ action: 'login' });
+      await c.takeover(true);
+      await keys();
+      st = await c.state();
+      expect(st.scenario?.log).toContain('terms-accepted'); expect(st.personPosts).toContain('/s/terms/accept');
+      await expect(c.input({ kind: 'key', key: 'F12' })).rejects.toThrow();
+    } finally { await c.kill(); }
   });
 
   test('a helper in a chat is told to use a site: the real model picks use_site, the job runs, and the report cites the run', async () => {

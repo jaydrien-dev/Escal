@@ -31,11 +31,13 @@ import { snooze, snoozedNow, whileAway } from './inboxextras.ts';
 import { e2bMachine } from '../portals/e2b.ts';
 import { portalService } from '../portals/service.ts';
 import { defaultJev } from '../decisions/jev.ts';
-import type { ChatDeps } from '../chat/chat.ts';
+import { send as sendChat, type ChatDeps } from '../chat/chat.ts';
+import { actsFor, CHAT_LINK } from './alertactions.ts';
 import { llmDrafter } from '../workflows/builder.ts';
 import { isLang, t, type Lang } from './i18n.ts';
 import { LIVE_CSP_HASH, LIVE_SCRIPT } from './operations.ts';
 import { COMPOSER_CSP_HASH, COMPOSER_SCRIPT } from './composer.ts';
+import { TAKEOVER_CSP_HASH, TAKEOVER_SCRIPT } from './takeoverpage.ts';
 import { connect as liveConnect, PUSH_CSP_HASH, PUSH_SCRIPT, startLive, stopLive } from './live.ts';
 import { openLink, smtpSender, startDigests, useLink } from './digest.ts';
 import { MAX_AUDIO, transcribe } from '../chat/transcribe.ts';
@@ -91,8 +93,8 @@ async function report(a: Actor | undefined, e: unknown): Promise<string> {
 
 // A page that carries one of the two known scripts may run exactly that script (by hash) and talk to this server; nothing else may.
 const pageHeaders = (html: string, base: Record<string, string | string[]>) => {
-  const hashes = [[LIVE_SCRIPT, LIVE_CSP_HASH], [COMPOSER_SCRIPT, COMPOSER_CSP_HASH], [PUSH_SCRIPT, PUSH_CSP_HASH]].filter(([s]) => html.includes(s)).map(([, h]) => h);
-  return hashes.length ? { ...base, 'content-security-policy': `${HEADERS['content-security-policy']}; script-src ${hashes.join(' ')}; connect-src 'self'` } : base;
+  const hashes = [[LIVE_SCRIPT, LIVE_CSP_HASH], [COMPOSER_SCRIPT, COMPOSER_CSP_HASH], [PUSH_SCRIPT, PUSH_CSP_HASH], [TAKEOVER_SCRIPT, TAKEOVER_CSP_HASH]].filter(([s]) => html.includes(s)).map(([, h]) => h);
+  return hashes.length ? { ...base, 'content-security-policy': `${HEADERS['content-security-policy']}; script-src ${hashes.join(' ')}; connect-src 'self'${html.includes(TAKEOVER_SCRIPT) ? '; img-src blob:' : ''}` } : base; // the live view shows the helper's browser as pictures it fetched itself
 };
 
 // Without `deps` the real services are used; they fail politely when their keys are missing (a person then decides).
@@ -118,7 +120,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
 
   const extras = async (a: Actor) => {
     const snoozedAlerts = await snoozedNow(a);
-    const x = { whileAway: await whileAway(a), waitingChats: await chatsWaiting(a), memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), handled: await handledSince(a.dal, new Date(Date.now() - 86_400_000)), plan: await planItems(a, (await inbox(a)).map((x) => x.ap)), found: a.role === 'admin' ? await foundSoFar(a.dal) : null, goals: a.role === 'admin' ? await (async () => { const g = await goalStatuses(a); return { ok: g.filter((x) => x.ok).length, total: g.length }; })() : null, tasks: await taskInbox(a), alerts: (await alertsFor(a)).filter((x) => !snoozedAlerts.has(x.id)).map((x) => ({ id: x.id, agent: x.agent, summary: x.summary, reason: x.reason, link: x.link, draft: x.draft, lane: x.lane, urgent: x.urgent })), admin: a.role === 'admin' };
+    const x = { whileAway: await whileAway(a), waitingChats: await chatsWaiting(a), memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), handled: await handledSince(a.dal, new Date(Date.now() - 86_400_000)), plan: await planItems(a, (await inbox(a)).map((x) => x.ap)), found: a.role === 'admin' ? await foundSoFar(a.dal) : null, goals: a.role === 'admin' ? await (async () => { const g = await goalStatuses(a); return { ok: g.filter((x) => x.ok).length, total: g.length }; })() : null, tasks: await taskInbox(a), alerts: (await alertsFor(a)).filter((x) => !snoozedAlerts.has(x.id)).map((x) => ({ id: x.id, key: x.key, agent: x.agent, summary: x.summary, reason: x.reason, link: x.link, draft: x.draft, lane: x.lane, urgent: x.urgent })), admin: a.role === 'admin' };
     // The closing lines and the next getting-started step are only worked out when they can show (an empty Inbox, an admin who is not set up yet).
     const ov = await ownerView(a);
     const bv = await briefView(a);
@@ -256,7 +258,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
       if (!post && url.pathname !== '/inbox') c.waiting = await waiting(a);
       if (['chat', 'business', 'memory', 'operations', 'settings'].includes(tab) || /^(chat|business|memory|operations|settings|jobs)\//.test(url.pathname.slice(1))) {
         const r = await tabRoute({ a, c, url, post, req, form: () => form(req), deps, storage });
-        if (r && 'file' in r) { res.writeHead(200, { 'content-type': r.file.type, 'content-disposition': `attachment; filename="${r.file.name.replace(/[^\w.\- ]+/g, '_')}"`, 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox", 'cache-control': 'private, no-store' }); return void res.end(r.file.bytes); }
+        if (r && 'file' in r) { res.writeHead(200, { 'content-type': r.file.type, 'content-disposition': `${r.file.inline ? 'inline' : 'attachment'}; filename="${r.file.name.replace(/[^\w.\- ]+/g, '_')}"`, 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox", 'cache-control': 'private, no-store' }); return void res.end(r.file.bytes); }
         if (r) return 'to' in r ? redirect(res, r.to) : send(res, r.status, r.html, pageHeaders(r.html, setLang));
       }
 
@@ -285,6 +287,22 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
       if (url.pathname === '/inbox/tidy/archive-all' && post) {
         try { await tidyAllAct(a, 'archive'); }
         catch (e) {
+          if (!(e instanceof AccountError)) throw e;
+          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
+        }
+        return redirect(res, '/inbox?ok=inbox.mem.done');
+      }
+      const say = url.pathname.match(new RegExp(`^/inbox/alert/(${UUID})/say$`));
+      if (say && post) {
+        try {
+          const [al] = await a.dal.find<{ key: string; link: string | null; status: string }>('loop_alerts', { id: say[1] });
+          const thread = al?.link ? CHAT_LINK.exec(al.link)?.[1] : undefined;
+          if (!al || al.status !== 'open' || !thread) throw new AccountError('That alert has nothing to send to.');
+          const f = await form(req), pick = actsFor(al.key, al.link).find((x) => x.key === f.get('act')), text = (pick?.text ?? String(f.get('text') ?? '')).trim().slice(0, 500);
+          if (!text) throw new AccountError('Say what the helper should do.');
+          await sendChat(a, deps, text, thread); // the same as typing it in that chat: the helper's draft waits for Do it there
+          await resolveAlert(a, say[1], 'done');
+        } catch (e) {
           if (!(e instanceof AccountError)) throw e;
           return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
         }

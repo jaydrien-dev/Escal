@@ -139,6 +139,18 @@ const askChoice: Tool = {
     return `The person chose: ${r.values.pick} [form:${r.id}]`;
   },
 };
+const askFile: Tool = {
+  spec: { name: 'ask_file', description: 'Ask the person for a file only they have (a statement, a signed form, a photo): a drop box appears in the chat. The file is stored as a document and you get its [source_document:] ref, which you can read with read_document. Say what the file is for. Waits for the file.', parameters: { type: 'object', properties: { what: { type: 'string', description: 'What file you need, in a few words.' }, why: { type: 'string' } }, required: ['what'] } },
+  async run(args, c) {
+    const what = str(args.what, 100);
+    if (!what) throw new Error('Say which file you need.');
+    const r = await asked(c, { title: `A file is needed: ${what}`, intro: str(args.why, 300) || undefined, remember: null, fields: [{ key: 'file', label: what, type: 'file' }] });
+    const id = r.values.file;
+    c.seen.add(`source_document:${id}`);
+    const [doc] = await c.a.dal.find<{ filename: string }>('source_documents', { id });
+    return `The person gave the file "${doc?.filename ?? 'file'}". [source_document:${id}] (read it with read_document)`;
+  },
+};
 const askDates: Tool = {
   spec: { name: 'ask_dates', description: 'Ask the person for a stretch of days: they tap this week, last week, this month, last month, last 7 or 30 days, today, yesterday, or pick two dates. Returns the words, or "from..to" in YYYY-MM-DD.', parameters: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] } },
   async run(args, c) {
@@ -214,10 +226,10 @@ const BASE = (agent: Agent, focus: string) => `You are the ${AGENT_NAME[agent]} 
   + 'If you are stuck or the job is unclear, call ask_person with one clear question instead of guessing. Do not repeat a tool call that failed twice. ' + HONEST;
 export const SPECS: Record<Agent, Spec> = {
   research: { system: BASE('research', 'Look into the topic in the business memory and on the public web pages you are allowed to read, and report what the sources say.'), tools: [searchMemory, readDocument, readWebPage], maxTurns: 10, evidence: true },
-  builder: { system: BASE('builder', 'You lead bigger jobs: split the job into self-contained pieces, hand each to the right helper with delegate (several at once run side by side), then combine their reports and keep their sources.'), tools: [askChoice, askDates, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite, delegate], maxTurns: 8, evidence: true },
-  sales: { system: BASE('sales', 'Work on enquiries, quotes and client matters from what is on record.'), tools: [askChoice, askDates, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
-  admin: { system: BASE('admin', 'Work on documents, deadlines, filing and how things work here, and think through prices, margins and options from what is on record.'), tools: [askChoice, askDates, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
-  secretary: { system: BASE('secretary', 'Work on meetings and time: what was decided or promised in a meeting document, when people are free, what is on, what follows from a meeting. You only propose times and write text; you never book or send.'), tools: [askChoice, askDates, compareOptions, searchMemory, readDocument, findFreeSlots], maxTurns: 6, evidence: true },
+  builder: { system: BASE('builder', 'You lead bigger jobs: split the job into self-contained pieces, hand each to the right helper with delegate (several at once run side by side), then combine their reports and keep their sources.'), tools: [askChoice, askDates, askFile, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite, delegate], maxTurns: 8, evidence: true },
+  sales: { system: BASE('sales', 'Work on enquiries, quotes and client matters from what is on record.'), tools: [askChoice, askDates, askFile, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
+  admin: { system: BASE('admin', 'Work on documents, deadlines, filing and how things work here, and think through prices, margins and options from what is on record.'), tools: [askChoice, askDates, askFile, compareOptions, searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
+  secretary: { system: BASE('secretary', 'Work on meetings and time: what was decided or promised in a meeting document, when people are free, what is on, what follows from a meeting. You only propose times and write text; you never book or send.'), tools: [askChoice, askDates, askFile, compareOptions, searchMemory, readDocument, findFreeSlots], maxTurns: 6, evidence: true },
   marketing: { system: BASE('marketing', 'Work on briefs and content from what is on record.'), tools: [searchMemory], maxTurns: 6, evidence: false },
 };
 

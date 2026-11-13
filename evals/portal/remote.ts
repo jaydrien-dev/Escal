@@ -7,7 +7,7 @@ import { TEMPLATE } from './template.ts';
 
 // The client side of the sandbox computer (E2B trial, 13 Nov 2026): starts a fresh sandbox from the template, starts the computer server in it with a secret token,
 // and talks to it over HTTPS. The agent loop, and the model key, stay on this side. One sandbox per job, destroyed afterwards.
-export interface RemoteState { blocked: string[]; allowedReads?: string[]; downloads: { name: string; content: string; base64?: string }[]; form: Record<string, string>; portal: PortalState; dialogs?: string[]; scenario?: { log: string[]; hits: Record<string, number> } | null }
+export interface RemoteState { blocked: string[]; allowedReads?: string[]; personPosts?: string[]; downloads: { name: string; content: string; base64?: string }[]; form: Record<string, string>; portal: PortalState; dialogs?: string[]; scenario?: { log: string[]; hits: Record<string, number> } | null }
 export interface Timings { createMs: number; readyMs: number; openMs: number }
 
 export class RemoteComputer implements Computer {
@@ -46,6 +46,10 @@ export class RemoteComputer implements Computer {
   snapshot() { return this.call<Snap>('GET', '/snapshot'); }
   async act(a: Action) { return (await this.call<{ result: string }>('POST', '/act', a)).result; }
   state() { return this.call<RemoteState>('GET', '/state'); }
+  /** A person looks at the page, and drives it. */
+  async screenshot() { const r = await this.call<{ jpeg: string; width: number; height: number; url: string }>('GET', '/screenshot'); return { ...r, jpeg: Buffer.from(r.jpeg, 'base64') }; }
+  input(i: import('./browser.ts').ViewInput) { return this.call<{ ok: true }>('POST', '/input', i).then(() => undefined); }
+  takeover(on: boolean) { return this.call<{ on: boolean }>('POST', '/takeover', { on }).then(() => undefined); }
   /** A file the sandbox downloaded, fetched back so the platform (outside) can read it. */
   async readFile(name?: string): Promise<{ name: string; bytes: Buffer } | null> {
     const list = (await this.state()).downloads, d = name ? [...list].reverse().find((x) => x.name === name) : list.at(-1);

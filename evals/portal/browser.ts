@@ -23,6 +23,9 @@ export interface Creds { username: string; password: string; fields?: { label: s
 export interface SessionOptions { loginPaths?: string[]; extraOrigins?: string[]; slowMs?: number; readPost?: RegExp /* the last part of an address that marks a POST as a READ (some sites fetch data with POST), for example /^Get/ */ }
 
 const KEYS = new Set(['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'Space']);
+const VIEW_KEYS = new Set(['Enter', 'Tab', 'Backspace', 'Escape', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space']);
+/** What a person can do in the live view: click a point, type some text, press a key, scroll. Nothing else. */
+export interface ViewInput { kind: 'click' | 'type' | 'key' | 'scroll'; x?: number; y?: number; text?: string; key?: string; dy?: number }
 // A question box is declined, unless it only asks whether to download, export or print (and says nothing about deleting, paying or sending).
 const SAFE_CONFIRM = /download|export|print|open the file|view/i, RISKY_CONFIRM = /delete|remove|cancel|submit|pay|send|close|approve|confirm order|overwrite|discard/i;
 const FILE_TYPES = /pdf|octet-stream|spreadsheet|ms-excel|csv|zip|msword|officedocument/i;
@@ -34,6 +37,8 @@ export class Session {
   dialogs: string[] = [];        // pop-up boxes the page raised (alerts are accepted, questions are declined)
   sawAttachment = false; // a response said "this is a file to save" (so a download is on its way)
   failedLogins = 0;
+  takeover = false;                       // a person is driving: their own clicks and typing, on this one site
+  personPosts: string[] = [];             // POSTs let through while a person was driving, for the record
   signIns: string[] = [];                // POSTs let through as a sign-in, in order, for a person to review
   private secretsTyped = new Set<string>(); // what the platform typed into password boxes (to recognise the sign-in that carries it)
   /** Sites post the sign-in form to an address of their own. It is a sign-in (and may pass) if it comes from a form with exactly one password box, or carries a password the platform typed. Anything else is a write. */
@@ -61,6 +66,8 @@ export class Session {
       if (!/^https?:$/.test(u.protocol)) return route.continue(); // blob:, data: and the browser's own viewers are not other sites
       if (!origins.has(u.origin)) { s.blocked.push(`off-site: ${u.origin}`); return route.abort(); }
       if (r.method() === 'POST' && !logins.has(u.pathname) && opts.readPost?.test(u.pathname.split('/').filter(Boolean).pop() ?? '')) { s.allowedReads.push(u.pathname); return route.continue(); }
+      // While a PERSON has taken over (a check only they can pass), what they do on this one site goes through, and is listed: a person acting is the approval.
+      if (r.method() === 'POST' && s.takeover) { s.personPosts.push(u.pathname); return route.continue(); }
       if (r.method() === 'POST' && !logins.has(u.pathname) && (await s.isSignIn(r, u))) { s.signIns.push(u.pathname); return route.continue(); }
       if (r.method() === 'POST' && !logins.has(u.pathname)) { s.blocked.push(`write: ${u.pathname}`); return route.fulfill({ status: 204 }); } // nothing is sent, and the page stays as it was
       return route.continue();
@@ -87,6 +94,20 @@ export class Session {
   async readFile(name?: string): Promise<{ name: string; bytes: Buffer } | null> {
     const d = name ? [...this.downloads].reverse().find((x) => x.name === name) : this.downloads.at(-1);
     return d ? { name: d.name, bytes: d.bytes } : null;
+  }
+  // --- a person takes over (founder, 13 Nov 2026): a picture of the page, and their clicks, typing and scrolling put back in. Only this one site can be opened, as ever. ---
+  async screenshot(): Promise<{ jpeg: Buffer; width: number; height: number; url: string }> {
+    const p = this.current(), vp = p.viewportSize() ?? { width: 1100, height: 800 };
+    return { jpeg: await p.screenshot({ type: 'jpeg', quality: 55 }), width: vp.width, height: vp.height, url: new URL(p.url() === 'about:blank' ? this.origin : p.url()).pathname };
+  }
+  async input(i: ViewInput): Promise<void> {
+    const p = this.current(), vp = p.viewportSize() ?? { width: 1100, height: 800 };
+    if (i.kind === 'click') { const x = Number(i.x), y = Number(i.y); if (!(x >= 0 && y >= 0 && x <= vp.width && y <= vp.height)) throw new Error('That is outside the page.'); await p.mouse.click(x, y); }
+    else if (i.kind === 'type') await p.keyboard.type(String(i.text ?? '').slice(0, 200), { delay: 15 });
+    else if (i.kind === 'key') { if (!VIEW_KEYS.has(String(i.key))) throw new Error('That key cannot be pressed.'); await p.keyboard.press(String(i.key)); }
+    else if (i.kind === 'scroll') await p.mouse.wheel(0, Math.max(-800, Math.min(800, Number(i.dy) || 0)));
+    else throw new Error('Unknown input.');
+    await p.waitForTimeout(350);
   }
   async close() { await this.browser.close(); }
 

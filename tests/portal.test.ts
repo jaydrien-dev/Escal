@@ -161,7 +161,7 @@ describe.skipIf(!findBrowser())('the browser layer, with scripted agents', { tim
 
 // --- the computer that runs inside a sandbox, tested here without one ------------------------------------------------------------------------------------------
 describe.skipIf(!findBrowser())('the computer server (what runs inside a sandbox)', { timeout: 120_000, retry: 2 }, () => { // a real browser under a busy machine: a retry is allowed, the logic is not flaky alone
-  test('it needs the token, offers only five things, and the browser layer\'s rules still apply behind it', async () => {
+  test('it needs the token, offers only eight things, and the browser layer\'s rules still apply behind it', async () => {
     process.env.COMPUTER_TOKEN = 'secret-token-for-the-test'; process.env.COMPUTER_AUTOSTART = '0';
     const { server } = await import('../evals/portal/computer.ts');
     await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));

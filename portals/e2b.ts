@@ -10,6 +10,7 @@ export const e2bMachine: Machine = {
     const c = await RemoteComputer.start({ site: site.url, extraOrigins: site.extraOrigins }, login);
     return {
       snapshot: () => c.snapshot(), act: (x) => c.act(x), readFile: (n) => c.readFile(n),
+      view: { screenshot: () => c.screenshot(), input: (i) => c.input(i), takeover: (on) => c.takeover(on) },
       files: async () => (await c.state()).downloads.map((d) => ({ name: d.name, bytes: Buffer.from(d.base64 ?? '', 'base64') })),
       blocked: async () => (await c.state()).blocked,
       stop: () => c.kill(), seconds: () => (Date.now() - t0) / 1000,

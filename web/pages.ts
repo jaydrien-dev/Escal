@@ -2,6 +2,7 @@ import type { PlanItem } from './plan.ts';
 import { PUSH_SCRIPT } from './live.ts';
 import type { ApprovalRow } from '../approvals/approvals.ts';
 import { LANGS, LANG_NAMES, t, type Lang } from './i18n.ts';
+import { alertActions } from './alertactions.ts';
 import { awayStrip, snoozeChips, waitingChatsCard, type AwayLine } from './inboxextras.ts';
 import { agentKey, bulkSafe, confidenceBand, groupInbox, moneyAtRisk, summaryLine } from './inbox.ts';
 import { css } from './style.ts';
@@ -119,7 +120,7 @@ function card(c: Ctx, d: CardData): string {
 }
 
 export type Flash = { kind: string; id: string } | { error: string } | { ok: string };
-export interface AlertCard { id: string; agent: string; summary: string; reason: string; link: string | null; draft: string | null; lane: 'decide' | 'work' | 'notes'; urgent: boolean }
+export interface AlertCard { id: string; key?: string; agent: string; summary: string; reason: string; link: string | null; draft: string | null; lane: 'decide' | 'work' | 'notes'; urgent: boolean }
 export interface InboxExtras { memory: MemoryCard[]; offer: boolean; whileAway?: AwayLine[]; waitingChats?: { id: string; title: string; question: string }[]; alerts?: AlertCard[]; handled?: number; plan?: PlanItem[]; goals?: { ok: number; total: number } | null; found?: { mail: number; clients: number; prices: number } | null; work?: WorkCard[]; tasks?: TaskCard[]; admin?: boolean; all?: boolean; one?: boolean; at?: number; away?: { key: string; n: number }[]; next?: { step: string; at: string; done: number; of: number }; ownerHtml?: (c: Ctx) => string }
 
 const TIERS = ['money', 'commitments', 'identity', 'general'];
@@ -166,7 +167,7 @@ function alertCard(c: Ctx, x: AlertCard): string {
   const post = (verb: string) => `/inbox/alert/${x.id}/${verb}`;
   return `<article class="card"><header><span>${esc(t(c.lang, 'inbox.from', { agent: t(c.lang, `agent.${x.agent}`) }))}</span>${x.urgent ? `<span class="warn">${esc(t(c.lang, 'inbox.alert.urgent'))}</span>` : ''}</header>`
     + `<p class="summary">${esc(x.summary)}</p><p class="muted">${esc(x.reason)}</p>`
-    + (x.draft ? `<pre>${esc(x.draft)}</pre>` : '') + (x.link ? `<p><a href="${esc(x.link)}">${esc(t(c.lang, 'inbox.alert.open'))}</a></p>` : '')
+    + (x.draft ? `<pre>${esc(x.draft)}</pre>` : '') + (x.link ? `<p><a href="${esc(x.link)}">${esc(t(c.lang, 'inbox.alert.open'))}</a></p>` : '') + alertActions(c, { id: x.id, key: x.key ?? '', link: x.link })
     + `<form method="post" class="actions"><button class="primary" formaction="${post('done')}">${esc(t(c.lang, 'inbox.alert.done'))}</button><button formaction="${post('snooze')}">${esc(t(c.lang, 'inbox.alert.snooze'))}</button><button formaction="${post('dismiss')}">${esc(t(c.lang, 'inbox.alert.dismiss'))}</button></form></article>`;
 }
 

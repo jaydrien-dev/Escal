@@ -42,6 +42,8 @@ import { moneyPage, moneyView } from './money.ts';
 import { portalsPage, portalsView } from './portals.ts';
 import { answerForm, declineForm, openForms } from '../chat/forms.ts';
 import { requestStop } from '../portals/runner.ts';
+import { viewFor, viewInput, viewShot } from '../portals/takeover.ts';
+import { takeoverPage } from './takeoverpage.ts';
 import { jobsView } from './jobcards.ts';
 import { addPortal, decideRecipe, setPortalStatus, setPortalsOn } from '../portals/portals.ts';
 import { addGoal, goalLabel, goalStatuses, removeGoal } from '../chat/goals.ts';
@@ -58,7 +60,7 @@ import { businessPage, chatPage, inviteDonePage, memoryPage, settingsPage, jobPa
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const MAX_UPLOAD = 10_000_000;
 export interface Route { a: Actor; c: Ctx; url: URL; post: boolean; req: IncomingMessage; form: () => Promise<URLSearchParams>; deps: ChatDeps; storage: Storage }
-export type Reply = { status: number; html: string } | { to: string } | { file: { name: string; bytes: Buffer; type: string } };
+export type Reply = { status: number; html: string } | { to: string } | { file: { name: string; bytes: Buffer; type: string; inline?: boolean } };
 
 const OK_KEYS = ['goals.added', 'goals.removed', 'pause.nowOn', 'pause.nowOff', 'import.ready', 'trust.asked', 'away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
 const pausable = (k: string): k is Pausable => (AGENTS as readonly string[]).includes(k);
@@ -224,6 +226,15 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const tab = p.slice(1) as 'chat' | 'business' | 'memory' | 'settings';
   if (!r.post && p === '/operations') return { to: '/business' }; // Operations became part of Business
   if (!r.post && thr && (!thr[2] || thr[2] === 'client')) { try { return await page('chat', notice(r)); } catch (e) { if (e instanceof AccountError) return { to: '/chat' }; throw e; } }
+  // The live view of a helper's browser, while a take-over question is open in this chat.
+  const tv = p.match(new RegExp(`^/chat/t/(${UUID})/takeover/(${UUID})(?:/(shot|input))?$`));
+  if (tv) {
+    try {
+      if (!r.post && !tv[3]) { const { req } = await viewFor(a, tv[1], tv[2]); return { status: 200, html: takeoverPage(c, { threadId: tv[1], formId: tv[2], title: req.spec.title, intro: req.spec.intro ?? '' }) }; }
+      if (!r.post && tv[3] === 'shot') { const s = await viewShot(a, tv[1], tv[2]); return { file: { name: 'view.jpg', bytes: s.jpeg, type: 'image/jpeg', inline: true } }; }
+      if (r.post && tv[3] === 'input') { const f = await r.form(); await viewInput(a, tv[1], tv[2], { kind: f.get('kind') as never, x: Number(f.get('x')), y: Number(f.get('y')), text: f.get('text') ?? undefined, key: f.get('key') ?? undefined, dy: Number(f.get('dy')) }); return { status: 204, html: '' }; }
+    } catch (e) { if (e instanceof AccountError) return { status: 404, html: '' }; throw e; }
+  }
   // A file a helper fetched, opened from its card: only one that belongs to a job run in this chat, always as a download.
   const fileUrl = p.match(new RegExp(`^/chat/t/(${UUID})/file/(${UUID})$`));
   if (!r.post && fileUrl) {
@@ -278,7 +289,20 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     const fm = p.match(new RegExp(`^/chat/t/(${UUID})/form/(${UUID})/(done|no)$`));
     if (fm) {
       if (fm[3] === 'no') await declineForm(a, fm[2]);
-      else { const f = await r.form(); await answerForm(a, fm[2], Object.fromEntries([...f.entries()].filter(([k]) => k.startsWith('f_')).map(([k, v]) => [k.slice(2), String(v)])), f.get('remember') === '1'); }
+      else {
+        const f = (r.req.headers['content-type'] ?? '').startsWith('multipart/') ? await upload(r) : await r.form();
+        const raw: Record<string, string> = {};
+        for (const [k, v] of f.entries()) {
+          if (!k.startsWith('f_')) continue;
+          if (v instanceof File) {
+            if (!v.name || !v.size) continue; // nothing was chosen
+            if (v.size > 15 * 1024 * 1024) throw new AccountError('That file is too big (15 MB at most).');
+            const up = await uploadDocument(a, r.storage, r.deps.jev, { filename: basename(v.name), bytes: Buffer.from(await v.arrayBuffer()) });
+            if (up.documentId) raw[k.slice(2)] = up.documentId;
+          } else raw[k.slice(2)] = String(v);
+        }
+        await answerForm(a, fm[2], raw, f.get('remember') === '1');
+      }
       return { to: `/chat/t/${fm[1]}` };
     }
     if (jobDone) { await finishJob(a, jobDone[1], jobDone[2]); return { to: `/chat/t/${jobDone[1]}` }; }

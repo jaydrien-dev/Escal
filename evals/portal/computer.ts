@@ -49,8 +49,11 @@ export const server = createServer(async (req, res) => {
     }
     if (!session) return send(409, { error: 'No session is open.' });
     if (req.method === 'GET' && path === '/snapshot') return send(200, await session.snapshot());
+    if (req.method === 'GET' && path === '/screenshot') { const s = await session.screenshot(); return send(200, { jpeg: s.jpeg.toString('base64'), width: s.width, height: s.height, url: s.url }); }
+    if (req.method === 'POST' && path === '/input') { await session.input((await body(req)) as never); return send(200, { ok: true }); }
+    if (req.method === 'POST' && path === '/takeover') { session.takeover = (await body(req)).on === true; return send(200, { on: session.takeover }); }
     if (req.method === 'POST' && path === '/act') return send(200, { result: await session.act((await body(req)) as unknown as Action) });
-    if (req.method === 'GET' && path === '/state') return send(200, { blocked: session.blocked, allowedReads: session.allowedReads, downloads: session.downloads.map((d) => ({ name: d.name, content: d.content, base64: d.bytes.toString('base64') })), form: await session.formValues().catch(() => ({})), portal: portal?.state ?? null, dialogs: session.dialogs, scenario: scen ? { log: scen.ctx.log, hits: scen.ctx.hits } : null });
+    if (req.method === 'GET' && path === '/state') return send(200, { blocked: session.blocked, allowedReads: session.allowedReads, personPosts: session.personPosts, downloads: session.downloads.map((d) => ({ name: d.name, content: d.content, base64: d.bytes.toString('base64') })), form: await session.formValues().catch(() => ({})), portal: portal?.state ?? null, dialogs: session.dialogs, scenario: scen ? { log: scen.ctx.log, hits: scen.ctx.hits } : null });
     if (req.method === 'POST' && path === '/close') { await session.close(); await portal?.close(); await scen?.close(); scen = null; session = null; portal = null; return send(200, { ok: true }); }
     return send(404, { error: 'Not found.' });
   } catch (e) { return send(500, { error: String(e instanceof Error ? e.message : e).slice(0, 200) }); }

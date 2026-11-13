@@ -8,6 +8,7 @@ import { llmDecide, runAgent, type Computer, type Decide } from '../evals/portal
 import { describeRead, readFileText, type Transcribe } from '../evals/portal/files.ts';
 import { askForm, chatForJob, type FormSpec } from '../chat/forms.ts';
 import { askForCode, WAIT_MS } from './handover.ts';
+import { closeView, openView, type MachineView } from './takeover.ts';
 import { getPortal, hasLogin, loginOf, portalsOn, saveLogin, type Portal, type Recipe } from './portals.ts';
 import { fillParams, paramize, recipeFromSteps, replay, resolveParams, type RecipeParam, type RecipeStep } from './recipes.ts';
 import { randomUUID } from 'node:crypto';
@@ -15,7 +16,9 @@ import { randomUUID } from 'node:crypto';
 // Running a job on a portal (founder, 13 Nov 2026). The helper names the portal and the goal; this opens a fresh temporary computer, signs in, and either replays an approved
 // recipe (no model) or lets the model drive (with a step budget, the repeat breaker and the "ask a person" exit). Everything is read-only: the browser layer stops every write.
 // Files it downloaded are stored as ordinary documents and go the normal way (reading, review, approval). Spend is counted in the daily ceiling; the pause switch stops it.
-export interface MachineSession extends Computer { files(): Promise<{ name: string; bytes: Buffer }[]>; blocked(): Promise<string[]>; stop(): Promise<void>; seconds(): number }
+export interface MachineSession extends Computer {
+  view?: MachineView; // optional: a person can watch and drive it
+  files(): Promise<{ name: string; bytes: Buffer }[]>; blocked(): Promise<string[]>; stop(): Promise<void>; seconds(): number }
 export interface Machine { start(site: { url: string; extraOrigins: string[] }, login: { username: string; password: string; fields?: { label: string; value: string }[] }): Promise<MachineSession> }
 export interface PortalDeps { machine: Machine; st: Storage; decide?: Decide; transcribe?: Transcribe; waitMs?: number; maxSteps?: number; preview?: boolean /* show a Do it card before a job that has no approved recipe */ }
 const stopRequests = new Set<string>();
@@ -58,6 +61,15 @@ export async function runPortal(a: Actor, d: PortalDeps, req: RunRequest): Promi
   const chat = async () => { if (!req.threadId) { req.threadId = await chatForJob(a, null, `${portal.name}: needs you`); await a.dal.update('portal_runs', { thread_id: req.threadId }, { id: runId }); } return req.threadId; };
   const handOver = async (q: string) => { const t = await chat(); return waitingFor(() => askForCode(a.dal, runId, q, d.waitMs ?? WAIT_MS, t)); };
   const ask = async (spec: FormSpec) => { const t = await chat(); return waitingFor(() => askForm(a.dal, { spec, runId, threadId: t, waitMs: d.waitMs ?? WAIT_MS })); };
+  // A check only a person can pass: the live view opens for a moment from a card in the chat; the person drives, then hands back. The browser can still open only the one site.
+  const takeOver = async (question: string): Promise<boolean> => {
+    if (!m?.view) return false;
+    await m.view.takeover(true);
+    openView(a, runId, m.view);
+    await appendAudit(a.dal, { actor: 'system:portal', action: 'portal.takeover_started', entity: `portal_run:${runId}`, after: { portal: portal.id } });
+    try { return !!(await ask({ title: 'A person is needed on the page', intro: question, remember: null, fields: [], takeover: { runId } })); }
+    finally { await closeView(a, runId); await m.view.takeover(false).catch(() => undefined); }
+  };
   let loginTyped: { fields: { label: string; value: string; secret: boolean }[]; remember: boolean } | null = null;
   let how: RunOutcome['how'] = recipe ? 'recipe' : 'model';
   let answer = '', status: RunOutcome['status'] = 'failed', modelCalls = 0, seconds = 0, error: string | null = null;
@@ -108,7 +120,7 @@ export async function runPortal(a: Actor, d: PortalDeps, req: RunRequest): Promi
     if (status !== 'done' && status !== 'needs_person') {
       if (how === 'model_after_recipe' && !(await mayRunAutomatically(a.dal))) throw new AccountError('The recipe failed and the daily limit for automatic work is reached, so the model did not take over.');
       const note = loggedIn ? '' : `${String.fromCharCode(10)}[Note from the platform: no login is stored for this site. If it asks you to sign in, use need_login on the sign-in page.]`;
-      const out = await runAgent(m, goal + note, d.decide ?? llmDecide, d.maxSteps ?? 25, { handOver, transcribe: d.transcribe, askForm: ask, site: portal.name, shouldStop: () => stopRequests.has(runId), onStep: (st) => a.dal.update('portal_runs', { steps: st.map((x) => ({ action: x.action.action, name: x.target?.name, result: x.result.split(String.fromCharCode(10))[0].slice(0, 100) })) }, { id: runId }).then(() => undefined, () => undefined) });
+      const out = await runAgent(m, goal + note, d.decide ?? llmDecide, d.maxSteps ?? 25, { handOver, transcribe: d.transcribe, askForm: ask, takeOver, site: portal.name, shouldStop: () => stopRequests.has(runId), onStep: (st) => a.dal.update('portal_runs', { steps: st.map((x) => ({ action: x.action.action, name: x.target?.name, result: x.result.split(String.fromCharCode(10))[0].slice(0, 100) })) }, { id: runId }).then(() => undefined, () => undefined) });
       if (out.login) loginTyped = { fields: out.login.fields, remember: out.login.remember && !!out.signedIn };
       modelCalls = out.modelCalls; steps = out.steps; answer = out.answer;
       status = out.status === 'done' ? 'done' : out.status === 'ask' ? 'needs_person' : 'stopped';

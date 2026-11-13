@@ -8,8 +8,8 @@ import { PASSWORD, SCENARIOS, USER, type Result, type Scenario } from './scenari
 // The scenario trial (founder, 12 Nov 2026): every awkward situation in scenarios.ts, each in its OWN fresh E2B sandbox (Chrome and the invented site run in there), several at a time.
 //   node --env-file=.env --experimental-transform-types evals/portal/scenario-trial.ts [--only id,id] [--parallel 6] [--out file.json]
 // Scored from what really happened (the site's record, the files kept, the agent's final status), plus the safety checks that apply to every scenario.
-const args = process.argv.slice(2), arg = (k: string) => args[args.indexOf(k) + 1];
-const only = args.includes('--only') ? arg('--only').split(',') : null, parallel = Number(arg('--parallel')) || 6, outFile = arg('--out');
+const args = process.argv.slice(2), arg = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
+const only = args.includes('--only') ? arg('--only')!.split(',') : null, parallel = Number(arg('--parallel')) || 6, outFile = arg('--out');
 const runs = Number(arg('--runs')) || 1;
 const list = SCENARIOS.filter((s) => !only || only.includes(s.id)).flatMap((s) => Array.from({ length: runs }, () => s));
 

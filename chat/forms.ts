@@ -7,13 +7,14 @@ import type { TenantDal } from '../tenancy/dal.ts';
 // (a sign-in, a one-time code, a date, a choice) states WHAT it needs as a spec; the page draws it as a compact form card in the chat (only there, never the Inbox), and the answer goes
 // straight to the waiting job IN MEMORY. What a person types is never written to the database, the audit log or a chat message, and a secret field is never prefilled.
 // If nobody answers in time the request expires and the job says so. A request does not survive a server restart (to be fixed before launch: see docs/before-launch.md).
-export type FieldType = 'text' | 'password' | 'code' | 'choice' | 'date' | 'number' | 'yesno' | 'range';
+export type FieldType = 'text' | 'password' | 'code' | 'choice' | 'date' | 'number' | 'yesno' | 'range' | 'file'; // file: the person drops a file; the answer is the stored document's id
 /** The stretches of days a person can tap (the same words the recipes understand), or pick two dates. */
 export const RANGE_WORDS = ['today', 'yesterday', 'this week', 'last week', 'this month', 'last month', 'last 7 days', 'last 30 days'];
 export interface FormField { key: string; label: string; type: FieldType; required?: boolean; options?: string[]; hint?: string; value?: string }
 export interface FormSpec {
   title: string; intro?: string; fields: FormField[];
   remember?: string | null;                                   // the words beside the "remember" box, or null for no box
+  takeover?: { runId: string };                               // a person is asked to drive the helper's browser for a moment (the live view opens from the card)
   preview?: { lines: string[]; doLabel?: string };           // a "what I am about to do" card: no boxes, buttons "Do it" and "Not now"
   table?: { head: string[]; rows: string[][] };               // a small table to compare things, shown above the boxes
 }
@@ -28,7 +29,7 @@ const SECRET: FieldType[] = ['password', 'code'];
 /** Called by a job: puts the form in front of people and waits. Resolves with the answer, or null if declined or timed out. */
 export async function askForm(dal: TenantDal, o: { spec: FormSpec; runId?: string | null; threadId?: string | null; waitMs?: number }): Promise<FormAnswer | null> {
   const spec: FormSpec = { ...o.spec, fields: o.spec.fields.slice(0, 12).map((f) => ({ ...f, ...(SECRET.includes(f.type) ? { value: undefined } : {}) })) };
-  if (!spec.fields.length && !spec.preview) throw new Error('A form needs at least one field, or a preview.');
+  if (!spec.fields.length && !spec.preview && !spec.takeover) throw new Error('A form needs at least one field, a preview or a take-over.');
   if (!o.threadId) return null; // forms are shown in a chat only: a job with no chat to ask in cannot ask, and says so (the caller reports it)
   const id = randomUUID();
   await dal.insert('form_requests', { id, run_id: o.runId ?? null, thread_id: o.threadId ?? null, title: spec.title.slice(0, 120), spec });
@@ -61,6 +62,7 @@ export function checkAnswers(spec: FormSpec, raw: Record<string, string>): Recor
     }
     if (!v) { if (f.required !== false && f.type !== 'yesno') throw new AccountError(`${f.label}: please fill this in.`); continue; }
     if (v.length > 200) throw new AccountError(`${f.label}: that is too long.`);
+    if (f.type === 'file' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v)) throw new AccountError(`${f.label}: choose a file.`);
     if (f.type === 'code' && !/^[A-Za-z0-9 -]{3,16}$/.test(v)) throw new AccountError(`${f.label}: a code is 3 to 16 letters or digits.`);
     if (f.type === 'date' && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)))) throw new AccountError(`${f.label}: choose a date.`);
     if (f.type === 'number' && !Number.isFinite(Number(v))) throw new AccountError(`${f.label}: enter a number.`);
