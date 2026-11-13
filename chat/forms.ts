@@ -1,0 +1,76 @@
+import { randomUUID } from 'node:crypto';
+import { AccountError, type Actor } from '../accounts/accounts.ts';
+import { appendAudit } from '../audit/audit.ts';
+import type { TenantDal } from '../tenancy/dal.ts';
+
+// Asking a person with a small form (founder, 13 Nov 2026: "a dynamic interface tailored for any situation"). A helper that needs something it cannot get from the records
+// (a sign-in, a one-time code, a date, a choice) states WHAT it needs as a spec; the page draws it as a compact form card in the chat (only there, never the Inbox), and the answer goes
+// straight to the waiting job IN MEMORY. What a person types is never written to the database, the audit log or a chat message, and a secret field is never prefilled.
+// If nobody answers in time the request expires and the job says so. A request does not survive a server restart (to be fixed before launch: see docs/before-launch.md).
+export type FieldType = 'text' | 'password' | 'code' | 'choice' | 'date' | 'number' | 'yesno';
+export interface FormField { key: string; label: string; type: FieldType; required?: boolean; options?: string[]; hint?: string; value?: string }
+export interface FormSpec { title: string; intro?: string; fields: FormField[]; remember?: string | null } // remember: the words beside the "remember" box, or null for no box
+export interface FormAnswer { values: Record<string, string>; remember: boolean }
+export interface FormRequest { id: string; run_id: string | null; thread_id: string | null; title: string; spec: FormSpec; status: 'open' | 'answered' | 'declined' | 'expired'; created_at: string }
+
+export const WAIT_MS = 10 * 60_000;
+const waiting = new Map<string, (a: FormAnswer | null) => void>();
+const key = (tenantId: string, id: string) => `${tenantId}:${id}`;
+const SECRET: FieldType[] = ['password', 'code'];
+
+/** Called by a job: puts the form in front of people and waits. Resolves with the answer, or null if declined or timed out. */
+export async function askForm(dal: TenantDal, o: { spec: FormSpec; runId?: string | null; threadId?: string | null; waitMs?: number }): Promise<FormAnswer | null> {
+  const spec: FormSpec = { ...o.spec, fields: o.spec.fields.slice(0, 12).map((f) => ({ ...f, ...(SECRET.includes(f.type) ? { value: undefined } : {}) })) };
+  if (!spec.fields.length) throw new Error('A form needs at least one field.');
+  if (!o.threadId) return null; // forms are shown in a chat only: a job with no chat to ask in cannot ask, and says so (the caller reports it)
+  const id = randomUUID();
+  await dal.insert('form_requests', { id, run_id: o.runId ?? null, thread_id: o.threadId ?? null, title: spec.title.slice(0, 120), spec });
+  await appendAudit(dal, { actor: 'system:forms', action: 'form.requested', entity: `form:${id}`, after: { title: spec.title.slice(0, 120), fields: spec.fields.map((f) => f.key), run: o.runId ?? null } });
+  return new Promise<FormAnswer | null>((ok) => {
+    const timer = setTimeout(() => { waiting.delete(key(dal.tenantId, id)); void dal.update('form_requests', { status: 'expired' }, { id }).catch(() => undefined); ok(null); }, o.waitMs ?? WAIT_MS);
+    waiting.set(key(dal.tenantId, id), (a) => { clearTimeout(timer); waiting.delete(key(dal.tenantId, id)); ok(a); });
+  });
+}
+
+/** The forms still waiting for an answer in one chat. */
+export async function openForms(a: Actor, threadId: string): Promise<FormRequest[]> {
+  return (await a.dal.find<FormRequest>('form_requests', { status: 'open' })).filter((r) => waiting.has(key(a.dal.tenantId, r.id)) && r.thread_id === threadId)
+    .sort((x, y) => +new Date(x.created_at) - +new Date(y.created_at));
+}
+
+/** Checks what was typed against what was asked, field by field, with the words a person can act on. */
+export function checkAnswers(spec: FormSpec, raw: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const f of spec.fields) {
+    const v = (raw[f.key] ?? '').trim();
+    if (!v) { if (f.required !== false && f.type !== 'yesno') throw new AccountError(`${f.label}: please fill this in.`); continue; }
+    if (v.length > 200) throw new AccountError(`${f.label}: that is too long.`);
+    if (f.type === 'code' && !/^[A-Za-z0-9 -]{3,16}$/.test(v)) throw new AccountError(`${f.label}: a code is 3 to 16 letters or digits.`);
+    if (f.type === 'date' && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)))) throw new AccountError(`${f.label}: choose a date.`);
+    if (f.type === 'number' && !Number.isFinite(Number(v))) throw new AccountError(`${f.label}: enter a number.`);
+    if (f.type === 'choice' && f.options && !f.options.includes(v)) throw new AccountError(`${f.label}: choose one of the options.`);
+    if (f.type === 'yesno' && v !== 'yes' && v !== 'no') throw new AccountError(`${f.label}: choose yes or no.`);
+    out[f.key] = v;
+  }
+  return out;
+}
+
+/** A person answers. Any member may (they are the one holding the phone or the password). Values are not stored. */
+export async function answerForm(a: Actor, id: string, raw: Record<string, string>, remember: boolean): Promise<void> {
+  const [r] = await a.dal.find<FormRequest>('form_requests', { id });
+  const resolve = waiting.get(key(a.dal.tenantId, id));
+  if (!r || r.status !== 'open' || !resolve) throw new AccountError('That question is no longer waiting for an answer.');
+  const values = checkAnswers(r.spec, raw);
+  await a.dal.update('form_requests', { status: 'answered', answered_by: a.profileId, answered_at: new Date().toISOString() }, { id });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'form.answered', entity: `form:${id}`, after: { fields: Object.keys(values), remember: remember && !!r.spec.remember } }); // who and which fields, never what
+  resolve({ values, remember: remember && !!r.spec.remember });
+}
+
+export async function declineForm(a: Actor, id: string): Promise<void> {
+  const [r] = await a.dal.find<FormRequest>('form_requests', { id });
+  const resolve = waiting.get(key(a.dal.tenantId, id));
+  if (!r || r.status !== 'open' || !resolve) throw new AccountError('That question is no longer waiting for an answer.');
+  await a.dal.update('form_requests', { status: 'declined', answered_by: a.profileId, answered_at: new Date().toISOString() }, { id });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'form.declined', entity: `form:${id}` });
+  resolve(null);
+}

@@ -29,7 +29,7 @@ export function unseal(sealed: string, tenantId: string, env?: Record<string, st
   } catch { throw new AccountError('Stored credentials could not be read.'); }
 }
 
-export type Credentials = { kind: 'password'; password: string } | { kind: 'oauth'; refresh_token: string; access_token: string; expires_at: number };
+export type Credentials = { kind: 'password'; password: string; fields?: { label: string; value: string }[] } | { kind: 'oauth'; refresh_token: string; access_token: string; expires_at: number };
 
 export async function putCredentials(dal: TenantDal, connectionId: string, c: Credentials, env?: Record<string, string | undefined>): Promise<void> {
   const ciphertext = seal(JSON.stringify(c), dal.tenantId, env);

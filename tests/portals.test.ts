@@ -4,9 +4,10 @@ import { setAllPaused } from '../agents/core.ts';
 import { SPECS } from '../agents/team.ts';
 import { READ_POST, Session, findBrowser } from '../evals/portal/browser.ts';
 import { PASSWORD, USER, startPortal, type Variant } from '../evals/portal/portal.ts';
-import { askForCode, answerRequest, openRequests } from '../portals/handover.ts';
-import { addPortal, decideRecipe, listPortals, listRecipes, setPortalStatus, setPortalsOn } from '../portals/portals.ts';
-import { recipeFromSteps, replay } from '../portals/recipes.ts';
+import { answerForm, askForm, declineForm, openForms } from '../chat/forms.ts';
+import { formCards } from '../web/formcard.ts';
+import { addPortal, decideRecipe, ensureSitePortal, listPortals, listRecipes, setPortalStatus, setPortalsOn } from '../portals/portals.ts';
+import { formatDate, paramize, parseDateWord, rangeOf, recipeFromSteps, replay, resolveParams } from '../portals/recipes.ts';
 import { runPortal, type Machine } from '../portals/runner.ts';
 import { portalService } from '../portals/service.ts';
 import { setDailyLimit } from '../workflows/usage.ts';
@@ -43,10 +44,9 @@ const machine: Machine = {
 async function setup() { const db = await appDb(); const o = await org(db); return { db, a: o.actor, st: storage() }; }
 const add = (a: Awaited<ReturnType<typeof setup>>['a']) => addPortal(a, { name: 'Supplier site', url: SITE, username: USER, password: PASSWORD, understood: true });
 
-test('adding a portal: admin only, https only, the login sealed and never in the audit log, and another organisation cannot see it', async () => {
+test('adding a portal: any member, https only, the login sealed and never in the audit log, and another organisation cannot see it', async () => {
   const s = await setup();
   const emp = await authenticate(s.db, (await addMember(s.db, s.a, 'e@x.test', 'employee')).token);
-  await expect(add(emp)).rejects.toThrow('admin only');
   await expect(addPortal(s.a, { name: 'x', url: 'http://plain.example.test/', username: 'u', password: 'p', understood: true })).rejects.toThrow('https');
   await expect(addPortal(s.a, { name: 'x', url: SITE, username: 'u', password: 'p', understood: false })).rejects.toThrow('understand');
   const p = await add(s.a);
@@ -57,7 +57,8 @@ test('adding a portal: admin only, https only, the login sealed and never in the
   expect(JSON.stringify(await s.a.dal.find('portals'))).not.toContain(PASSWORD);
   const other = (await org(s.db, 'b@y.test')).actor;
   expect(await listPortals(other)).toHaveLength(0);
-  await expect(setPortalStatus(emp, p.id, 'paused')).rejects.toThrow('admin only');
+  await setPortalStatus(emp, p.id, 'paused'); await setPortalStatus(emp, p.id, 'approved'); // anyone can pause or resume
+  await expect(setPortalStatus(emp, p.id, 'retired')).rejects.toThrow('admin only'); // retiring is an admin's
 });
 
 test('it is off until an admin turns it on; a paused portal and the pause-everything switch stop a job before any computer starts', async () => {
@@ -100,8 +101,7 @@ test.skipIf(!findBrowser())('a job: the model drives, the file becomes a documen
   expect(again.how).toBe('model'); // still the model: the recipe is not approved
   expect(await listRecipes(s.a)).toHaveLength(1); // and no second proposal for the same goal
   const emp = await authenticate(s.db, (await addMember(s.db, s.a, 'f@x.test', 'employee')).token);
-  await expect(decideRecipe(emp, rec.id, 'approve')).rejects.toThrow('admin only');
-  await decideRecipe(s.a, rec.id, 'approve');
+  await decideRecipe(emp, rec.id, 'approve'); // any member may approve a recipe
   // 3. replay: no model at all
   const replayed = await runPortal(s.a, { ...deps, decide: neverCalled }, { portal: p.name, goal, requestedBy: 'agent:admin' });
   expect(replayed.status).toBe('done'); expect(replayed.how).toBe('recipe'); expect(replayed.files).toHaveLength(1);
@@ -131,27 +131,108 @@ test('the daily ceiling stops a job that needs the model, but not a recipe that 
   await expect(runPortal(s.a, { machine, st: s.st, decide: driver }, { portal: p.name, goal: 'something new', requestedBy: 'agent:admin' })).rejects.toThrow('daily limit');
 });
 
-test('a one-time code: asked for, given by any member, never stored; a refusal or a time-out gives nothing; and it cannot be answered twice', async () => {
+test('forms are asked in a chat only: a job with no chat cannot ask; any member answers; what is typed is never stored; checks are made field by field; decline and time-out give nothing', async () => {
   const s = await setup();
   const emp = await authenticate(s.db, (await addMember(s.db, s.a, 'e@x.test', 'employee')).token);
-  const runId = crypto.randomUUID();
-  const got = askForCode(s.a.dal, runId, 'The site sent a 6-digit code to the phone ending 4821.', 5000);
+  const thread = crypto.randomUUID(), spec = { title: 'Sign in', intro: 'Type the details.', remember: 'Remember', fields: [{ key: 'u', label: 'Email', type: 'text' as const, value: 'prefill@x.test' }, { key: 'p', label: 'Password', type: 'password' as const, value: 'LEAKED-SECRET' }, { key: 'c', label: 'Colour', type: 'choice' as const, options: ['red', 'blue'] }, { key: 'd', label: 'Day', type: 'date' as const }] };
+  expect(await askForm(s.a.dal, { spec, threadId: null })).toBeNull(); // no chat to ask in
+  const got = askForm(s.a.dal, { spec, threadId: thread, runId: crypto.randomUUID(), waitMs: 5000 });
   await new Promise((ok) => setTimeout(ok, 50));
-  const [open] = await openRequests(emp);
-  expect(open.question).toContain('4821');
-  await expect(answerRequest(emp, open.id, 'abc!')).rejects.toThrow('3 to 16');
-  await answerRequest(emp, open.id, '482913');
-  expect(await got).toBe('482913');
-  expect(JSON.stringify(await s.a.dal.find('portal_requests'))).not.toContain('482913');
-  expect(JSON.stringify(await s.a.dal.find('audit_log'))).not.toContain('482913');
-  await expect(answerRequest(emp, open.id, '111111')).rejects.toThrow('no longer');
-  const no = askForCode(s.a.dal, runId, 'again', 5000);
+  expect(await openForms(emp, crypto.randomUUID())).toHaveLength(0); // another chat does not see it
+  const [open] = await openForms(emp, thread);
+  expect(JSON.stringify(open.spec)).not.toContain('LEAKED-SECRET'); // a secret field is never prefilled, or stored
+  expect(open.spec.fields[0].value).toBe('prefill@x.test');
+  await expect(answerForm(emp, open.id, { u: 'a@b.test', p: '', c: 'red', d: '2026-11-01' }, false)).rejects.toThrow('Password: please fill');
+  await expect(answerForm(emp, open.id, { u: 'a@b.test', p: 'x', c: 'green', d: '2026-11-01' }, false)).rejects.toThrow('choose one of');
+  await expect(answerForm(emp, open.id, { u: 'a@b.test', p: 'x', c: 'red', d: 'soon' }, false)).rejects.toThrow('choose a date');
+  await answerForm(emp, open.id, { u: 'a@b.test', p: 'hunter2-secret', c: 'red', d: '2026-11-01' }, true);
+  expect(await got).toEqual({ values: { u: 'a@b.test', p: 'hunter2-secret', c: 'red', d: '2026-11-01' }, remember: true });
+  expect(JSON.stringify(await s.a.dal.find('form_requests'))).not.toContain('hunter2-secret');
+  expect(JSON.stringify(await s.a.dal.find('audit_log'))).not.toMatch(/hunter2|a@b\.test/); // who and which fields, never what
+  await expect(answerForm(emp, open.id, {}, false)).rejects.toThrow('no longer');
+  const no = askForm(s.a.dal, { spec, threadId: thread, waitMs: 5000 });
   await new Promise((ok) => setTimeout(ok, 50));
-  await answerRequest(s.a, (await openRequests(s.a))[0].id, null);
+  await declineForm(s.a, (await openForms(s.a, thread))[0].id);
   expect(await no).toBeNull();
-  const late = await askForCode(s.a.dal, runId, 'nobody', 100);
-  expect(late).toBeNull();
-  expect((await s.a.dal.find<{ status: string }>('portal_requests')).map((r) => r.status).sort()).toEqual(['answered', 'declined', 'expired']);
+  expect(await askForm(s.a.dal, { spec, threadId: thread, waitMs: 100 })).toBeNull();
+  expect((await s.a.dal.find<{ status: string }>('form_requests')).map((r) => r.status).sort()).toEqual(['answered', 'declined', 'expired']);
+});
+
+test('the form card: a scrollable body, "remember" on the left and "Done" on the right, chips for a few choices, a date picker, a password box that is never filled; no card without a form', async () => {
+  const html = formCards({ lang: 'en', path: '/chat' } as never, [{ id: crypto.randomUUID(), run_id: null, thread_id: crypto.randomUUID(), title: 'Sign in to x.test', status: 'open', created_at: '', spec: { title: 'Sign in to x.test', intro: 'Type it.', remember: 'Remember these details', fields: [{ key: 'u', label: 'Email', type: 'text' }, { key: 'p', label: 'Password', type: 'password' }, { key: 'k', label: 'Branch', type: 'choice', options: ['KL', 'Penang'] }, { key: 'd', label: 'From', type: 'date' }] } }]);
+  expect(html).toMatch(/formcard-body/); expect(html).toMatch(/formcard-foot/);
+  expect(html.indexOf('class="remember"')).toBeLessThan(html.indexOf('class="primary"')); // left of Done
+  expect(html).toContain('type="password"'); expect(html).toContain('type="radio"'); expect(html).toContain('type="date"');
+  expect(html).toMatch(/\/chat\/t\/[0-9a-f-]{36}\/form\/[0-9a-f-]{36}\/done/);
+  expect(formCards({ lang: 'en', path: '/' } as never, [])).toBe('');
+});
+
+test.skipIf(!findBrowser())('a site named in a chat: no login stored, so the agent asks for the sign-in in a form (the platform reads the boxes), types it itself, the model never sees it, and "remember" keeps it sealed for next time', async () => {
+  const s = await setup();
+  await setPortalsOn(s.a, true);
+  const thread = crypto.randomUUID();
+  layout.v = 'v1';
+  const portal = await ensureSitePortal(s.a, 'https://shop.example.test/login');
+  expect(portal.name).toBe('shop.example.test'); expect(portal.username).toBe('');
+  expect((await ensureSitePortal(s.a, 'https://shop.example.test/other')).id).toBe(portal.id); // the same site is the same portal
+  const prompts: string[] = [];
+  const decide = async (_sys: string, user: string): Promise<string> => {
+    prompts.push(user);
+    const done = user.split('What you have done so far:')[1] ?? '';
+    if (/Downloaded .*\.csv/.test(done)) return json({ action: 'done', answer: 'Downloaded the price list.' });
+    if (ref(user, 'textbox', /Password/) !== null) {
+      if (!/filled in the sign-in boxes/.test(done)) return json({ action: 'need_login' });
+      return json({ action: 'click', ref: ref(user, 'button', /Sign in/) });
+    }
+    return driver(_sys, user);
+  };
+  // the person at the chat: answers the form when it appears
+  const person = (async () => {
+    for (let i = 0; i < 100; i++) {
+      const [f] = await openForms(s.a, thread);
+      if (f) {
+        expect(f.spec.title).toContain('shop.example.test');
+        expect(f.spec.fields.map((x) => x.label)).toEqual(['Username', 'Password']);
+        expect(f.spec.fields[1].type).toBe('password'); expect(f.spec.remember).toBeTruthy();
+        const [u, p] = f.spec.fields.map((x) => x.key);
+        await answerForm(s.a, f.id, { [u]: USER, [p]: PASSWORD }, true);
+        return true;
+      }
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+    return false;
+  })();
+  const out = await runPortal(s.a, { machine, st: s.st, decide }, { portal: portal.id, goal: 'Download the current price list', requestedBy: 'agent:admin', threadId: thread });
+  expect(await person).toBe(true);
+  expect(out.status).toBe('done');
+  expect(prompts.some((p) => p.includes(PASSWORD))).toBe(false);
+  expect(prompts.some((p) => p.includes('no login is stored'))).toBe(true);
+  expect(JSON.stringify(await s.a.dal.find('audit_log'))).not.toContain(PASSWORD);
+  expect(JSON.stringify(await s.a.dal.find('form_requests'))).not.toContain(PASSWORD);
+  const saved = (await listPortals(s.a))[0];
+  expect(saved.username).toBe(USER);
+  expect(await s.a.dal.find('audit_log', { action: 'portal.login_saved' })).toHaveLength(1);
+  // next time: the stored login is used, nobody is asked
+  const second = await runPortal(s.a, { machine, st: s.st, decide: driver }, { portal: portal.id, goal: 'Download the current price list', requestedBy: 'agent:admin', threadId: thread });
+  expect(second.status).toBe('done'); expect(await openForms(s.a, thread)).toHaveLength(0);
+});
+
+test('recipe parameters: dates typed in a run become placeholders; a later run gives them in words or dates, in the format the site wants, and the rest is asked', () => {
+  const now = new Date(Date.UTC(2026, 10, 13)); // Friday 13 Nov 2026
+  expect(rangeOf('last week', now)!.map((d) => formatDate(d, 'iso'))).toEqual(['2026-11-02', '2026-11-08']);
+  expect(rangeOf('this month', now)!.map((d) => formatDate(d, 'iso'))).toEqual(['2026-11-01', '2026-11-30']);
+  expect(rangeOf('last month', now)!.map((d) => formatDate(d, 'iso'))).toEqual(['2026-10-01', '2026-10-31']);
+  expect(rangeOf('last 7 days', now)!.map((d) => formatDate(d, 'iso'))).toEqual(['2026-11-07', '2026-11-13']);
+  expect(rangeOf('someday', now)).toBeNull();
+  expect(formatDate(parseDateWord('yesterday', now)!, 'dmy')).toBe('12/11/2026');
+  expect(parseDateWord('31/02/2026', now)).toBeNull(); expect(parseDateWord('2026-11-01', now)!.toISOString().slice(0, 10)).toBe('2026-11-01');
+  const steps = [{ action: 'type', text: '01/11/2026', target: { role: 'textbox', name: 'from date', nth: 0 } }, { action: 'type', text: '07/11/2026', target: { role: 'textbox', name: 'to date', nth: 0 } }, { action: 'type', text: 'ACME', target: { role: 'textbox', name: 'name', nth: 0 } }];
+  const { steps: ps, params } = paramize(steps);
+  expect(ps.map((x) => x.text)).toEqual(['{date1}', '{date2}', 'ACME']); // only dates move
+  expect(params.map((p) => [p.name, p.format, p.label])).toEqual([['date1', 'dmy', 'From date'], ['date2', 'dmy', 'To date']]);
+  expect(resolveParams(params, { range: 'last week' }, now)).toEqual({ values: { date1: '02/11/2026', date2: '08/11/2026' }, missing: [] });
+  expect(resolveParams(params, { date1: '2026-11-03' }, now).missing.map((p) => p.name)).toEqual(['date2']); // the other is asked in the chat
+  expect(resolveParams(params, undefined, now).missing).toHaveLength(2);
 });
 
 test('recipes: a run is cleaned to what worked, found again by kind and words (the nth of them, not the row text), and a missing step is reported', async () => {

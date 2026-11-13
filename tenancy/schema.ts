@@ -1085,7 +1085,7 @@ CREATE TABLE portals (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 GRANT SELECT, INSERT ON portals TO escal_app;
-GRANT UPDATE (status, extra_origins) ON portals TO escal_app;
+GRANT UPDATE (status, extra_origins, username) ON portals TO escal_app;
 -- One job on a portal: what was asked, how it was done (a recorded recipe replayed, or the model driving), what it found and which documents it stored.
 CREATE TABLE portal_runs (
   id uuid PRIMARY KEY,
@@ -1119,6 +1119,7 @@ CREATE TABLE portal_recipes (
   goal text NOT NULL,
   steps jsonb NOT NULL,
   files_expected integer NOT NULL DEFAULT 0,
+  params jsonb NOT NULL DEFAULT '[]',
   status text NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'approved', 'broken', 'retired')),
   source_run_id uuid,
   approved_by uuid,
@@ -1130,19 +1131,22 @@ CREATE TABLE portal_recipes (
 );
 GRANT SELECT, INSERT ON portal_recipes TO escal_app;
 GRANT UPDATE (status, approved_by, approved_at, runs, failures, last_ok_at) ON portal_recipes TO escal_app;
--- A run that needs a person (a one-time code). The code itself is never stored: it goes from the person to the waiting run in memory and is typed by the platform.
-CREATE TABLE portal_requests (
+-- A question a helper puts to a person as a small form (founder, 13 Nov 2026): a sign-in, a one-time code, a date, a choice. The spec says what to ask; what the person
+-- types is NEVER stored here (it goes to the waiting job in memory), only who answered and when. Secret fields are never prefilled.
+CREATE TABLE form_requests (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
-  run_id uuid NOT NULL,
-  question text NOT NULL,
+  run_id uuid,
+  thread_id uuid,
+  title text NOT NULL,
+  spec jsonb NOT NULL,
   status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'declined', 'expired')),
   answered_by uuid,
   answered_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-GRANT SELECT, INSERT ON portal_requests TO escal_app;
-GRANT UPDATE (status, answered_by, answered_at) ON portal_requests TO escal_app;
+GRANT SELECT, INSERT ON form_requests TO escal_app;
+GRANT UPDATE (status, answered_by, answered_at) ON form_requests TO escal_app;
 CREATE INDEX chat_messages_by_thread ON chat_messages (tenant_id, thread_id, seq);
 -- The text of every stored document in pieces, for ranked full-text search (founder, 11 Nov 2026: top-tier context). Derived data: the original file is
 -- the record, this only lets a helper find the right passage. Never changed, only added to.

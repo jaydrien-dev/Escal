@@ -6,18 +6,19 @@ import type { Storage } from '../extraction/extract.ts';
 import { mayRunAutomatically } from '../workflows/usage.ts';
 import { llmDecide, runAgent, type Computer, type Decide } from '../evals/portal/agent.ts';
 import { describeRead, readFileText, type Transcribe } from '../evals/portal/files.ts';
+import { askForm, type FormSpec } from '../chat/forms.ts';
 import { askForCode, WAIT_MS } from './handover.ts';
-import { getPortal, loginOf, portalsOn, type Portal, type Recipe } from './portals.ts';
-import { recipeFromSteps, replay } from './recipes.ts';
+import { getPortal, hasLogin, loginOf, portalsOn, saveLogin, type Portal, type Recipe } from './portals.ts';
+import { fillParams, paramize, recipeFromSteps, replay, resolveParams, type RecipeParam, type RecipeStep } from './recipes.ts';
 import { randomUUID } from 'node:crypto';
 
 // Running a job on a portal (founder, 13 Nov 2026). The helper names the portal and the goal; this opens a fresh temporary computer, signs in, and either replays an approved
 // recipe (no model) or lets the model drive (with a step budget, the repeat breaker and the "ask a person" exit). Everything is read-only: the browser layer stops every write.
 // Files it downloaded are stored as ordinary documents and go the normal way (reading, review, approval). Spend is counted in the daily ceiling; the pause switch stops it.
 export interface MachineSession extends Computer { files(): Promise<{ name: string; bytes: Buffer }[]>; blocked(): Promise<string[]>; stop(): Promise<void>; seconds(): number }
-export interface Machine { start(site: { url: string; extraOrigins: string[] }, login: { username: string; password: string }): Promise<MachineSession> }
+export interface Machine { start(site: { url: string; extraOrigins: string[] }, login: { username: string; password: string; fields?: { label: string; value: string }[] }): Promise<MachineSession> }
 export interface PortalDeps { machine: Machine; st: Storage; decide?: Decide; transcribe?: Transcribe; waitMs?: number; maxSteps?: number }
-export interface RunRequest { portal: string; goal: string; requestedBy: string; taskId?: string; recipe?: string }
+export interface RunRequest { portal: string; goal: string; requestedBy: string; taskId?: string; recipe?: string; threadId?: string | null; params?: Record<string, string> }
 export interface RunOutcome {
   runId: string; status: 'done' | 'needs_person' | 'failed' | 'stopped'; how: 'model' | 'recipe' | 'model_after_recipe'; answer: string;
   files: { id: string; name: string }[]; skipped: string[]; reads: string[]; recipeProposed?: string;
@@ -32,7 +33,9 @@ export async function runPortal(a: Actor, d: PortalDeps, req: RunRequest): Promi
   if (await allPaused(a.dal)) throw new AccountError('Everything is paused, so nothing was started.');
   const goal = req.goal.trim().slice(0, 1500);
   if (!goal) throw new AccountError('Say what the job on the portal is.');
-  const recipes = (await a.dal.find<Recipe>('portal_recipes', { portal_id: portal.id })).filter((r) => r.status === 'approved' && ((req.recipe && norm(r.name) === norm(req.recipe)) || norm(r.goal) === norm(goal)));
+  const login = await loginOf(a, portal), loggedIn = hasLogin(login);
+  // A recipe that signs in is used only when a login is stored for the site.
+  const recipes = (await a.dal.find<Recipe>('portal_recipes', { portal_id: portal.id })).filter((r) => r.status === 'approved' && ((req.recipe && norm(r.name) === norm(req.recipe)) || norm(r.goal) === norm(goal)) && (loggedIn || !(r.steps as RecipeStep[]).some((x) => x.action === 'login')));
   const recipe = recipes[0];
   // The ceiling counts model calls; a recipe replay needs none, so it may still run at the limit.
   if (!recipe && !(await mayRunAutomatically(a.dal))) throw new AccountError('The daily limit for automatic work is reached, so no portal job was started.');
@@ -41,8 +44,11 @@ export async function runPortal(a: Actor, d: PortalDeps, req: RunRequest): Promi
   await a.dal.insert('portal_runs', { id: runId, portal_id: portal.id, recipe_id: recipe?.id ?? null, goal, requested_by: req.requestedBy, task_id: req.taskId ?? null, how: recipe ? 'recipe' : 'model' });
   await appendAudit(a.dal, { actor: a.profileId, action: 'portal.run_started', entity: `portal_run:${runId}`, after: { portal: portal.id, name: portal.name, goal: goal.slice(0, 200), by: req.requestedBy, recipe: recipe?.id ?? null } });
 
-  const login = await loginOf(a, portal);
-  const handOver = async (q: string) => { await a.dal.update('portal_runs', { status: 'waiting_for_person' }, { id: runId }); const code = await askForCode(a.dal, runId, q, d.waitMs ?? WAIT_MS); await a.dal.update('portal_runs', { status: 'running' }, { id: runId }); return code; };
+  // Anything a job asks a person goes to the chat it came from (and only there); the run is marked as waiting while it does.
+  const waitingFor = async <T,>(f: () => Promise<T>): Promise<T> => { await a.dal.update('portal_runs', { status: 'waiting_for_person' }, { id: runId }); try { return await f(); } finally { await a.dal.update('portal_runs', { status: 'running' }, { id: runId }); } };
+  const handOver = (q: string) => waitingFor(() => askForCode(a.dal, runId, q, d.waitMs ?? WAIT_MS, req.threadId));
+  const ask = (spec: FormSpec) => waitingFor(() => askForm(a.dal, { spec, runId, threadId: req.threadId, waitMs: d.waitMs ?? WAIT_MS }));
+  let loginTyped: { fields: { label: string; value: string; secret: boolean }[]; remember: boolean } | null = null;
   let how: RunOutcome['how'] = recipe ? 'recipe' : 'model';
   let answer = '', status: RunOutcome['status'] = 'failed', modelCalls = 0, seconds = 0, error: string | null = null;
   let steps: unknown[] = [], blocked: string[] = [], reads: string[] = [], proposed: string | undefined;
@@ -50,9 +56,23 @@ export async function runPortal(a: Actor, d: PortalDeps, req: RunRequest): Promi
   const open = () => d.machine.start({ url: portal.url, extraOrigins: portal.extra_origins }, login);
   let m: MachineSession | null = null;
   try {
+    let steps2: RecipeStep[] = recipe ? recipe.steps as RecipeStep[] : [];
+    let needPerson = '';
+    if (recipe && (recipe.params as RecipeParam[] | null)?.length) {
+      // The dates (or other values) this recipe takes: from the request, in words or dates; whatever is missing is asked in the chat.
+      const { values, missing } = resolveParams(recipe.params as RecipeParam[], req.params);
+      if (missing.length) {
+        const got = await ask({ title: `Which dates for "${recipe.name}"?`, intro: 'You can also ask in words next time, for example "last week".', remember: null,
+          fields: missing.map((p) => ({ key: p.name, label: p.label, type: 'date' as const })) });
+        if (!got) needPerson = 'Nobody chose the dates.'; else Object.assign(values, resolveParams(missing, got.values).values);
+      }
+      steps2 = fillParams(steps2, values);
+    }
+    if (needPerson) { status = 'needs_person'; answer = needPerson; }
+    else {
     m = await open();
     if (recipe) {
-      const r = await replay(m, recipe.steps as never, { handOver, transcribe: d.transcribe, filesExpected: recipe.files_expected, downloads: async () => (await m!.files()).length });
+      const r = await replay(m, steps2, { handOver, transcribe: d.transcribe, filesExpected: recipe.files_expected, downloads: async () => (await m!.files()).length });
       if (r.ok) {
         status = 'done'; reads = r.reads; answer = `Recipe "${recipe.name}" ran (${r.stepsDone} steps).${r.reads.length ? `\n${r.reads.join('\n')}` : ''}`;
         await a.dal.update('portal_recipes', { runs: Number(recipe.runs) + 1, failures: 0, last_ok_at: new Date().toISOString() }, { id: recipe.id });
@@ -67,26 +87,33 @@ export async function runPortal(a: Actor, d: PortalDeps, req: RunRequest): Promi
     }
     if (status !== 'done' && status !== 'needs_person') {
       if (how === 'model_after_recipe' && !(await mayRunAutomatically(a.dal))) throw new AccountError('The recipe failed and the daily limit for automatic work is reached, so the model did not take over.');
-      const out = await runAgent(m, goal, d.decide ?? llmDecide, d.maxSteps ?? 25, { handOver, transcribe: d.transcribe });
+      const note = loggedIn ? '' : `${String.fromCharCode(10)}[Note from the platform: no login is stored for this site. If it asks you to sign in, use need_login on the sign-in page.]`;
+      const out = await runAgent(m, goal + note, d.decide ?? llmDecide, d.maxSteps ?? 25, { handOver, transcribe: d.transcribe, askForm: ask, site: portal.name });
+      if (out.login) loginTyped = { fields: out.login.fields, remember: out.login.remember && !!out.signedIn };
       modelCalls = out.modelCalls; steps = out.steps; answer = out.answer;
       status = out.status === 'done' ? 'done' : out.status === 'ask' ? 'needs_person' : 'stopped';
       if (status !== 'done') error = `The job ended: ${out.status}.`;
       files = await m.files();
       if (status === 'done' && how !== 'recipe') {
-        const rs = recipeFromSteps(out.steps);
+        const found = recipeFromSteps(out.steps), rs = found ? paramize(found) : null;
         const dup = (await a.dal.find<Recipe>('portal_recipes', { portal_id: portal.id })).some((r) => r.status !== 'retired' && norm(r.goal) === norm(goal));
         if (rs && !dup) {
           proposed = randomUUID();
-          await a.dal.insert('portal_recipes', { id: proposed, portal_id: portal.id, name: goal.slice(0, 60), goal, steps: rs, files_expected: files.length, source_run_id: runId });
-          await appendAudit(a.dal, { actor: 'system:portal', action: 'portal.recipe_proposed', entity: `portal_recipe:${proposed}`, after: { run: runId, steps: rs.length }, source: `portal_run:${runId}` });
+          await a.dal.insert('portal_recipes', { id: proposed, portal_id: portal.id, name: goal.slice(0, 60), goal, steps: rs.steps, params: rs.params, files_expected: files.length, source_run_id: runId });
+          await appendAudit(a.dal, { actor: 'system:portal', action: 'portal.recipe_proposed', entity: `portal_recipe:${proposed}`, after: { run: runId, steps: rs.steps.length, params: rs.params.length }, source: `portal_run:${runId}` });
         }
       }
     }
     if (m) { files = files.length ? files : await m.files(); blocked = await m.blocked(); }
+    }
   } catch (e) {
     status = 'failed'; error = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300);
     if (m) { files = await m.files().catch(() => []); blocked = await m.blocked().catch(() => []); }
   } finally { if (m) { seconds += m.seconds(); await m.stop().catch(() => undefined); } }
+
+  // The sign-in details a person typed are kept (sealed) only if they ticked "remember" and the site accepted them.
+  const typed = loginTyped as { fields: { label: string; value: string; secret: boolean }[]; remember: boolean } | null;
+  if (typed?.remember) await saveLogin(a, portal, typed.fields).catch(() => undefined);
 
   // Files become ordinary documents: stored once, read by the normal pipeline, approved by people like anything else.
   const stored: { id: string; name: string }[] = [], skipped: string[] = [];

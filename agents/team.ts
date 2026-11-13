@@ -32,7 +32,9 @@ export type PageReader = (a: Actor, site: string, path: string, open: boolean) =
 // imports it. Read-only: it can look and download files, and it stops and asks a person for anything else.
 export interface PortalService {
   list(a: Actor): Promise<{ name: string; url: string; recipes: string[] }[]>;
-  run(a: Actor, req: { portal: string; goal: string; recipe?: string; taskId: string; requestedBy: string }): Promise<{ text: string; refs: { ref: string; note: string }[] }>;
+  run(a: Actor, req: { portal: string; goal: string; recipe?: string; params?: Record<string, string>; threadId?: string | null; taskId: string; requestedBy: string }): Promise<{ text: string; refs: { ref: string; note: string }[] }>;
+  /** Any website named in a chat: its portal is made if there is none, and a sign-in is asked for in the chat when the site wants one. */
+  runSite(a: Actor, req: { url: string; goal: string; threadId?: string | null; taskId: string; requestedBy: string }): Promise<{ text: string; refs: { ref: string; note: string }[] }>;
 }
 export interface TeamDeps { brain: Brain; st: Storage; jev: Jev; readPage?: PageReader; portals?: PortalService; contextWindow?: number; chatTools?: boolean }
 interface TaskRow {
@@ -96,11 +98,25 @@ const usePortal: Tool = {
   spec: {
     name: 'use_portal',
     description: 'Do one job on a portal (a website the business logs in to that has no API) using a temporary cloud computer: look at pages, download files and read them. It is READ-ONLY: it never submits, orders, pays or changes anything, and it stops and asks a person for a one-time code, a CAPTCHA or anything else it cannot do. It costs money and takes about a minute, so use it only when the answer is not already in the business memory. Give the portal name and the goal in plain words (what to find or download).',
-    parameters: { type: 'object', properties: { portal: { type: 'string' }, goal: { type: 'string' }, recipe: { type: 'string', description: 'Optional: the name of a recorded recipe to use.' } }, required: ['portal', 'goal'] },
+    parameters: { type: 'object', properties: { portal: { type: 'string' }, goal: { type: 'string' }, recipe: { type: 'string', description: 'Optional: the name of a recorded recipe to use.' }, params: { type: 'object', description: 'Optional values for a recipe that takes dates: {"range":"last week"} (today, yesterday, this week, last week, this month, last month, last 7 days, last 30 days) or {"date1":"2026-11-01","date2":"2026-11-07"}. Anything missing is asked in the chat.' } }, required: ['portal', 'goal'] },
   },
   async run(args, c) {
     if (!c.deps.portals) throw new Error('Portals are not connected in this setup.');
-    const r = await c.deps.portals.run(c.a, { portal: str(args.portal, 80), goal: str(args.goal, 1500), recipe: str(args.recipe, 80) || undefined, taskId: c.task.id, requestedBy: `agent:${c.task.agent}` });
+    const params = args.params && typeof args.params === 'object' ? Object.fromEntries(Object.entries(args.params as Record<string, unknown>).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, String(v).slice(0, 40)])) : undefined;
+    const r = await c.deps.portals.run(c.a, { portal: str(args.portal, 80), goal: str(args.goal, 1500), recipe: str(args.recipe, 80) || undefined, params, threadId: c.task.thread_id, taskId: c.task.id, requestedBy: `agent:${c.task.agent}` });
+    for (const e of r.refs) c.seen.add(e.ref);
+    return r.text.slice(0, MAX_TEXT);
+  },
+};
+const useSite: Tool = {
+  spec: {
+    name: 'use_site',
+    description: 'Do one job on ANY website a person named in the chat, using a temporary cloud computer: look at pages, search, download files, read them. READ-ONLY: it never submits, orders, pays or changes anything, and it stops and asks a person for anything else. If the site needs a sign-in the person is shown a small form in the chat to type it (you never see it). Give the address and the goal in plain words. Costs money and takes about a minute: use it when the answer is not in the business memory.',
+    parameters: { type: 'object', properties: { url: { type: 'string' }, goal: { type: 'string' } }, required: ['url', 'goal'] },
+  },
+  async run(args, c) {
+    if (!c.deps.portals) throw new Error('Portals are not connected in this setup.');
+    const r = await c.deps.portals.runSite(c.a, { url: str(args.url, 300), goal: str(args.goal, 1500), threadId: c.task.thread_id, taskId: c.task.id, requestedBy: `agent:${c.task.agent}` });
     for (const e of r.refs) c.seen.add(e.ref);
     return r.text.slice(0, MAX_TEXT);
   },
@@ -159,9 +175,9 @@ const BASE = (agent: Agent, focus: string) => `You are the ${AGENT_NAME[agent]} 
   + 'If you are stuck or the job is unclear, call ask_person with one clear question instead of guessing. Do not repeat a tool call that failed twice. ' + HONEST;
 export const SPECS: Record<Agent, Spec> = {
   research: { system: BASE('research', 'Look into the topic in the business memory and on the public web pages you are allowed to read, and report what the sources say.'), tools: [searchMemory, readDocument, readWebPage], maxTurns: 10, evidence: true },
-  builder: { system: BASE('builder', 'You lead bigger jobs: split the job into self-contained pieces, hand each to the right helper with delegate (several at once run side by side), then combine their reports and keep their sources.'), tools: [searchMemory, readDocument, listPrices, listPortals, usePortal, delegate], maxTurns: 8, evidence: true },
-  sales: { system: BASE('sales', 'Work on enquiries, quotes and client matters from what is on record.'), tools: [searchMemory, readDocument, listPrices, listPortals, usePortal], maxTurns: 6, evidence: true },
-  admin: { system: BASE('admin', 'Work on documents, deadlines, filing and how things work here, and think through prices, margins and options from what is on record.'), tools: [searchMemory, readDocument, listPrices, listPortals, usePortal], maxTurns: 6, evidence: true },
+  builder: { system: BASE('builder', 'You lead bigger jobs: split the job into self-contained pieces, hand each to the right helper with delegate (several at once run side by side), then combine their reports and keep their sources.'), tools: [searchMemory, readDocument, listPrices, listPortals, usePortal, useSite, delegate], maxTurns: 8, evidence: true },
+  sales: { system: BASE('sales', 'Work on enquiries, quotes and client matters from what is on record.'), tools: [searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
+  admin: { system: BASE('admin', 'Work on documents, deadlines, filing and how things work here, and think through prices, margins and options from what is on record.'), tools: [searchMemory, readDocument, listPrices, listPortals, usePortal, useSite], maxTurns: 6, evidence: true },
   secretary: { system: BASE('secretary', 'Work on meetings and time: what was decided or promised in a meeting document, when people are free, what is on, what follows from a meeting. You only propose times and write text; you never book or send.'), tools: [searchMemory, readDocument, findFreeSlots], maxTurns: 6, evidence: true },
   marketing: { system: BASE('marketing', 'Work on briefs and content from what is on record.'), tools: [searchMemory], maxTurns: 6, evidence: false },
 };

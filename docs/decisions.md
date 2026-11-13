@@ -350,3 +350,6 @@
 - Portals: a recipe is stored by what was clicked (role, words, nth), never by position, and used only after an admin approves it; two failures in a row mark it broken. Why: sites change and a wrong replay must not run quietly.
 - Portals: a one-time code is held in server memory only, never stored or audited, typed by the platform. Why: the model and the records must never hold it.
 - `e2b` and `playwright-core` are normal dependencies now (the product starts machines). The machine-agent code stays under `evals/portal/` for now, imported by `portals/`.
+- Forms: any question a helper has for a person is a typed spec drawn as a card in the CHAT only (founder, 13 Nov 2026); what is typed is never stored; a job without a chat cannot ask.
+- Portals: any member may add a portal or approve a recipe; admins keep the on/off switch and retiring. Founder's answer, 13 Nov 2026.
+- Recipe parameters: dates only, in the site's own format; ranges understood in words. Other values (names, numbers) are replayed as recorded.

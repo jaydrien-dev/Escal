@@ -44,10 +44,3 @@ export function portalsPage(c: Ctx, v: PortalsView, flash?: { ok?: string; error
     + `<ul class="list">${portals || `<li class="muted">${L('portals.none')}</li>`}</ul><p class="muted">${L('portals.recipeNote')}</p>${v.on ? add : ''}`
     + (runs ? `<h2>${L('portals.runs')}</h2><ul class="list">${runs}</ul>` : '') + `<p><a href="/settings">${L('audit.back')}</a></p>`, 'settings');
 }
-
-/** The Inbox box for a waiting job: the question and a place to type the code. */
-export function portalRequestsHtml(c: Ctx, open: { id: string; question: string }[]): string {
-  return open.map((r) => `<article class="card"><header><span>${esc(t(c.lang, 'portals.code.title'))}</span></header><p class="summary">${esc(r.question)}</p><p class="muted">${esc(t(c.lang, 'portals.code.hint'))}</p>`
-    + `<form method="post" action="/inbox/portal/${esc(r.id)}/code" autocomplete="off"><input name="code" required maxlength="16" inputmode="text" autocomplete="one-time-code"> <button class="primary">${esc(t(c.lang, 'portals.code.give'))}</button></form>`
-    + `<form method="post" action="/inbox/portal/${esc(r.id)}/no"><button>${esc(t(c.lang, 'portals.code.no'))}</button></form></article>`).join('');
-}

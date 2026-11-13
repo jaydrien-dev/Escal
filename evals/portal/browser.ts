@@ -13,11 +13,11 @@ export const findBrowser = (): string | null => process.env.BROWSER_PATH && exis
 /** A POST whose name only reads or produces a file may pass (read-style); every other POST is a write and is stopped. The verb must stand alone (IsPaid yes, Issue no). */
 export const READ_POST = /^(Get|List|Search|Find|Query|Check|Should|Has|Is|Count|Load|Export|Download|Print|View|Show|Fetch|Read)([A-Z0-9_-]|$)|^(export|download|print|view|search|list|filter|fetch)([_-]|$)/;
 
-export interface Elem { ref: number; role: string; name: string; value?: string; options?: string[]; href?: string; checked?: boolean }
+export interface Elem { ref: number; role: string; name: string; value?: string; options?: string[]; href?: string; checked?: boolean; secret?: boolean }
 export interface Snap { url: string; title: string; text: string; elements: Elem[] }
 export type Action = { action: 'click'; ref: number } | { action: 'type'; ref: number; text: string } | { action: 'select'; ref: number; text: string } | { action: 'goto'; text: string } | { action: 'login' }
   | { action: 'scroll' } | { action: 'wait'; text?: string } | { action: 'back' } | { action: 'reload' } | { action: 'hover'; ref: number } | { action: 'press'; text: string } | { action: 'find'; text: string };
-export interface Creds { username: string; password: string }
+export interface Creds { username: string; password: string; fields?: { label: string; value: string }[] } // fields: a sign-in with more than two boxes (a company code, a drop-down)
 
 // For a real site: which paths take the login form (the only POST ever allowed), other hosts the login may pass through (single sign-on), and a pause after every action so a person's site is not hammered.
 export interface SessionOptions { loginPaths?: string[]; extraOrigins?: string[]; slowMs?: number; readPost?: RegExp /* the last part of an address that marks a POST as a READ (some sites fetch data with POST), for example /^Get/ */ }
@@ -154,8 +154,15 @@ export class Session {
           await pw.first().waitFor({ timeout: 10_000 }).catch(() => undefined); await settle();
           if (!(await pw.count())) return 'Error: there is no password box on this page (the email step did not lead to one).';
         }
-        if ((await userBox.count()) && (await userBox.isVisible()) && !(await userBox.inputValue())) await userBox.fill(this.creds.username);
-        await pw.first().fill(this.creds.password);
+        if (this.creds.fields?.length) {
+          // A sign-in with more than two boxes: each is found by its words (label, placeholder or name) and filled by the platform.
+          for (const f of this.creds.fields) {
+            const box = p.getByLabel(f.label, { exact: true }).or(p.getByPlaceholder(f.label, { exact: true })).or(p.locator(`input[name="${f.label.replace(/"/g, '')}"], select[name="${f.label.replace(/"/g, '')}"]`)).first();
+            if (!(await box.count())) continue;
+            if ((await box.evaluate((e) => e.tagName)) === 'SELECT') await box.selectOption({ label: f.value }).catch(() => undefined); else await box.fill(f.value);
+          }
+        } else if ((await userBox.count()) && (await userBox.isVisible()) && !(await userBox.inputValue())) await userBox.fill(this.creds.username);
+        if (this.creds.password) await pw.first().fill(this.creds.password);
         const here = new URL(p.url()).pathname;
         const named = p.getByRole('button', { name: /log ?in|sign ?in|continue|masuk/i });
         await ((await named.count()) ? named : p.locator('button[type=submit], input[type=submit], button:not([type])')).first().click(); // the button that says it logs in, else the first submit
@@ -214,13 +221,13 @@ function readPage(start: number) {
   // Long pages: the start and the end are shown; the middle can be searched with the find action.
   const cut = (t: string) => (t.length <= 3500 ? t : `${t.slice(0, 2400)}\n[... ${t.length - 3100} characters not shown: use the find action with a word to look inside ...]\n${t.slice(-700)}`);
   deep(document, '[data-ref]').forEach((e) => e.removeAttribute('data-ref'));
-  const out: { ref: number; role: string; name: string; value?: string; options?: string[]; href?: string; checked?: boolean }[] = [];
+  const out: { ref: number; role: string; name: string; value?: string; options?: string[]; href?: string; checked?: boolean; secret?: boolean }[] = [];
   for (const e of deep(document, 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=tab],[role=menuitem],[role=link]')) {
     if (!seen(e) || out.length >= 150) continue;
     e.setAttribute('data-ref', String(++n));
     const tag = e.tagName.toLowerCase(), type = (e as HTMLInputElement).type;
     const role = tag === 'a' ? 'link' : tag === 'select' ? 'select' : type === 'checkbox' || type === 'radio' ? 'checkbox' : tag === 'textarea' || (tag === 'input' && !['submit', 'button', 'checkbox', 'radio'].includes(type)) ? 'textbox' : tag === 'summary' ? 'disclosure' : 'button';
-    out.push({ ref: n, role, name: nameOf(e), ...(role === 'textbox' || role === 'select' ? { value: type === 'password' ? ((e as HTMLInputElement).value ? '(hidden)' : '') : (e as HTMLInputElement).value } : {}), ...(role === 'checkbox' ? { checked: (e as HTMLInputElement).checked } : {}), ...(role === 'select' ? { options: Array.from((e as HTMLSelectElement).options).map((o) => o.text) } : {}), ...(tag === 'a' ? { href: e.getAttribute('href') ?? '' } : {}) });
+    out.push({ ref: n, role, name: nameOf(e), ...(role === 'textbox' || role === 'select' ? { value: type === 'password' ? ((e as HTMLInputElement).value ? '(hidden)' : '') : (e as HTMLInputElement).value } : {}), ...(role === 'checkbox' ? { checked: (e as HTMLInputElement).checked } : {}), ...(type === 'password' ? { secret: true } : {}), ...(role === 'select' ? { options: Array.from((e as HTMLSelectElement).options).map((o) => o.text) } : {}), ...(tag === 'a' ? { href: e.getAttribute('href') ?? '' } : {}) });
   }
   // Sites that build menus from plain elements: anything that shows a pointer cursor, has some words, and is not part of something already listed, is clickable too.
   if (out.length < 150) {

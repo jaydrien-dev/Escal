@@ -39,6 +39,7 @@ import { isAgentWorkflow } from '../workflows/design.ts';
 import { activity, activityPage } from './activity.ts';
 import { moneyPage, moneyView } from './money.ts';
 import { portalsPage, portalsView } from './portals.ts';
+import { answerForm, declineForm, openForms } from '../chat/forms.ts';
 import { addPortal, decideRecipe, setPortalStatus, setPortalsOn } from '../portals/portals.ts';
 import { addGoal, goalLabel, goalStatuses, removeGoal } from '../chat/goals.ts';
 import { importPasted } from '../ingestion/csvimport.ts';
@@ -215,7 +216,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|upload|stage|undo|share|unshare|promote|job|note|pay|paycheck|do|doall|no|client|email|prepare))?$`));
   const jobDone = p.match(new RegExp(`^/chat/t/(${UUID})/job/(${UUID})/done$`));
   const page = async (tab: 'chat' | 'business' | 'memory' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
-    status, html: tab === 'memory' ? memoryPage(c, await memoryView(a, url), n) : tab === 'chat' ? chatPage(c, { ...(await chatView(a, thr?.[1] ?? null, p === '/chat/all', thr?.[2] === 'client')), prefill: url.searchParams.get('say')?.slice(0, 300) }, n) : tab === 'business' ? businessPage(c, await businessView(a, c), await operationsView(a), n) : settingsPage(c, await settingsView(a), n),
+    status, html: tab === 'memory' ? memoryPage(c, await memoryView(a, url), n) : tab === 'chat' ? chatPage(c, { ...(await chatView(a, thr?.[1] ?? null, p === '/chat/all', thr?.[2] === 'client')), forms: thr ? await openForms(a, thr[1]) : [], prefill: url.searchParams.get('say')?.slice(0, 300) }, n) : tab === 'business' ? businessPage(c, await businessView(a, c), await operationsView(a), n) : settingsPage(c, await settingsView(a), n),
   });
   const tab = p.slice(1) as 'chat' | 'business' | 'memory' | 'settings';
   if (!r.post && p === '/operations') return { to: '/business' }; // Operations became part of Business
@@ -260,6 +261,12 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const home = homeKey === 'operations' ? 'business' : homeKey;
   try {
     if (thr && thr[2] && thr[2] !== 'share' && thr[2] !== 'unshare') { const cid = (await a.dal.find<{ client_id: string | null }>('chat_threads', { id: thr[1] }))[0]?.client_id; if (cid) await pickUp(a, cid); } // working on a client makes it yours too
+    const fm = p.match(new RegExp(`^/chat/t/(${UUID})/form/(${UUID})/(done|no)$`));
+    if (fm) {
+      if (fm[3] === 'no') await declineForm(a, fm[2]);
+      else { const f = await r.form(); await answerForm(a, fm[2], Object.fromEntries([...f.entries()].filter(([k]) => k.startsWith('f_')).map(([k, v]) => [k.slice(2), String(v)])), f.get('remember') === '1'); }
+      return { to: `/chat/t/${fm[1]}` };
+    }
     if (jobDone) { await finishJob(a, jobDone[1], jobDone[2]); return { to: `/chat/t/${jobDone[1]}` }; }
     if (thr?.[2] === 'do' || thr?.[2] === 'no') {
       const f2 = await r.form(), approval = f2.get('approval') ?? '';

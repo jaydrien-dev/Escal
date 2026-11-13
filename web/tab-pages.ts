@@ -1,6 +1,8 @@
 import { ALWAYS, SWITCHABLE } from '../memory/privacy.ts';
 import { icon } from './icons.ts';
 import { COMPOSER_SCRIPT } from './composer.ts';
+import type { FormRequest } from '../chat/forms.ts';
+import { formCards } from './formcard.ts';
 import { PUSH_SCRIPT } from './live.ts';
 import { operationsBody, type OpsView } from './operations.ts';
 import { t } from './i18n.ts';
@@ -17,7 +19,7 @@ const field = (c: Ctx, key: string, input: string) => `<p><label>${esc(t(c.lang,
 // --- Chat -------------------------------------------------------------------------------------
 
 export interface ChatView {
-  mode: 'home' | 'all' | 'session' | 'client'; hasMore: boolean; voice: boolean; prefill?: string;
+  mode: 'home' | 'all' | 'session' | 'client'; hasMore: boolean; voice: boolean; prefill?: string; forms?: FormRequest[];
   sessions: { id: string; title: string; last: Date | string; agents: string[]; client?: { id: string; stage: string; by?: string | null; mine?: boolean } }[];
   messages: { role: 'user' | 'agent'; content: string; label: string | null; agent: string | null; by?: string | null; waiting?: string | null; editText?: string | null; bulk?: boolean }[];
   current: { id: string | null; title: string | null; context?: { percent: number; used: number; limit: number }; client?: { by: string | null; email: string | null; stage: string; stages: string[]; undo?: string | null; people: { id: string; name: string }[]; jobs: { id: string; title: string; status: 'open' | 'done' }[]; requests: { id: string; reference: string; title: string; stage: string; status: string }[]; notes: { id: string; text: string }[]; access: { id: string; name: string }[]; payments: { id: string; amount: string | number | null; currency: string | null; note: string | null; status: string }[]; admin: boolean } };
@@ -86,7 +88,7 @@ export function chatPage(c: Ctx, v: ChatView, n?: Notice): string {
     + `<p id="voice-status" class="muted voice-status" role="status" aria-live="polite"></p></form><script>${COMPOSER_SCRIPT}</script><script>${PUSH_SCRIPT}</script>`;
   return page(c, title, `<div class="chat-shell">${side}<section class="chat-main"><header class="chat-head"><a class="chat-back" href="/chat/all">${esc(t(c.lang, 'chat.chats'))}</a><h1>${esc(v.current.title ?? '')}${v.current.client ? ` <span class="stage">${esc(v.current.client.stage)}</span>` : ''}</h1>${v.current.client ? `<a class="btn" href="${base}/client">${esc(t(c.lang, 'client.details'))}</a>` : ''}</header>${v.current.context ? `<form method="post" action="${base}/send" class="inline ctx" data-live-zone="ctx" data-live-topics="chat"><span class="muted" role="status">${esc(t(c.lang, 'ctx.used', { pct: String(v.current.context.percent), used: String(v.current.context.used), limit: String(v.current.context.limit) }))}</span> <input type="hidden" name="text" value="/compact"><button>${esc(t(c.lang, 'ctx.compact'))}</button></form>` : ''}`
     + `<div class="chat-scroll" tabindex="0" aria-label="${esc(t(c.lang, 'chat.history'))}"><div class="chat-inner" data-live-zone="chat">${banner(n)}`
-    + (v.messages.length ? `<ol class="bubbles">${v.messages.map(bubble).join('')}</ol>` : `<p class="muted">${esc(t(c.lang, 'chat.empty'))}</p>`) + `${suggest}</div></div>${composer}</section></div>`, 'chat');
+    + (v.messages.length ? `<ol class="bubbles">${v.messages.map(bubble).join('')}</ol>` : `<p class="muted">${esc(t(c.lang, 'chat.empty'))}</p>`) + `${suggest}</div><div class="formzone" data-live-zone="forms" data-live-topics="chat">${formCards(c, v.forms ?? [])}</div></div>${composer}</section></div>`, 'chat');
 }
 
 // For a client's chat: the stage, one tap to move it, small jobs, notes only this session reads, and for an

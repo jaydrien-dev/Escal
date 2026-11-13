@@ -27,7 +27,6 @@ import { proposeLessonsOften } from '../agents/lessons.ts';
 import { proposePricesOften } from '../extraction/priceproposal.ts';
 import { readPage } from '../integrations/webpage.ts';
 import { e2bMachine } from '../portals/e2b.ts';
-import { answerRequest, openRequests } from '../portals/handover.ts';
 import { portalService } from '../portals/service.ts';
 import { defaultJev } from '../decisions/jev.ts';
 import type { ChatDeps } from '../chat/chat.ts';
@@ -115,7 +114,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
   }
 
   const extras = async (a: Actor) => {
-    const x = { portalRequests: (await openRequests(a)).map((q) => ({ id: q.id, question: q.question })), memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), handled: await handledSince(a.dal, new Date(Date.now() - 86_400_000)), plan: await planItems(a, (await inbox(a)).map((x) => x.ap)), found: a.role === 'admin' ? await foundSoFar(a.dal) : null, goals: a.role === 'admin' ? await (async () => { const g = await goalStatuses(a); return { ok: g.filter((x) => x.ok).length, total: g.length }; })() : null, tasks: await taskInbox(a), alerts: (await alertsFor(a)).map((x) => ({ id: x.id, agent: x.agent, summary: x.summary, reason: x.reason, link: x.link, draft: x.draft, lane: x.lane, urgent: x.urgent })), admin: a.role === 'admin' };
+    const x = { memory: await memoryInbox(a), offer: await openOffer(a), work: await workInbox(a), handled: await handledSince(a.dal, new Date(Date.now() - 86_400_000)), plan: await planItems(a, (await inbox(a)).map((x) => x.ap)), found: a.role === 'admin' ? await foundSoFar(a.dal) : null, goals: a.role === 'admin' ? await (async () => { const g = await goalStatuses(a); return { ok: g.filter((x) => x.ok).length, total: g.length }; })() : null, tasks: await taskInbox(a), alerts: (await alertsFor(a)).map((x) => ({ id: x.id, agent: x.agent, summary: x.summary, reason: x.reason, link: x.link, draft: x.draft, lane: x.lane, urgent: x.urgent })), admin: a.role === 'admin' };
     // The closing lines and the next getting-started step are only worked out when they can show (an empty Inbox, an admin who is not set up yet).
     const ov = await ownerView(a);
     const bv = await briefView(a);
@@ -303,15 +302,6 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
           return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
         }
         return redirect(res, '/inbox?ok=inbox.task.closed');
-      }
-      const pq = url.pathname.match(new RegExp(`^/inbox/portal/(${UUID})/(code|no)$`));
-      if (pq && post) {
-        try { await answerRequest(a, pq[1], pq[2] === 'no' ? null : ((await form(req)).get('code') ?? '')); }
-        catch (e) {
-          if (!(e instanceof AccountError)) throw e;
-          return send(res, 400, inboxPage(c, await inbox(a), { error: e.message }, await extras(a)));
-        }
-        return redirect(res, '/inbox?ok=inbox.mem.done');
       }
       const work = url.pathname.match(new RegExp(`^/inbox/work/(${UUID})/([\\w-]+)$`));
       if (work && post) {

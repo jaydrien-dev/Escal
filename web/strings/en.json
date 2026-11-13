@@ -857,9 +857,8 @@
   "portals.how.recipe": "recipe",
   "portals.how.model": "AI",
   "portals.how.model_after_recipe": "AI (recipe failed)",
-  "portals.code.title": "A helper needs a code",
-  "portals.code.hint": "Type the code the site sent. It goes straight to the waiting job and is not stored.",
-  "portals.code.give": "Send the code",
-  "portals.code.no": "Not now",
-  "portals.code.thanks": "Thanks, the code was passed on."
+  "forms.done": "Done",
+  "forms.notNow": "Not now",
+  "forms.yes": "Yes",
+  "forms.no": "No"
 }

@@ -19,3 +19,18 @@
 2. Should a recipe be allowed to run on a schedule (for example every Monday) with no helper asking? Not built; it would be a standing order (future ideas).
 3. The code request waits 10 minutes in the server's memory, so a restart loses it. Is that acceptable for now?
 4. Recipes keep typed text exactly (a search word, a date). Dates that should move ("last week") need a parameter; not built.
+
+
+## Round 2 (13 Nov 2026): any site from a chat, sign-in by form, parameters
+
+**Founder's answers.** Any member may add a portal and approve its recipes (pause/resume too; retiring and the on/off switch stay with admins). Scheduled recipes: future idea. A question that waits in memory is fine for now but must survive a restart at launch: `docs/before-launch.md` #1. Date parameters: built.
+
+**Any website, typed in a chat.** `use_site {url, goal}` (Builder, Sales, Admin). The site becomes a portal named after its host (no login yet); a read-only job runs. If the site asks for a sign-in the agent uses `need_login` on the page: the platform reads the boxes (labels, which are secret, drop-downs), puts a **form card** in the chat, types what the person enters itself, and blanks it out of everything the model is shown. If they ticked "remember" and the site accepted it (the sign-in boxes disappeared), the details are saved sealed on the portal and used next time; recipes that sign in are only used when a login is stored. Sign-ins with extra boxes (a company code, a drop-down) are supported by label.
+
+**The form card** (`chat/forms.ts`, `web/formcard.ts`). One mechanism for any question a helper has: sign-in, one-time code, dates, a choice. A compact card over the bottom of the chat (not the whole page), body scrolls, "remember" bottom-left, "Done" bottom-right, "Not now" at the top. **Chat only, never the Inbox** (founder). A job with no chat cannot ask and says so. Nothing typed is ever stored (database, audit, messages); secret fields are never prefilled. The old code-only Inbox box is gone: a code is a form with one field. Proposals for more card shapes: `docs/ui-patterns.md`.
+
+**Recipe parameters.** Dates typed in a run become placeholders (`{date1}`, in the format the site wants). A later run passes `{"range":"last week"}` (also today, yesterday, this/last week, this/last month, last 7/30 days) or dates in any common format; anything missing is asked in the chat as date pickers.
+
+**Tested:** 10 tests in `tests/portals.test.ts`, including a full sign-in by form on a local browser (the password never in any prompt, audit entry or form record; saved sealed; used silently the second time), the form checks and expiry, the card's layout, and all the date words. `team`, `flags`, `migrations`, `tenancy`, `web`, `web12`, `live`, `release`, `capabilities`, `portal` suites pass. Lint clean.
+
+**Not tested:** the card in a real browser (no screenshot taken; type-checked and string-tested), a helper starting `use_site` from a live chat (needs model credit), a real E2B run from the platform, the live-update of the card while someone is typing in it.

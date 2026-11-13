@@ -460,7 +460,7 @@ CREATE TABLE IF NOT EXISTS portals (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 GRANT SELECT, INSERT ON portals TO escal_app;
-GRANT UPDATE (status, extra_origins) ON portals TO escal_app;
+GRANT UPDATE (status, extra_origins, username) ON portals TO escal_app;
 -- One job on a portal: what was asked, how it was done (a recorded recipe replayed, or the model driving), what it found and which documents it stored.
 CREATE TABLE IF NOT EXISTS portal_runs (
   id uuid PRIMARY KEY,
@@ -518,6 +518,29 @@ CREATE TABLE IF NOT EXISTS portal_requests (
 );
 GRANT SELECT, INSERT ON portal_requests TO escal_app;
 GRANT UPDATE (status, answered_by, answered_at) ON portal_requests TO escal_app;
+`,
+  },
+  {
+    name: 'forms and recipe parameters, 13 Nov 2026',
+    sql: `
+-- A question a helper puts to a person as a small form (founder, 13 Nov 2026): a sign-in, a one-time code, a date, a choice. The spec says what to ask; what the person
+-- types is NEVER stored here (it goes to the waiting job in memory), only who answered and when. Secret fields are never prefilled.
+CREATE TABLE IF NOT EXISTS form_requests (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  run_id uuid,
+  thread_id uuid,
+  title text NOT NULL,
+  spec jsonb NOT NULL,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'declined', 'expired')),
+  answered_by uuid,
+  answered_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON form_requests TO escal_app;
+GRANT UPDATE (status, answered_by, answered_at) ON form_requests TO escal_app;
+ALTER TABLE portal_recipes ADD COLUMN IF NOT EXISTS params jsonb NOT NULL DEFAULT '[]';
+GRANT UPDATE (username) ON portals TO escal_app;
 `,
   },
 ];

@@ -857,9 +857,8 @@
   "portals.how.recipe": "TODO-TRANSLATE: recipe",
   "portals.how.model": "TODO-TRANSLATE: AI",
   "portals.how.model_after_recipe": "TODO-TRANSLATE: AI (recipe failed)",
-  "portals.code.title": "TODO-TRANSLATE: A helper needs a code",
-  "portals.code.hint": "TODO-TRANSLATE: Type the code the site sent. It goes straight to the waiting job and is not stored.",
-  "portals.code.give": "TODO-TRANSLATE: Send the code",
-  "portals.code.no": "TODO-TRANSLATE: Not now",
-  "portals.code.thanks": "TODO-TRANSLATE: Thanks, the code was passed on."
+  "forms.done": "TODO-TRANSLATE: Done",
+  "forms.notNow": "TODO-TRANSLATE: Not now",
+  "forms.yes": "TODO-TRANSLATE: Yes",
+  "forms.no": "TODO-TRANSLATE: No"
 }

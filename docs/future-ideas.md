@@ -98,3 +98,10 @@ An admin lets the platform approve a defined kind of preview by itself, for one 
 - Stops at once while everything is paused, when the order expires or runs out, or when anything about the preview is unusual (an ended price, a margin under the limit, a total over it).
 - Explicit warnings, and a tick box, before an admin can create one. Sending under a standing order would need its own second switch, off by default, with its own warning.
 - Needs the founder to confirm the exception to "nothing is sent without someone pressing Do it" in `CLAUDE.md` before it is built.
+
+## Machines and portals (13 Nov 2026)
+| Idea | Why it is lazy | Builds on | Blockers |
+|---|---|---|---|
+| Recorded recipes on a schedule: "every Monday, fetch last week's statements from this site", with the result waiting in the chat | Nobody remembers to log in and download | Portals, recipes with date parameters, standing orders | Founder: not now; needs the form-request persistence in docs/before-launch.md first |
+| Take-over view: a live window onto a helper's browser so a person can solve a CAPTCHA or approve a page, then hand back | Turns "cannot do" into one tap | Machine agent | Privacy of what the window shows; cost |
+| Dynamic cards for more situations (choice chips, job strip, file card, compare card, drop card, snooze chips) | A tailored screen for each situation without building a screen each time | Form card | See docs/ui-patterns.md |

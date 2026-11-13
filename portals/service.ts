@@ -1,5 +1,5 @@
 import type { PortalService } from '../agents/team.ts';
-import { listPortals, listRecipes } from './portals.ts';
+import { ensureSitePortal, getPortal, listPortals, listRecipes } from './portals.ts';
 import { runPortal, type PortalDeps } from './runner.ts';
 
 // What a helper sees of portals: a list, and one tool that runs a job and reports in words, with a [ref] for the run and for every document it stored (so the helper can cite
@@ -10,8 +10,13 @@ export function portalService(d: PortalDeps): PortalService {
       const recipes = await listRecipes(a);
       return (await listPortals(a)).filter((p) => p.status === 'approved').map((p) => ({ name: p.name, url: new URL(p.url).origin, recipes: recipes.filter((r) => r.portal_id === p.id && r.status === 'approved').map((r) => r.name) }));
     },
+    async runSite(a, req) {
+      const portal = await ensureSitePortal(a, req.url);
+      return this.run(a, { portal: portal.id, goal: req.goal, threadId: req.threadId, taskId: req.taskId, requestedBy: req.requestedBy });
+    },
     async run(a, req) {
       const r = await runPortal(a, d, req);
+      req = { ...req, portal: (await getPortal(a, req.portal)).name }; // words, not an id, in what the helper reads
       const refs = [{ ref: `portal_run:${r.runId}`, note: `job on portal "${req.portal}"` }, ...r.files.map((f) => ({ ref: `source_document:${f.id}`, note: `${f.name}, downloaded from "${req.portal}"` }))];
       const head = r.status === 'done' ? `The job on "${req.portal}" is done (${r.how === 'recipe' ? 'a recorded recipe ran, no model needed' : 'the model drove the browser'}). [portal_run:${r.runId}]`
         : r.status === 'needs_person' ? `The job on "${req.portal}" stopped because a person is needed. [portal_run:${r.runId}]`
