@@ -1,6 +1,6 @@
 import { findSlots, localDay, localTime } from './secretary.ts';
 import { compactJob, jobTokens } from './context.ts';
-import { AUTOCOMPACT_AT, CONTEXT_WINDOW_TOKENS, MAX_FAILURE_STREAK, STALE_JOB_MINUTES, STOP_AFTER_FAILURES } from '../config/asks.ts';
+import { AUTOCOMPACT_AT, CONTEXT_WINDOW_TOKENS, DEFAULT_WORKERS, MAX_FAILURE_STREAK, MAX_PARALLEL_JOBS, MAX_WORKERS, STALE_JOB_MINUTES, STOP_AFTER_FAILURES } from '../config/asks.ts';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -53,7 +53,7 @@ interface Tool { spec: ToolSpec; run(args: Record<string, unknown>, c: Ctx): Pro
 export const NO_SOURCES = 'No source was cited, so nothing in this is backed by a record. Treat it as a lead to check, not a finding.';
 const MAX_TEXT = 6000; // of one tool result
 const MAX_CHILDREN = 4;
-const MAX_PARALLEL = 4; // helpers started from the queue at once, per server
+const MAX_PARALLEL = MAX_PARALLEL_JOBS; // jobs running at once across all helpers, per server
 
 const str = (v: unknown, max = 500) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -215,7 +215,8 @@ const delegate: Tool = {
     if (c.depth >= 1) throw new Error('Only the Builder hands work over, and not from inside a handed-over job.');
     if (!AGENTS.includes(agent) || agent === 'builder') throw new Error('Choose one of the other helpers.');
     if ((await c.a.dal.find('agent_tasks', { parent_id: c.task.id })).length >= MAX_CHILDREN) throw new Error(`At most ${MAX_CHILDREN} jobs can be handed over from one job.`);
-    const id = await startTask(c.a, agent, str(args.goal, 2000), { context: str(args.context, 3000), parentId: c.task.id });
+    const id = await startTask(c.a, agent, str(args.goal, 2000), { context: str(args.context, 3000), parentId: c.task.id, priority: ((c.task as { priority?: number }).priority ?? 2) as 1 | 2 | 3 });
+    await claimWorker(c.a.dal, agent, id); // a numbered worker if one is free; otherwise it still runs, unnumbered, because its parent is waiting for it
     const t = await runTask(c.a, c.deps, id, c.depth + 1);
     for (const e of t.result?.evidence ?? []) c.seen.add(e.ref); // what the other helper read, recorded by the platform, may be cited
     return `The ${AGENT_NAME[agent]} ${t.status === 'done' ? 'reported' : `did not finish (${t.status})`}: ${t.result?.summary ?? '(nothing)'}\nSources: ${(t.result?.evidence ?? []).map((e) => `[${e.ref}] ${e.note}`).join('; ') || 'none'}`;
@@ -250,16 +251,17 @@ export const SPECS: Record<Agent, Spec> = {
 };
 
 // --- A task: queued, run, recorded ------------------------------------------------------------------------------------------------------------
-export async function startTask(a: Actor, agent: Agent, goal: string, o: { context?: string; parentId?: string; nodeId?: string; threadId?: string } = {}): Promise<string> {
+export async function startTask(a: Actor, agent: Agent, goal: string, o: { context?: string; parentId?: string; nodeId?: string; threadId?: string; priority?: 1 | 2 | 3 } = {}): Promise<string> {
   if (!AGENTS.includes(agent)) throw new AccountError('unknown helper');
   if (!goal.trim() || goal.length > 2000) throw new AccountError('Say what the job is, in a few sentences.');
   const id = randomUUID();
-  await a.dal.insert('agent_tasks', { id, agent, goal: goal.trim(), parent_id: o.parentId ?? null, context: o.context || null, node_id: o.nodeId ?? null, thread_id: o.threadId ?? null, created_by: a.profileId });
+  await a.dal.insert('agent_tasks', { id, agent, goal: goal.trim(), parent_id: o.parentId ?? null, context: o.context || null, node_id: o.nodeId ?? null, thread_id: o.threadId ?? null, priority: o.priority ?? 2, created_by: a.profileId });
   await appendAudit(a.dal, { actor: a.profileId, action: 'agent_task.created', entity: `agent_task:${id}`, after: { agent, parent: o.parentId ?? null } });
   return id;
 }
 
 export async function runTask(a: Actor, deps: TeamDeps, id: string, depth = 0): Promise<TaskRow> {
+  starting.delete(id);
   const [t0] = await a.dal.find<TaskRow>('agent_tasks', { id });
   if (!t0 || t0.status !== 'queued') throw new AccountError('no waiting job with that id');
   const task = t0, spec = SPECS[task.agent as Agent], seen = new Set<string>();
@@ -278,7 +280,7 @@ export async function runTask(a: Actor, deps: TeamDeps, id: string, depth = 0): 
   const why = (m: string) => ({ summary: m, evidence: [] as { ref: string; note: string }[] });
   try { await gate(a, task.agent as Agent); } catch (e) { return end('failed', why(e instanceof Error ? e.message : 'This helper is not available.')); }
   if (!(await mayRunAutomatically(a.dal))) return end('stopped', why('The daily limit on automatic work was reached, so this did not run. An admin can raise it in Settings.'));
-  await a.dal.update('agent_tasks', { status: 'running' }, { id });
+  await a.dal.update('agent_tasks', { status: 'running', started_at: new Date().toISOString() }, { id });
   const system = `${spec.system}\n${await brief(a, task.thread_id)}${await lessonsBlock(a.dal, task.agent)}`;
   const ctx: Ctx = { a, deps, task, depth, seen };
   const tools = [...spec.tools, { spec: PLAN, run: async () => '' } as Tool, { spec: ASK, run: async () => '' } as Tool, { spec: REPORT, run: async () => '' } as Tool];
@@ -403,7 +405,29 @@ async function postResult(dal: TenantDal, t: { id: string; agent: string; thread
 // Starts a job for a helper from a chat and returns at once; the result is posted to that chat when the job ends.
 export async function startFromChat(a: Actor, deps: TeamDeps, agent: Agent, goal: string, threadId: string, context?: string): Promise<void> {
   const id = await startTask(a, agent, goal, { context, threadId });
+  if (await claimWorker(a.dal, agent, id) === null) return; // every worker of this helper is busy: the job waits in its list and is picked up in turn
   void inSlot(async () => { const done = await runTask(a, deps, id); await postResult(a.dal, { id, agent, thread_id: threadId }, done); }).catch(() => undefined);
+}
+
+// --- Numbered workers (founder, 14 Nov 2026) ---------------------------------------------------------------------------------------------------------
+// A helper has 1 to MAX_WORKERS workers (an admin sets how many; DEFAULT_WORKERS otherwise). A worker does one job at a time, so a helper with 3 workers does 3 jobs side by side
+// and a fourth waits in its list. A job is given a worker number when it is picked up; the number stays on the finished job as a record of who did it. Claims are made one at a
+// time per business, so two never take the same number.
+export async function workersOf(dal: TenantDal, agent: Agent): Promise<number> {
+  const set = ((await dal.find<{ settings: { workers?: Record<string, number> } | null }>('organisations'))[0]?.settings?.workers ?? {})[agent];
+  return Number.isInteger(set) && set >= 1 && set <= MAX_WORKERS ? set : DEFAULT_WORKERS;
+}
+const claims = new Map<string, Promise<unknown>>();
+const starting = new Set<string>(); // claimed in this run of the server and about to start: a claim that is not here (a crash, a restart) is released
+export function claimWorker(dal: TenantDal, agent: Agent, taskId: string): Promise<number | null> {
+  const next = (claims.get(dal.tenantId) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    const n = await workersOf(dal, agent);
+    const held = new Set((await dal.find<TaskRow & { worker: number | null }>('agent_tasks', { agent })).filter((t) => t.worker !== null && (t.status === 'queued' || t.status === 'running')).map((t) => t.worker));
+    for (let w = 1; w <= n; w++) if (!held.has(w)) { await dal.update('agent_tasks', { worker: w }, { id: taskId }); starting.add(taskId); return w; }
+    return null;
+  });
+  claims.set(dal.tenantId, next);
+  return next as Promise<number | null>;
 }
 
 // --- Several at once -----------------------------------------------------------------------------------------------------------------------------------
@@ -423,7 +447,12 @@ export async function runQueued(dal: TenantDal, deps: TeamDeps): Promise<number>
   for (const t of await dal.find<TaskRow & { created_at: Date | string }>('agent_tasks', { status: 'running' })) {
     if (Date.now() - new Date(t.created_at).getTime() > STALE_JOB_MINUTES * 60_000) await dal.update('agent_tasks', { status: 'failed', result: { summary: 'The server restarted or stopped while this was running, so there is no result.', evidence: [] }, finished_at: new Date().toISOString() }, { id: t.id, status: 'running' });
   }
-  const queued = (await dal.find<TaskRow>('agent_tasks')).filter((t) => t.status === 'queued' && !t.parent_id);
+  // In the order of the helper's list: most urgent first, then oldest. A job only starts if one of its helper's workers is free; the rest wait for the next pass.
+  const waitingJobs = (await dal.find<TaskRow & { worker: number | null; priority: number; created_at: Date | string }>('agent_tasks')).filter((t) => t.status === 'queued' && !t.parent_id)
+    .sort((x, y) => x.priority - y.priority || +new Date(x.created_at) - +new Date(y.created_at));
+  for (const t of waitingJobs) if (t.worker !== null && !starting.has(t.id)) { await dal.update('agent_tasks', { worker: null }, { id: t.id }); t.worker = null; } // a claim left by a crash or a restart
+  const queued: typeof waitingJobs = [];
+  for (const t of waitingJobs) { if (t.worker !== null) continue; /* claimed by a run that is starting right now */ if (await claimWorker(dal, t.agent as Agent, t.id) !== null) queued.push(t); }
   await Promise.all(queued.map(async (t) => {
     const [m] = await dal.find<{ role: 'admin' | 'employee' }>('memberships', { profile_id: t.created_by });
     const a = { dal, profileId: t.created_by, role: m?.role ?? 'employee', mfaEnabled: false, mfaVerified: false, sessionId: '' } as Actor;

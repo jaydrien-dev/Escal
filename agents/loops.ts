@@ -123,7 +123,7 @@ export async function resolveAlert(a: Actor, id: string, verb: 'done' | 'snooze'
 
 // --- the checker: plain code, no model -------------------------------------------------------------------------------------------------------
 const SOURCES: Record<string, [string, string]> = {
-  counterparty: ['counterparties', 'id'], price: ['prices', 'id'], quote: ['quotes', 'id'], agent_task: ['agent_tasks', 'id'], meeting_action: ['meeting_actions', 'id'], mailbox: ['mailboxes', 'connection_id'], workflow: ['workflows', 'id'], source_document: ['source_documents', 'id'], goal: ['goals', 'id'],
+  counterparty: ['counterparties', 'id'], price: ['prices', 'id'], quote: ['quotes', 'id'], agent_task: ['agent_tasks', 'id'], meeting_action: ['meeting_actions', 'id'], mailbox: ['mailboxes', 'connection_id'], workflow: ['workflows', 'id'], source_document: ['source_documents', 'id'], goal: ['goals', 'id'], filing: ['filing_codes', 'id'],
 };
 async function problem(dal: TenantDal, f: Finding): Promise<string | null> {
   if (!f.key?.trim() || !f.summary?.trim() || !f.reason?.trim() || !f.source?.trim()) return 'a finding needs a key, a summary, a reason and a source';

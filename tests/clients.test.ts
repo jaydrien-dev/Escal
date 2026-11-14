@@ -116,7 +116,7 @@ test('a note is read only in its own session: not in business memory, not in ano
 
 async function priced(admin: Awaited<ReturnType<typeof setup>>['admin'], rows: { item: string; cost: number }[]) {
   const sup = randomUUID();
-  await admin.dal.insert('counterparties', { id: sup, type: 'supplier', name: 'Mill', terms: {} });
+  await admin.dal.insert('counterparties', { id: sup, type: 'supplier', name: 'Supplier Gamma', terms: {} });
   for (const r of rows) await admin.dal.insert('prices', { id: randomUUID(), counterparty_id: sup, item: r.item, value: r.cost, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#1' });
 }
 const quoter: QuoteParser = async (text, items) => {
@@ -129,11 +129,11 @@ const dep = (jev: Jev) => ({ jev, quoter, drafter: undefined as never, writer: u
 
 test('say it, preview it, do it: the employee asks for a quote, sees exactly what it is, and one button approves it and moves the client', async () => {
   const { admin, employee } = await setup();
-  await priced(admin, [{ item: 'cotton', cost: 10 }]);
+  await priced(admin, [{ item: 'item-one', cost: 10 }]);
   const mine = await createClient(employee, 'Mine');
-  await send(employee, dep(jevQuote), 'ok quote him 500 cotton at 12% over cost', mine.threadId);
+  await send(employee, dep(jevQuote), 'ok quote him 500 item-one at 12% over cost', mine.threadId);
   const preview = (await messages(employee, mine.threadId)).at(-1)!;
-  expect(preview.content).toContain('500 × cotton at 11.2 USD per kg');
+  expect(preview.content).toContain('500 × item-one at 11.2 USD per kg');
   expect(preview.content).toContain('Total 5,600 USD');
   expect(preview.content).toContain('not done yet');
   expect(preview.approval_id).toBeTruthy();
@@ -153,36 +153,36 @@ test('say it, preview it, do it: the employee asks for a quote, sees exactly wha
 
 test('the admin can watch over and decide an employee quote; someone who does not handle the client cannot; Not this changes nothing', async () => {
   const { db, admin, employee } = await setup();
-  await priced(admin, [{ item: 'cotton', cost: 10 }]);
+  await priced(admin, [{ item: 'item-one', cost: 10 }]);
   const other = await authenticate(db, (await addMember(db, admin, 'o@x.test', 'employee')).token);
   const mine = await createClient(employee, 'Mine');
-  await send(employee, dep(jevQuote), 'quote him 10 cotton at 20%', mine.threadId);
+  await send(employee, dep(jevQuote), 'quote him 10 item-one at 20%', mine.threadId);
   const id = (await messages(admin, mine.threadId)).at(-1)!.approval_id!; // the admin sees the same chat
   await expect(doIt(other, mine.threadId, id)).rejects.toThrow(/not allowed to decide/);
   await notThis(employee, mine.threadId, id);
   expect((await admin.dal.find<{ status: string }>('quotes'))[0].status).toBe('draft');
   expect((await getClient(admin, mine.clientId)).stage).toBe('Received');
-  await send(employee, dep(jevQuote), 'quote him 10 cotton at 20%', mine.threadId);
+  await send(employee, dep(jevQuote), 'quote him 10 item-one at 20%', mine.threadId);
   await doIt(admin, mine.threadId, (await messages(admin, mine.threadId)).at(-1)!.approval_id!);
   expect((await getClient(admin, mine.clientId)).stage).toBe('Quoted');
 });
 
 test('a quote is never guessed: no price, two prices, no markup, or an unsure Jev each stop with a plain reason and no card', async () => {
   const { admin, employee } = await setup();
-  await priced(admin, [{ item: 'cotton', cost: 10 }, { item: 'silk', cost: 30 }, { item: 'silk', cost: 31 }]);
+  await priced(admin, [{ item: 'item-one', cost: 10 }, { item: 'item-two', cost: 30 }, { item: 'item-two', cost: 31 }]);
   const mine = await createClient(employee, 'Mine');
   const last = async () => (await messages(employee, mine.threadId)).at(-1)!;
-  await send(employee, dep(jevQuote), 'quote him 5 wool at 10%', mine.threadId);
-  expect((await last()).content).toContain('could not tell what to quote'); // wool is not an item on record
-  await send(employee, dep(jevQuote), 'quote him 5 silk at 10%', mine.threadId);
-  expect((await last()).content).toContain('more than one price on record for silk');
-  await send(employee, dep(jevQuote), 'quote him 5 cotton', mine.threadId);
+  await send(employee, dep(jevQuote), 'quote him 5 item-three at 10%', mine.threadId);
+  expect((await last()).content).toContain('could not tell what to quote'); // item-three is not an item on record
+  await send(employee, dep(jevQuote), 'quote him 5 item-two at 10%', mine.threadId);
+  expect((await last()).content).toContain('more than one price on record for item-two');
+  await send(employee, dep(jevQuote), 'quote him 5 item-one', mine.threadId);
   expect((await last()).content).toContain('say the price to quote or how much over cost');
   expect((await last()).approval_id).toBeNull();
   expect(await admin.dal.find('quotes')).toEqual([]);
   expect(await admin.dal.find('approvals')).toEqual([]);
   // Jev down: not guessed as a quote; the message goes the usual way (here: asked to say more)
-  await send(employee, dep(jevDown), 'quote him 5 cotton at 10%', mine.threadId);
+  await send(employee, dep(jevDown), 'quote him 5 item-one at 10%', mine.threadId);
   expect((await last()).content).toContain('not sure');
   expect(await admin.dal.find('quotes')).toEqual([]);
 });
@@ -200,18 +200,18 @@ const jevAction: Jev = allowPrivacy({ threshold: 0.7, client: { async call(state
 
 test('an order confirmation and a payment reminder are written from the approved quote, previewed, and need the button; with no approved quote they say so', async () => {
   const { admin, employee } = await setup();
-  await priced(admin, [{ item: 'cotton', cost: 10 }]);
+  await priced(admin, [{ item: 'item-one', cost: 10 }]);
   const mine = await createClient(employee, 'Mine');
   const last = async () => (await messages(employee, mine.threadId)).at(-1)!;
   await send(employee, dep(jevAction), 'write the confirmation', mine.threadId);
   expect((await last()).content).toContain('no approved quote');
   expect((await last()).approval_id).toBeNull();
 
-  await send(employee, dep(jevAction), 'quote him 100 cotton at 20%', mine.threadId);
+  await send(employee, dep(jevAction), 'quote him 100 item-one at 20%', mine.threadId);
   await doIt(employee, mine.threadId, (await last()).approval_id!);
   await send(employee, dep(jevAction), 'ok write the order confirmation', mine.threadId);
   const conf = await last();
-  expect(conf.content).toContain('100 × cotton at 12 USD per kg');
+  expect(conf.content).toContain('100 × item-one at 12 USD per kg');
   expect(conf.content).toContain('Total: 1,200 USD');
   expect(conf.content).toContain('not done yet');
   expect((await getClient(employee, mine.clientId)).stage).toBe('Quoted'); // nothing moved yet
@@ -233,15 +233,15 @@ test('an order confirmation and a payment reminder are written from the approved
 test('a job can be added by saying so; two prices need the supplier named, and naming one picks it', async () => {
   const { admin, employee } = await setup();
   const sup2 = randomUUID();
-  await admin.dal.insert('counterparties', { id: sup2, type: 'supplier', name: 'Loom', terms: {} });
-  await priced(admin, [{ item: 'silk', cost: 30 }]);
-  await admin.dal.insert('prices', { id: randomUUID(), counterparty_id: sup2, item: 'silk', value: 25, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#2' });
+  await admin.dal.insert('counterparties', { id: sup2, type: 'supplier', name: 'Supplier Delta', terms: {} });
+  await priced(admin, [{ item: 'item-two', cost: 30 }]);
+  await admin.dal.insert('prices', { id: randomUUID(), counterparty_id: sup2, item: 'item-two', value: 25, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#2' });
   const mine = await createClient(employee, 'Mine');
   const last = async () => (await messages(employee, mine.threadId)).at(-1)!;
-  await send(employee, dep(jevAction), 'quote him 10 silk at 10%', mine.threadId);
+  await send(employee, dep(jevAction), 'quote him 10 item-two at 10%', mine.threadId);
   expect((await last()).content).toContain('Say which supplier');
-  await send(employee, dep(jevAction), 'quote him 10 silk at 10% from Loom', mine.threadId);
-  expect((await last()).content).toContain('10 × silk at 27.5 USD per kg'); // 25 + 10%
+  await send(employee, dep(jevAction), 'quote him 10 item-two at 10% from Supplier Delta', mine.threadId);
+  expect((await last()).content).toContain('10 × item-two at 27.5 USD per kg'); // 25 + 10%
   await send(employee, dep(jevAction), 'add a job to book the truck', mine.threadId);
   expect((await listJobs(employee, mine.threadId)).map((j) => j.title)).toEqual(['book the truck']);
 });
@@ -269,10 +269,10 @@ test('a session note can be shared with the business as a proposal; access can b
 test('the owner view: team-level figures from real records, no speed figure until enough clients have finished, admins only', async () => {
   const { admin, employee } = await setup();
   expect(await ownerView(employee)).toBeNull();
-  await priced(admin, [{ item: 'cotton', cost: 10 }]);
+  await priced(admin, [{ item: 'item-one', cost: 10 }]);
   const a = await createClient(admin, 'Acme');
   await createClient(admin, 'Beta');
-  await send(admin, dep(jevAction), 'quote him 10 cotton at 5%', a.threadId); // below a 10% threshold
+  await send(admin, dep(jevAction), 'quote him 10 item-one at 5%', a.threadId); // below a 10% threshold
   const { setMarginThreshold } = await import('../agents/sales.ts');
   await setMarginThreshold(admin, 0.1);
   await setClientStage(admin, a.clientId, 'Quoted');
@@ -397,15 +397,15 @@ test('Sales, Marketing and Admin start a job when told to, in a client chat or a
   const wait = async (tid: string, needle: string) => { for (let i = 0; i < 60; i++) { if ((await messages(admin, tid)).some((m) => m.content.includes(needle))) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
 
   const client = await createClient(employee, 'Jobber');
-  await addNote(employee, jevGeneral, client.threadId, 'Likes cotton');
+  await addNote(employee, jevGeneral, client.threadId, 'Likes item-one');
   const { send: sendMsg } = await import('../chat/chat.ts');
-  await sendMsg(employee, { ...deps, quoter }, 'go and find out who else could supply cotton', client.threadId);
+  await sendMsg(employee, { ...deps, quoter }, 'go and find out who else could supply item-one', client.threadId);
   // in a client chat the message first goes through the client actions: "other", then routed to Sales, then the job decision
   expect(await wait(client.threadId, 'Found three options.')).toBe(true);
   expect((await messages(admin, client.threadId)).some((m) => m.content.includes('I have started on it'))).toBe(true);
   const [task] = await admin.dal.find<{ agent: string; context: string | null; status: string; thread_id: string }>('agent_tasks');
   expect(task).toMatchObject({ agent: 'sales', status: 'done', thread_id: client.threadId });
-  expect(task.context).toContain('Likes cotton'); // the client's notes go with the job
+  expect(task.context).toContain('Likes item-one'); // the client's notes go with the job
 
   // marketing, in a chat that is not about a client
   const free = await newThread(admin, { title: 'Ideas', agent: null });
@@ -432,10 +432,10 @@ const jevBulk: Jev = allowPrivacy({ threshold: 0.7, client: { async call(_s, qs)
 
 test('"Do it" emails the approved text only when an admin turned sending on, a server is set and the client has an address; otherwise it says nothing was sent; a failure is audited', async () => {
   const { admin, employee } = await setup();
-  await priced(admin, [{ item: 'cotton', cost: 10 }]);
+  await priced(admin, [{ item: 'item-one', cost: 10 }]);
   const mail: { to: string; subject: string; text: string }[] = [];
   const sender = { async send(m: { to: string; subject: string; text: string }) { mail.push(m); } };
-  const quoteFor = async (id: { threadId: string }) => { await send(employee, dep(jevQuote), 'quote 500 cotton at 12%', id.threadId); return (await messages(employee, id.threadId)).at(-1)!.approval_id!; };
+  const quoteFor = async (id: { threadId: string }) => { await send(employee, dep(jevQuote), 'quote 500 item-one at 12%', id.threadId); return (await messages(employee, id.threadId)).at(-1)!.approval_id!; };
   const last = async (id: { threadId: string }) => (await messages(employee, id.threadId)).at(-1)!.content;
 
   const c = await createClient(employee, 'Sendable');
@@ -453,7 +453,7 @@ test('"Do it" emails the approved text only when an admin turned sending on, a s
   await doIt(employee, c.threadId, approval, sender);
   expect(mail).toHaveLength(1);
   expect(mail[0]).toMatchObject({ to: 'buyer@client.test', subject: 'Your quote' });
-  expect(mail[0].text).toContain('500 × cotton at 11.2 USD per kg');
+  expect(mail[0].text).toContain('500 × item-one at 11.2 USD per kg');
   expect(mail[0].text).toContain('Total: 5,600 USD');
   expect(mail[0].text).not.toMatch(/margin|cost/i); // what the client reads never shows what it cost us
   expect(await last(c)).toContain('Sent to buyer@client.test');
@@ -463,7 +463,7 @@ test('"Do it" emails the approved text only when an admin turned sending on, a s
   await doIt(employee, noAddr.threadId, await quoteFor(noAddr), sender);
   expect(await last(noAddr)).toContain('no email address');
   await doIt(employee, c.threadId, await quoteFor(c));
-  expect(await last(c)).toContain('No mail server');
+  expect(await last(c)).toContain('No mailbox is connected');
   const broken = { async send() { throw new Error('connect ECONNREFUSED'); } };
   await doIt(employee, c.threadId, await quoteFor(c), broken);
   expect(await last(c)).toContain('failed, so nothing was sent');
@@ -474,26 +474,26 @@ test('"Do it" emails the approved text only when an admin turned sending on, a s
 
 test('a client can be moved back: a new quote brings them back from Confirmed or Waiting to Quoted, and a finished client stays put', async () => {
   const { admin, employee } = await setup();
-  await priced(admin, [{ item: 'cotton', cost: 10 }]);
+  await priced(admin, [{ item: 'item-one', cost: 10 }]);
   const c = await createClient(employee, 'Back And Forth');
   await setClientStage(employee, c.clientId, 'Confirmed');
   await setClientStage(employee, c.clientId, 'Waiting'); // by hand, either way, no reason needed
-  await send(employee, dep(jevQuote), 'quote 10 cotton at 20%', c.threadId);
+  await send(employee, dep(jevQuote), 'quote 10 item-one at 20%', c.threadId);
   await doIt(employee, c.threadId, (await messages(employee, c.threadId)).at(-1)!.approval_id!);
   expect((await getClient(employee, c.clientId)).stage).toBe('Quoted');
   await setClientStage(employee, c.clientId, 'Paid');
-  await send(employee, dep(jevQuote), 'quote 10 cotton at 20%', c.threadId);
+  await send(employee, dep(jevQuote), 'quote 10 item-one at 20%', c.threadId);
   await doIt(employee, c.threadId, (await messages(employee, c.threadId)).at(-1)!.approval_id!);
   expect((await getClient(employee, c.clientId)).stage).toBe('Paid');
 });
 
 test('quoting several clients at once: each client at the first stage gets its own preview, one with no way to quote is skipped with the reason, and one button approves them all', async () => {
   const { admin, employee } = await setup();
-  await priced(admin, [{ item: 'cotton', cost: 10 }]);
+  await priced(admin, [{ item: 'item-one', cost: 10 }]);
   const a = await createClient(admin, 'Alpha'), b = await createClient(admin, 'Beta'), done = await createClient(admin, 'Gamma');
   await setClientStage(admin, done.clientId, 'Quoted');
   const origin = await newThread(admin, { title: 'Weekly', agent: null });
-  await send(admin, dep(jevBulk), 'quote everyone who has not been quoted, 20 cotton at 10%', origin);
+  await send(admin, dep(jevBulk), 'quote everyone who has not been quoted, 20 item-one at 10%', origin);
   const summary = (await messages(admin, origin)).at(-1)!;
   expect(summary.content).toContain('prepared 2 quotes');
   expect(summary.content).toContain('- Alpha');
@@ -514,7 +514,7 @@ test('quoting several clients at once: each client at the first stage gets its o
 
   // a client the price list cannot quote is skipped with the reason, not guessed
   const d = await createClient(admin, 'Delta');
-  await send(admin, dep(jevBulk), 'quote everyone who has not been quoted, 20 wool at 10%', origin);
+  await send(admin, dep(jevBulk), 'quote everyone who has not been quoted, 20 item-three at 10%', origin);
   const again = (await messages(admin, origin)).at(-1)!.content;
   expect(again).toContain('did not prepare any quote');
   expect(again).toContain('Delta');
@@ -524,7 +524,7 @@ test('quoting several clients at once: each client at the first stage gets its o
 test('owner view: exceptions show reason, source and a link, resolve away, never include another tenant, and nothing is split by person', async () => {
   const { db, admin } = await setup();
   const other = (await org(db, 'b@y.test')).actor;
-  await priced(admin, [{ item: 'cotton', cost: 10 }]);
+  await priced(admin, [{ item: 'item-one', cost: 10 }]);
   const a = await createClient(admin, 'Acme');
   const b = await createClient(other, 'Zed Ltd');
   await db.query(`INSERT INTO client_payments (id, tenant_id, counterparty_id, amount, status, marked_by) VALUES (gen_random_uuid(), $1, $2, 5, 'awaiting_check', $3)`, [admin.dal.tenantId, a.clientId, admin.profileId]);
@@ -544,13 +544,13 @@ test('owner view: exceptions show reason, source and a link, resolve away, never
 
 test('a price confirmed more than 90 days ago is flagged on the quote, not blocked', async () => {
   const { admin, employee } = await setup();
-  await priced(admin, [{ item: 'cotton', cost: 10 }]);
+  await priced(admin, [{ item: 'item-one', cost: 10 }]);
   const c = await createClient(employee, 'Old Price');
   const { prepareQuote } = await import('../chat/session.ts');
-  await prepareQuote(employee, quoter, c.threadId, 'quote 10 cotton at 20%');
+  await prepareQuote(employee, quoter, c.threadId, 'quote 10 item-one at 20%');
   expect((await messages(employee, c.threadId)).at(-1)!.content).not.toContain('last confirmed');
-  await prepareQuote(employee, quoter, c.threadId, 'quote 10 cotton at 20%', new Date(Date.now() + 120 * 86_400_000));
-  expect((await messages(employee, c.threadId)).at(-1)!.content).toMatch(/cotton was last confirmed over 90 days ago/);
+  await prepareQuote(employee, quoter, c.threadId, 'quote 10 item-one at 20%', new Date(Date.now() + 120 * 86_400_000));
+  expect((await messages(employee, c.threadId)).at(-1)!.content).toMatch(/item-one was last confirmed over 90 days ago/);
 });
 
 test('the owner view flags what is unlike the usual workflow: an order check that did not match, a difference, and any unanswered question (older than 5 days counted again)', async () => {
@@ -602,9 +602,9 @@ test('a chat about a new client asks for what is missing, one thing at a time, a
   expect((await admin.dal.find<{ email: string }>('counterparties', { id: th.client_id! }))[0].email).toBe('buyer@acme.example.test');
   expect(await lastSaid(employee, id)).toContain('this is now Acme Trading');
   expect(await broughtInBy(admin, th.client_id!)).not.toBeNull();
-  // from now on it is a client chat: a quote request makes a preview (no price on record here, so it says why)
-  await chatSend(employee, cdep(jevQuote), 'quote him 10 cotton', id);
-  expect(await lastSaid(employee, id)).toMatch(/no prices on record/);
+  // from now on it is a client chat: a quote request makes a preview (no price list here, so it asks for what it needs)
+  await chatSend(employee, cdep(jevQuote), 'quote him 10 item-one', id);
+  expect(await lastSaid(employee, id)).toMatch(/could not tell what to quote/);
 });
 
 test('a name and an address given together open the session at once; a missing name is asked for', async () => {
@@ -681,15 +681,30 @@ test('a short answer to the helper\'s question ("alpha") is read with the reques
   const { admin, employee } = await setup();
   const sup2 = randomUUID();
   await admin.dal.insert('counterparties', { id: sup2, type: 'supplier', name: 'Supplier Alpha', terms: {} });
-  await priced(admin, [{ item: 'silk', cost: 30 }]); // from "Mill"
-  await admin.dal.insert('prices', { id: randomUUID(), counterparty_id: sup2, item: 'silk', value: 25, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#2' });
+  await priced(admin, [{ item: 'item-two', cost: 30 }]); // from "Supplier Gamma"
+  await admin.dal.insert('prices', { id: randomUUID(), counterparty_id: sup2, item: 'item-two', value: 25, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#2' });
   const mine = await createClient(employee, 'Mine');
-  let n = 0; // the first message is a quote request; the short answer after it is not a request of its own
-  const jev: Jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: n++ === 0 ? 'quote' : 'other', confidence: 0.95 } } }; } } });
-  await send(employee, dep(jev), 'quote him 10 silk at 10%', mine.threadId);
+  // the first message is a quote request; the short answer after it is not a request of its own (decided by the words, not by the order the questions are asked in)
+  const jev: Jev = allowPrivacy({ threshold: 0.7, client: { async call(st) { return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: /quote/i.test(String((st as { request?: string }).request ?? '')) ? 'quote' : 'other', confidence: 0.95 } } }; } } });
+  await send(employee, dep(jev), 'quote him 10 item-two at 10%', mine.threadId);
   expect((await messages(employee, mine.threadId)).at(-1)!.content).toContain('Say which supplier');
   await send(employee, dep(jev), 'alpha', mine.threadId);
   const done = (await messages(employee, mine.threadId)).at(-1)!;
-  expect(done.content).toContain('10 × silk at 27.5 USD per kg');
+  expect(done.content).toContain('10 × item-two at 27.5 USD per kg');
   expect(done.approval_id).toBeTruthy();
+});
+
+test('helpers are told how "Do it" works and whether sending is on, live; they are never sent looking for someone with send rights', async () => {
+  const { admin } = await setup();
+  const { threadId } = await createClient(admin, 'Echo');
+  const seen: string[] = [];
+  const w = { model: 'stub', promptVersion: 't', write: async (instructions: string) => { seen.push(instructions); return 'ok'; } };
+  await agentChat(admin, 'admin', 'send it', w, [], undefined, threadId);
+  expect(seen[0]).toContain('"Do it" button');
+  expect(seen[0]).toContain('never tell them to find someone else');
+  expect(seen[0]).toContain('Sending to the client is OFF');
+  await setSending(admin, true);
+  await agentChat(admin, 'admin', 'send it', w, [], undefined, threadId);
+  expect(seen[1]).toContain('Sending to the client is ON');
+  expect(seen[1]).toContain('has no email address on record'); // this client has none
 });

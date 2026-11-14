@@ -116,15 +116,27 @@ export function readJson(reply: string): unknown {
   }
 }
 
-// Reads a quote request into typed fields. It never chooses a price: each item must be one of the known items, and the caller matches it to a
-// price on record. Anything it is unsure of it leaves out.
+// Reads a quote request into typed fields. It never chooses a price: an item on the price list must be exactly one of the known items (the caller matches it to a price
+// on record), and a one-off (something not on the list, founder, 13 Nov 2026) copies only what the person wrote: what it is and the price and cost they said. Anything it is unsure of it leaves out.
 export const llmQuoter = async (text: string, items: string[]) => {
-  const out = await complete({ user: `Read this request to prepare a quote. Known items: ${JSON.stringify(items)}.\nReply JSON only: {"lines":[{"item":"<exactly one known item>","quantity":<number, leave out if not said>,"markup":<share over cost, 12% is 0.12, leave out if not said>,"sell":<price per unit, leave out if not said>}]}. Use only numbers written in the request. If it is not a request for a quote, or no known item is named, reply {"lines":[]}.\nRequest: ${text}`, maxTokens: 3000, effort: 'low' });
-  const parsed = readJson(out) as { lines?: unknown } | null;
+  const out = await complete({ user: `Read this request to prepare a quote. Items on the price list: ${JSON.stringify(items)}.
+Reply JSON only: {"lines":[...]}. One entry per thing to quote.
+For something ON the price list: {"item":"<exactly one price-list item>","quantity":<number, leave out if not said>,"markup":<share over cost, 12% is 0.12, leave out if not said>,"sell":<price per unit, leave out if not said>}.
+For something NOT on the price list (a one-off): {"custom":"<what it is, in the person's own words and short, keeping the details they gave such as size, weight, place or date>","quantity":<number, 1 for a single job, leave out if not said>,"sell":<the price they want to charge, only if written>,"cost":<what it costs them, only if written>,"currency":"<3-letter currency code, only if written>"}.
+If the person says what currency the whole quote should be in (for example "in MYR"), add "currency":"<3-letter code>" next to "lines"; otherwise leave it out.
+Use only numbers written in the request. Never work out, estimate or guess a price. If it is not a request for a quote, reply {"lines":[]}.
+Request: ${text}`, maxTokens: 3000, effort: 'low' });
+  const parsed = readJson(out) as { lines?: unknown; currency?: unknown } | null;
   if (!parsed || typeof parsed !== 'object') return null;
-  const lines = (Array.isArray(parsed.lines) ? parsed.lines : []) as { item?: unknown; quantity?: unknown; markup?: unknown; sell?: unknown }[];
+  const lines = (Array.isArray(parsed.lines) ? parsed.lines : []) as { item?: unknown; custom?: unknown; quantity?: unknown; markup?: unknown; sell?: unknown; cost?: unknown; currency?: unknown }[];
   const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : undefined);
-  return { lines: lines.filter((l) => typeof l.item === 'string' && items.includes(l.item)).map((l) => ({ item: l.item as string, quantity: num(l.quantity), markup: num(l.markup), sell: num(l.sell) })) };
+  const cost = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : undefined); // a cost of nothing is allowed
+  const out2: { item: string; custom?: boolean; quantity?: number; markup?: number; sell?: number; cost?: number; currency?: string }[] = [];
+  for (const l of lines) {
+    if (typeof l.item === 'string' && items.includes(l.item)) out2.push({ item: l.item, quantity: num(l.quantity), markup: num(l.markup), sell: num(l.sell) });
+    else if (typeof l.custom === 'string' && l.custom.trim()) out2.push({ item: l.custom.trim().replace(/\s+/g, ' ').slice(0, 200), custom: true, quantity: num(l.quantity), sell: num(l.sell), cost: cost(l.cost), currency: typeof l.currency === 'string' && /^[A-Za-z]{3}$/.test(l.currency) ? l.currency.toUpperCase() : undefined });
+  }
+  return { lines: out2, ...(typeof parsed.currency === 'string' && /^[A-Za-z]{3}$/.test(parsed.currency) ? { currency: parsed.currency.toUpperCase() } : {}) };
 };
 
 // Reads who the client is from a conversation. It only copies a name that was written; it never guesses one.

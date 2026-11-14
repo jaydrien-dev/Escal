@@ -97,7 +97,7 @@ test('with the prices approved, a quote in a client session finds them; before, 
   const employee = await authenticate(s.db, emp.token);
   const c = await createClient(employee, 'Acme', { email: 'a@acme.test' });
   await prepareQuote(employee, parse, c.threadId, 'quote 100 WIDGET-A at 20%');
-  expect((await messages(employee, c.threadId)).at(-1)!.content).toContain('no prices on record');
+  expect((await messages(employee, c.threadId)).at(-1)!.content).toContain('could not tell what to quote');
   await s.read('multi-supplier.eml');
   await proposePricesAll(s.admin.dal);
   await approve(s.admin, (await cards(s.admin))[0].id);

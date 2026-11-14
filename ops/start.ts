@@ -7,6 +7,7 @@ import { totpNow } from '../accounts/crypto.ts';
 import { SCHEMA } from '../tenancy/schema.ts';
 import { migrate } from '../tenancy/migrations.ts';
 import { listen } from '../web/server.ts';
+import { startBackups } from './backup.ts';
 
 // `npm start`: the real app on your own computer, with a database that is kept between runs (founder, 11 Nov 2026: to try Google and Microsoft sign-in
 // on http://localhost:3000). The database is an in-process Postgres kept in DATA_DIR (default ./data), so there is nothing to install; the files
@@ -53,5 +54,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   mkdirSync(root, { recursive: true });
   registerStandingLoops(); // the helpers' standing checks; each puts alerts in the Inbox and does nothing else
   const server = await listen(db, { root }, Number(process.env.PORT ?? 3000));
+  const hours = Number(process.env.BACKUP_HOURS ?? 24);
+  if (hours > 0) startBackups(db, process.env.BACKUP_DIR ?? './backups', hours, Number(process.env.BACKUP_KEEP ?? 7));
+  // A host stops the app with SIGTERM: finish the request in hand, close the database cleanly, then exit.
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => { server.close(() => void db.close().finally(() => process.exit(0))); setTimeout(() => process.exit(0), 10_000).unref(); });
   console.log(`Escal is running at http://localhost:${(server.address() as { port: number }).port}  (data in ${process.env.DATA_DIR ?? './data'}, files in ${root})`);
 }

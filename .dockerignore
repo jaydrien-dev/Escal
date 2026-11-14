@@ -1,0 +1,10 @@
+node_modules
+.git
+.env
+data
+storage
+backups
+evals/runs
+tests
+docs
+*.md

@@ -126,3 +126,27 @@ export const MAX_FAILURE_STREAK = 4;
 // The order-to-cash chain (13 Nov 2026), placeholders: days after a payment request before a reminder is prepared, and how many reminders at most.
 export const PAYMENT_REMIND_AFTER_DAYS = 14;
 export const MAX_PAYMENT_REMINDERS = 2;
+
+// Reorder alerts (13 Nov 2026), placeholders to tune with real use: how many approved quotes a client needs before "usually reorders every N days" is said (a pattern needs history),
+// and how far past their usual gap, as a multiple of it, a client is still flagged (further than that they have probably moved on, and the quiet-client check covers them).
+export const REORDER_MIN_ORDERS = 3;
+export const REORDER_STOP_AFTER_GAPS = 3;
+
+// Chasing and repeating (14 Nov 2026), placeholders to tune with real use. A supplier order with no answer is chased after this many business days, at most this many times;
+// a client who has ordered regularly (REORDER_MIN_ORDERS or more times) and been silent this many business days gets a friendly check-in, at most one per CHECKIN_REPEAT_DAYS.
+// At most MAX_CHASES_PER_RUN previews are prepared in one pass, so a first run cannot bury the plan. Something ending within RENEW_WITHIN_DAYS gets a renewal note.
+export const SUPPLIER_CHASE_BUSINESS_DAYS = 3;
+export const MAX_SUPPLIER_CHASES = 2;
+export const REGULAR_QUIET_BUSINESS_DAYS = 15;
+export const CHECKIN_REPEAT_DAYS = 60;
+export const MAX_CHASES_PER_RUN = 10;
+export const RENEW_WITHIN_DAYS = 30;
+// A cap on the helpers' computer in time rather than model calls (14 Nov 2026): a job can use little model and a lot of machine. Placeholder; an admin changes it in Settings.
+export const DAILY_COMPUTER_MINUTES = 60;
+
+// The helpers' numbered workers (founder, 14 Nov 2026): each helper can have several workers (Research 1, Research 2, ...), each doing one job at a time, so a helper can work
+// on that many jobs side by side. An admin sets how many per helper in the Helpers tab. Across all helpers at most MAX_PARALLEL_JOBS run at once, so cost and load stay bounded;
+// the daily model-call ceiling still applies on top.
+export const DEFAULT_WORKERS = 2;
+export const MAX_WORKERS = 5;
+export const MAX_PARALLEL_JOBS = 8;

@@ -4,7 +4,9 @@ import { esc } from './pages.ts';
 // a small, plain markup (see FORMAT in agents/brief.ts); this turns it into HTML. Everything is escaped first, so a message can never carry
 // HTML or a script, and without this a message is still readable text. A choice is only a quick way to type a reply: pressing it sends that
 // text as the person's own message, which Jev routes like any other. Nothing here runs, sends or approves anything.
-const inline = (s: string) => esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+// [words](/a/path): a link inside this site only (it must start with one slash, never two, and holds no scheme), so a message can point at a page but never at another site.
+const inline = (s: string) => esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>')
+  .replace(/\[([^\]]{1,80})\]\((\/(?!\/)[A-Za-z0-9/_.~%-]*)\)/g, '<a href="$2">$1</a>');
 const cells = (l: string) => l.trim().replace(/^\||\|$/g, '').split('|').map((x) => x.trim());
 const MAX_ROWS = 60, MAX_OPTIONS = 8;
 

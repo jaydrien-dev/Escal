@@ -3,7 +3,7 @@ import { allPaused } from '../agents/core.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { ingest } from '../ingestion/ingest.ts';
 import type { Storage } from '../extraction/extract.ts';
-import { mayRunAutomatically } from '../workflows/usage.ts';
+import { mayRunAutomatically, mayUseComputer } from '../workflows/usage.ts';
 import { llmDecide, runAgent, type Computer, type Decide } from '../evals/portal/agent.ts';
 import { describeRead, readFileText, type Transcribe } from '../evals/portal/files.ts';
 import { askForm, chatForJob, type FormSpec } from '../chat/forms.ts';
@@ -53,6 +53,7 @@ export async function runPortal(a: Actor, d: PortalDeps, req: RunRequest): Promi
   // The ceiling counts model calls; a recipe replay needs none, so it may still run at the limit.
   if (!recipe && !(await mayRunAutomatically(a.dal))) throw new AccountError('The daily limit for automatic work is reached, so no portal job was started.');
 
+  if (!(await mayUseComputer(a.dal))) throw new AccountError('The daily limit on computer time is reached, so no portal job was started. An admin can raise it in Settings.');
   const runId = randomUUID();
   await a.dal.insert('portal_runs', { id: runId, portal_id: portal.id, recipe_id: recipe?.id ?? null, goal, requested_by: req.requestedBy, task_id: req.taskId ?? null, thread_id: req.threadId ?? null, how: recipe ? 'recipe' : 'model' });
   await appendAudit(a.dal, { actor: a.profileId, action: 'portal.run_started', entity: `portal_run:${runId}`, after: { portal: portal.id, name: portal.name, goal: goal.slice(0, 200), by: req.requestedBy, recipe: recipe?.id ?? null } });

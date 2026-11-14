@@ -913,5 +913,127 @@
       "other",
       "{\"sender\": \"accounts@supplier-alpha.example.test\", \"subject\": \"Price list\", \"text\": \"Please confirm you received our price list. Bank transfer fees are on you as usual.\"}"
     ]
+  ],
+  "approval_reply": [
+    [
+      "approve",
+      "yes"
+    ],
+    [
+      "approve",
+      "yes, do it"
+    ],
+    [
+      "approve",
+      "send it"
+    ],
+    [
+      "approve",
+      "approved"
+    ],
+    [
+      "approve",
+      "looks good, go ahead"
+    ],
+    [
+      "approve",
+      "ok do it"
+    ],
+    [
+      "approve",
+      "go"
+    ],
+    [
+      "approve",
+      "yep that is right, send"
+    ],
+    [
+      "decline",
+      "no"
+    ],
+    [
+      "decline",
+      "not this"
+    ],
+    [
+      "decline",
+      "cancel that"
+    ],
+    [
+      "decline",
+      "scrap it"
+    ],
+    [
+      "decline",
+      "no, do not send it"
+    ],
+    [
+      "decline",
+      "wrong client, drop it"
+    ],
+    [
+      "decline",
+      "never mind, leave it"
+    ],
+    [
+      "change",
+      "make it 15%"
+    ],
+    [
+      "change",
+      "change the quantity to 600"
+    ],
+    [
+      "change",
+      "yes but make the markup 20%"
+    ],
+    [
+      "change",
+      "can you say thanks more warmly"
+    ],
+    [
+      "change",
+      "use the other supplier's price instead"
+    ],
+    [
+      "change",
+      "add a line saying delivery is in December"
+    ],
+    [
+      "change",
+      "drop the second item"
+    ],
+    [
+      "other",
+      "what is our margin on this?"
+    ],
+    [
+      "other",
+      "quote him 300 of widget-b as well"
+    ],
+    [
+      "other",
+      "when did he last order?"
+    ],
+    [
+      "other",
+      "remind me to call him tomorrow"
+    ],
+    [
+      "other",
+      "thanks"
+    ],
+    [
+      "other",
+      "who is the supplier for this one?"
+    ],
+    [
+      "other",
+      "add a note that he prefers email"
+    ],
+    [
+      "other",
+      "I will check with the team first"
+    ]
   ]
 }

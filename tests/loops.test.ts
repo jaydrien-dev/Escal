@@ -232,13 +232,13 @@ test('the Inbox shows the alert with who raised it and why; Done, Remind me and 
     expect((await go(`/inbox/alert/${z.id}/dismiss`, {})).res.status).toBe(303);
     expect((await go('/inbox')).text).not.toContain('Something to look at');
     expect((await go(`/inbox/alert/${z.id}/dismiss`, {})).res.status).toBe(400); // already closed: a plain message, not a crash
-    const biz = (await go('/business')).text;
-    expect(biz).toContain('Automatic checks');
+    const biz = (await go('/helpers')).text; // the helpers' own checks are on the Helpers tab
+    expect(biz).toContain('What it does on its own');
     expect(biz).toContain('A visible check');
     expect(biz).toContain('Reads: clients and suppliers.');
     expect(biz).toContain('1 marked not useful');
     expect(biz).toContain('No check can send anything, approve anything, change a record');
-    expect((await go(`/business/loops/${l.id}/off`, {})).res.status).toBe(303);
+    expect((await go(`/helpers/loops/${l.id}/off`, {})).res.status).toBe(303);
     expect((await loopStates(o.actor)).find((q) => q.id === l.id)!.on).toBe(false);
   } finally { off(); server.close(); }
 });

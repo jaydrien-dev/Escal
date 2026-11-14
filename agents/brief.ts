@@ -39,4 +39,23 @@ export const FORMAT = 'Format: use plain text. Where it makes a reply clearer yo
   + 'When you need the person to pick, use a fenced block ```choices (or ```choices multi to allow several) holding the question on the first line and 2 to 8 "- " options, each short; pressing one sends that option back to you as their message. '
   + 'Ask a choice question only when a pick really settles your next step; never use a table or diagram for something one sentence says.';
 
-export const brief = async (a: Actor, threadId?: string | null) => [REASONING, FORMAT, await stageBrief(a, threadId), await lessonsBrief(a)].filter(Boolean).join('\n');
+// How this platform's approve and send steps really work, so a helper never sends the person looking for "someone with send rights": they are that
+// person. Whether sending is on is read live, but not here: the chat layer owns sending and registers it (no agent file may know about the send switch,
+// tests/agents.test.ts). A helper cannot press any of these buttons; it can only tell the person what to do.
+export interface PlatformFacts { sending: boolean; client?: { name: string; email: string | null } }
+let facts: ((a: Actor, threadId?: string | null) => Promise<PlatformFacts>) | undefined;
+export const registerPlatformFacts = (f: typeof facts) => { facts = f; };
+
+export async function platformBrief(a: Actor, threadId?: string | null): Promise<string> {
+  const f = facts ? await facts(a, threadId) : undefined;
+  const on = f?.sending, c = f?.client;
+  return 'How approving and sending work here: in a client chat, when the person asks for a quote in one line ("quote him 500 of <item> from <supplier> at 12% over cost", or with a price), the platform itself makes a preview with a "Do it" button and a "Not this" button. '
+    + 'Pressing "Do it" is the approval: it is the person talking to you, or an admin, who presses it (the one who handles the client or any admin), so never tell them to find someone else with approval or send rights, and never say you approved, sent or moved anything yourself. '
+    + 'The person can also answer a waiting preview by just saying so in the chat ("yes", "send it", "not this", "make it 15%"): that is the same decision as the button, made by them. '
+    + (on === undefined ? 'Whether "Do it" also emails the client depends on a switch an admin sets in Settings and on a mail server; if you do not know, say so. '
+    : `Sending to the client is ${on ? 'ON' : 'OFF'}: ${on ?`"Do it" also emails the approved text${c ? (c.email ? ` to ${c.name} at the address on record` : `, but ${c.name} has no email address on record, so nothing would go out until one is added on the client details page`) : ' to the client if they have an address on record'}.` : 'so "Do it" approves and moves the client to the next stage only, and the person sends the text themselves; an admin can switch sending on in Settings.'} `)
+    + 'Much of real work happens once, "just this time": never turn something away because it is not on a price list, in a workflow or on a form. A one-off line can be quoted by telling the price (and the cost, if they want the margin worked out): in a client chat they say, for example, "quote 1 of <what it is> at 120 USD, cost 90", and the preview marks it as a one-off typed by a person. A small job or note can be added the same way. Offer the nearest way to do the thing, in plain words. '
+    + 'A text you draft yourself in the chat is only a draft and has no button: when the person wants it approved, tell them the one-line request that makes the real preview, and name what is still missing for it (the item must have a price on record; a supplier if two have one; a price or a markup).';
+}
+
+export const brief = async (a: Actor, threadId?: string | null) => [REASONING, FORMAT, await stageBrief(a, threadId), await platformBrief(a, threadId), await lessonsBrief(a)].filter(Boolean).join('\n');

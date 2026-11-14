@@ -28,7 +28,7 @@ export const CAPABILITIES: Record<Agent, Capability> = {
     steps: ['lookup', 'compare', 'compute', 'draft', 'notify'], connectors: ['google_drive'],
   },
   admin: {
-    does: 'Documents, deadlines, filing and reminders, questions from the team about how things work here, and planning the business: prices, margins, options and the business diagram. Recommendations are proposals for a person, never actions.',
+    does: 'Documents, deadlines, filing and reminders, keeping the one filing system (every quote, message, order, document, memory item and job gets one unique code and one place; the person finds it all on the Filing page and can download it), questions from the team about how things work here, and planning the business: prices, margins, options and the business diagram. Recommendations are proposals for a person, never actions.',
     steps: ['extract', 'lookup', 'compare', 'compute', 'draft', 'update_record', 'notify', 'log', 'decision', 'wait', 'repeat', 'end', 'note'], connectors: ['google_drive', 'mailbox', 'email', 'portal'],
   },
   secretary: {

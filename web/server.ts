@@ -14,6 +14,11 @@ import { ownerHtml, ownerView } from './owner.ts';
 import { alertsFor, resolveAlert, runLoops } from '../agents/loops.ts';
 import { allPaused } from '../agents/core.ts';
 import { sweepChainOften } from '../chat/chain.ts';
+import { sweepChasesOften } from '../chat/chase.ts';
+import { beat, helpersNeedCount } from '../agents/overview.ts';
+import { sweepRepeatsOften } from '../chat/repeat.ts';
+import { sweepRenewalsOften } from '../chat/renewals.ts';
+import { fileNewOften, monthPackOften } from '../agents/filing.ts';
 import { goalStatuses, sweepGoals } from '../chat/goals.ts';
 import { doIt } from '../chat/session.ts';
 import { planItems } from './plan.ts';
@@ -27,7 +32,7 @@ import { proposeLessonsOften } from '../agents/lessons.ts';
 import { proposePricesOften } from '../extraction/priceproposal.ts';
 import { readPage } from '../integrations/webpage.ts';
 import { chatsWaiting } from '../chat/forms.ts';
-import { snooze, snoozedNow, whileAway } from './inboxextras.ts';
+import { backCard, backFromAway, seenBack, snooze, snoozedNow, whileAway } from './inboxextras.ts';
 import { e2bMachine } from '../portals/e2b.ts';
 import { e2bWorkspace } from '../portals/workspace.ts';
 import { portalService } from '../portals/service.ts';
@@ -38,6 +43,7 @@ import { llmDrafter } from '../workflows/builder.ts';
 import { isLang, t, type Lang } from './i18n.ts';
 import { LIVE_CSP_HASH, LIVE_SCRIPT } from './operations.ts';
 import { COMPOSER_CSP_HASH, COMPOSER_SCRIPT } from './composer.ts';
+import { PRINT_CSP_HASH, PRINT_SCRIPT } from './quote.ts';
 import { TAKEOVER_CSP_HASH, TAKEOVER_SCRIPT } from './takeoverpage.ts';
 import { connect as liveConnect, PUSH_CSP_HASH, PUSH_SCRIPT, startLive, stopLive } from './live.ts';
 import { openLink, smtpSender, startDigests, useLink } from './digest.ts';
@@ -94,7 +100,7 @@ async function report(a: Actor | undefined, e: unknown): Promise<string> {
 
 // A page that carries one of the two known scripts may run exactly that script (by hash) and talk to this server; nothing else may.
 const pageHeaders = (html: string, base: Record<string, string | string[]>) => {
-  const hashes = [[LIVE_SCRIPT, LIVE_CSP_HASH], [COMPOSER_SCRIPT, COMPOSER_CSP_HASH], [PUSH_SCRIPT, PUSH_CSP_HASH], [TAKEOVER_SCRIPT, TAKEOVER_CSP_HASH]].filter(([s]) => html.includes(s)).map(([, h]) => h);
+  const hashes = [[LIVE_SCRIPT, LIVE_CSP_HASH], [COMPOSER_SCRIPT, COMPOSER_CSP_HASH], [PUSH_SCRIPT, PUSH_CSP_HASH], [TAKEOVER_SCRIPT, TAKEOVER_CSP_HASH], [PRINT_SCRIPT, PRINT_CSP_HASH]].filter(([s]) => html.includes(s)).map(([, h]) => h);
   return hashes.length ? { ...base, 'content-security-policy': `${HEADERS['content-security-policy']}; script-src ${hashes.join(' ')}; connect-src 'self'${html.includes(TAKEOVER_SCRIPT) ? '; img-src blob:' : ''}` } : base; // the live view shows the helper's browser as pictures it fetched itself
 };
 
@@ -126,7 +132,8 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
     const ov = await ownerView(a);
     const bv = await briefView(a);
     const tv = await todayView(a, await dailyBrief(a));
-    return { ...x, ownerHtml: ov || bv || tv ? (c: Ctx) => (tv ? todayHtml(c, tv) : '') + (bv ? briefHtml(c, bv) : '') + (ov ? ownerHtml(c, ov) : '') : undefined, away: await awayLines(a.dal), next: x.admin ? nextStep(await onboardingSteps(a)) : undefined };
+    const back = await backFromAway(a);
+    return { ...x, ownerHtml: ov || bv || tv || back ? (c: Ctx) => (back ? backCard(c, back) : '') + (tv ? todayHtml(c, tv) : '') + (bv ? briefHtml(c, bv) : '') + (ov ? ownerHtml(c, ov) : '') : undefined, away: await awayLines(a.dal), next: x.admin ? nextStep(await onboardingSteps(a)) : undefined };
   };
 
   // The number on the Inbox tab and in the browser tab title, on every page. ponytail: recounted per page view; cache it if a tenant gets big.
@@ -257,7 +264,8 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         return void res.end(x.json);
       }
       if (!post && url.pathname !== '/inbox') c.waiting = await waiting(a);
-      if (['chat', 'business', 'memory', 'operations', 'settings'].includes(tab) || /^(chat|business|memory|operations|settings|jobs)\//.test(url.pathname.slice(1))) {
+      if (!post) c.helpersNeed = await helpersNeedCount(a.dal); // the number on the Helpers tab: helpers with a job that did not finish
+      if (['chat', 'business', 'memory', 'operations', 'settings', 'helpers'].includes(tab) || /^(chat|business|memory|operations|settings|jobs|helpers)\//.test(url.pathname.slice(1))) {
         const r = await tabRoute({ a, c, url, post, req, form: () => form(req), deps, storage });
         if (r && 'file' in r) { res.writeHead(200, { 'content-type': r.file.type, 'content-disposition': `${r.file.inline ? 'inline' : 'attachment'}; filename="${r.file.name.replace(/[^\w.\- ]+/g, '_')}"`, 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox", 'cache-control': 'private, no-store' }); return void res.end(r.file.bytes); }
         if (r) return 'to' in r ? redirect(res, r.to) : send(res, r.status, r.html, pageHeaders(r.html, setLang));
@@ -355,6 +363,8 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         return redirect(res, '/inbox?ok=inbox.mem.done');
       }
 
+      const backSeen = url.pathname.match(new RegExp(`^/inbox/away/seen/(${UUID})$`));
+      if (backSeen && post) { await seenBack(a, backSeen[1]); return redirect(res, '/inbox'); }
       if (url.pathname === '/inbox/plan/do' && post) {
         // Each ticked item is checked again against what this person may decide now, then done through its own client's ordinary "Do it".
         const ticked = new Set((await form(req)).getAll('id'));
@@ -404,6 +414,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
   }
 
   return (req: IncomingMessage, res: ServerResponse) => {
+    if (req.url === '/health') { res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); return void res.end('ok'); } // for the host's restart check; no data, no session
     handle(req, res).catch(async (e) => { const ref = await report(undefined, e); if (!res.headersSent) send(res, 500, errorPage({ lang: 'en', path: '/' }, SORRY, ref)); else res.end(); });
   };
 }
@@ -428,13 +439,19 @@ export const listen = (db: Queryable, storage: Storage, port = 0, deps?: ChatDep
         void (async () => {
           for (const id of await listTenantIds(db)) {
             const dal = new TenantDal(db, id);
+            beat(dal.tenantId); // the Helpers tab says when the background pass last visited
             if (await allPaused(dal)) continue; // the big red button: nothing automatic runs
             await runLoops(dal, d).catch(() => 0); // the helpers' recurring checks put alerts in the Inbox; they never send or change anything
             await sweepGoals(dal).catch(() => 0); // a goal that slips raises one alert a week
             await sweepChainOften(dal).catch(() => 0); // the next step of an order is prepared for one tap; nothing is sent
+            await fileNewOften(dal).catch(() => 0); // the Admin helper gives anything new its unique code and its place
+            await monthPackOften(dal).catch(() => false); // in the first days of a month: last month's pack is ready (an alert, nothing more)
             await proposePricesOften(dal).catch(() => 0); // prices read from documents wait for a person as one card each
             await proposeLessonsOften(dal, d.jev).catch(() => 0); // the same kind of change made again and again becomes one proposal for a person
             await sweepQuietOften(dal).catch(() => 0); // an approved quote met by silence gets a follow-up drafted for one tap; nothing is sent
+            await sweepRepeatsOften(dal).catch(() => 0); // the same order as last time, when a rule or a regular client's own pattern says it is due: a preview, never final
+            await sweepRenewalsOften(dal).catch(() => 0); // an agreement on record that is about to end: a note asking to renew is prepared (client) or put in the Inbox (supplier)
+            await sweepChasesOften(dal).catch(() => 0); // a supplier who has not answered, a regular client gone quiet: a nudge is prepared for one tap; nothing is sent
             await escalateOverdue(dal).catch(() => []); // past its deadline an approval escalates to a person; it is never approved by itself
             await sweepRuns(dal, productionExecutors(dal, { jev: d.jev, writer: d.writer, st: storage })).catch(() => 0);
             if (d.team) await runQueued(dal, d.team).catch(() => 0); // helpers' jobs left waiting (a restart, say) are started side by side
@@ -444,5 +461,5 @@ export const listen = (db: Queryable, storage: Storage, port = 0, deps?: ChatDep
       sweep.unref();
       s.on('close', () => clearInterval(sweep));
     }
-    s.listen(port, '127.0.0.1', () => ok(s));
+    s.listen(port, process.env.HOST ?? '127.0.0.1', () => ok(s)); // HOST=0.0.0.0 inside a container; the public address is the proxy's, never this one
   });

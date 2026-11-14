@@ -14,6 +14,7 @@ import { CutOffError } from '../agents/llm.ts';
 import { MAX_PARTS, MAX_PART_CHARS } from '../config/asks.ts';
 import { compactThread, contextFor } from '../agents/context.ts';
 import { createClient, stageList, visibleClientIds } from './clients.ts';
+import { decideFromChat } from './approve.ts';
 import { compareSuppliers, jobFromChat, listNotes, prepareBulkQuote, prepareMessage, prepareQuote, prepareRepeat, prepareRfq, proposeSupplierOrders, type QuoteParser, type RfqReader } from './session.ts';
 import { changeSummary, type Definition } from '../workflows/definition.ts';
 
@@ -172,8 +173,22 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
   const all = await messages(a, threadId);
   const last = all.at(-1);
   // In a client's chat, "quote him ..." or "write the confirmation" makes a preview with one button, not a reply (founder, 8 Nov 2026).
+  // A card waiting in this chat can be answered by saying so (chat/approve.ts); Jev decides whether the message is a yes, a no or a change.
+  if ((open.client_id || !open.workflow_id) && await decideFromChat(a, d, { threadId, text, client: !!open.client_id, all, saveUser: () => say(a, threadId, 'user', text, 'sales'), audit: () => audit(a, 'sales', 'jev', threadId) })) return { status: 'handled', agent: 'sales', routedBy: 'jev' };
+  // Speed (founder, 13 Nov 2026: as close to instant as possible): the questions below do not depend on each other, so they are asked side by side. Routing is the one almost every
+  // message needs, so it starts now; if another question turns out to act on the message, the routing answer is simply not used.
+  const earlier = last?.role === 'agent' && last.label === 'question' && last.agent === null ? all.slice(0, -1).reverse().find((m) => m.role === 'user')?.content : undefined; // after "tell me more", Jev sees the earlier message too, so a short answer can still be routed
+  // A short message ("send it again", "same but 15%") means little alone: Jev also sees what the person said just before it, always, not only after a question.
+  const before = earlier ?? (text.length < 60 ? all.slice(0, -1).reverse().find((m) => m.role === 'user')?.content.slice(0, 500) : undefined);
+  const routed = decide(a, d.jev, 'routing', ROUTE_QUESTION, before ? { request: text, earlier: before } : { request: text });
+  void routed.catch(() => undefined);
+  const generic = !open.client_id && !open.workflow_id && open.agent === null;
+  const asking = last?.role === 'agent' && last.label === 'question' && last.agent === 'sales';
+  const bulkAsked = generic && d.quoter ? decide(a, d.jev, 'routing', BULK_QUESTION, { request: text }) : undefined;
+  const newAsked = generic && d.clientReader && !asking ? decide(a, d.jev, 'routing', NEW_CLIENT_QUESTION, { request: text }) : undefined;
+  void bulkAsked?.catch(() => undefined); void newAsked?.catch(() => undefined);
   if (open.client_id) {
-    const q = await decide(a, d.jev, 'routing', ACTION_QUESTION, { request: text });
+    const q = await decide(a, d.jev, 'routing', ACTION_QUESTION, before ? { request: text, earlier: before } : { request: text });
     // The helper just asked what it needs to make a quote ("which supplier?"). A reply that is not a new request of its own is the answer:
     // it is read together with what was asked before, so "alpha" is not lost. Jev unsure or down: nothing is assumed.
     if (d.quoter && q.ok && q.label === 'other' && last?.role === 'agent' && last.label === 'question' && last.agent === 'sales' && !last.approval_id) {
@@ -187,7 +202,7 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
     if (q.ok && q.label !== 'other') {
       await say(a, threadId, 'user', text, 'sales');
       await audit(a, 'sales', 'jev', threadId);
-      if (q.label === 'repeat') await prepareRepeat(a, threadId);
+      if (q.label === 'repeat') await prepareRepeat(a, threadId, new Date(), d.quoter);
       else if (q.label === 'rfq') { if (d.rfqReader) await prepareRfq(a, d.rfqReader, threadId, text); else await say(a, threadId, 'agent', 'Asking suppliers is not connected here, so nothing was prepared.', 'sales'); }
       else if (q.label === 'compare') { if (d.rfqReader) await compareSuppliers(a, d.rfqReader, threadId, text); else await say(a, threadId, 'agent', 'Comparing suppliers is not connected here.', 'sales'); }
       else if (q.label === 'supplier_order') { if (!(await proposeSupplierOrders(a, threadId))) await say(a, threadId, 'agent', 'Nothing new to order: each supplier already has an order for this quote, or no line of the quote has a supplier.', 'sales'); }
@@ -197,19 +212,18 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
       return { status: 'handled', agent: 'sales', routedBy: 'jev' };
     }
   }
-  if (!open.client_id && !open.workflow_id && open.agent === null && d.quoter) {
-    const b = await decide(a, d.jev, 'routing', BULK_QUESTION, { request: text });
+  if (bulkAsked) {
+    const b = await bulkAsked;
     if (b.ok && b.label === 'quote_many') {
       await say(a, threadId, 'user', text, 'sales');
       await audit(a, 'sales', 'jev', threadId);
-      await prepareBulkQuote(a, d.quoter, threadId, text);
+      await prepareBulkQuote(a, d.quoter!, threadId, text);
       return { status: 'handled', agent: 'sales', routedBy: 'jev' };
     }
   }
   // A chat with no client yet that is about one: find out who they are and how to reach them, then it becomes their session.
-  if (!open.client_id && !open.workflow_id && open.agent === null && d.clientReader) {
-    const asking = last?.role === 'agent' && last.label === 'question' && last.agent === 'sales';
-    const c = asking ? null : await decide(a, d.jev, 'routing', NEW_CLIENT_QUESTION, { request: text });
+  if (generic && d.clientReader) {
+    const c = newAsked ? await newAsked : null;
     if (asking || (c?.ok && c.label === 'client')) {
       await say(a, threadId, 'user', text, 'sales');
       await audit(a, 'sales', 'jev', threadId);
@@ -217,9 +231,7 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
       return { status: 'handled', agent: 'sales', routedBy: 'jev' };
     }
   }
-  // After "tell me more", Jev sees the earlier message too, so a short answer can still be routed.
-  const earlier = last?.role === 'agent' && last.label === 'question' && last.agent === null ? all.slice(0, -1).reverse().find((m) => m.role === 'user')?.content : undefined;
-  const r = await decide(a, d.jev, 'routing', ROUTE_QUESTION, earlier ? { request: text, earlier } : { request: text });
+  const r = await routed; // already asked, above
   // Jev was not sure which helper (founder, 11 Nov 2026): the Admin helper takes it, and the audit says why. If Jev is unavailable or not set up
   // it is still not asked of anyone else: a person is asked to say more.
   const unsure = !r.ok && !r.unavailable && r.confidence !== undefined;

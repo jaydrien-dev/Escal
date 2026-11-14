@@ -3,7 +3,7 @@
 ## What is built now
 - **Three tabs.** Inbox, Chat, Settings. Memory and privacy and the old Business page (titled "Helpers and rules") are two buttons at the top of Settings; Settings stays highlighted on them.
 - **Client sessions** (see S-clients.md): a chat per client, a stage, who may see it.
-- **Say it, preview it, do it** (`chat/session.ts`). In a client chat the employee writes, for example, "ok quote him 500 cotton at 12% over cost".
+- **Say it, preview it, do it** (`chat/session.ts`). In a client chat the employee writes, for example, "ok quote him 500 item-one at 12% over cost".
   1. Jev decides whether it is a quote request (`QUOTE_QUESTION`); if unsure or down, the message is routed as usual and nothing is guessed.
   2. The model only reads it into typed fields (`llmQuoter` in `agents/llm.ts`). Each line must match a price on record that is valid today. No price, two prices for an item, or no price/markup stops with a plain reason and no card.
   3. `draftQuote` makes the quote and its approval card; the chat shows a preview (lines, total, margin against the threshold, warnings) with "Do it" and "Not this".
@@ -14,7 +14,7 @@
 
 ## Added after (everything on the earlier not-built list that could be built without a decision)
 - **Other previews.** An order confirmation and a payment reminder, written from the client's latest approved quote with fixed wording (no model), each with Do it / Not this. A confirmation moves the client to Confirmed; a reminder moves nothing. With no approved quote, the chat says so. "Add a job to ..." adds a small job directly (no preview: it only adds a line anyone can tick off). Jev decides which of quote / confirm / remind / job / other it is (`ACTION_QUESTION`); unsure falls through to normal routing.
-- **Two prices.** Naming the supplier ("from Loom") picks one; otherwise it asks and lists the suppliers. No buttons, no guess.
+- **Two prices.** Naming the supplier ("from Supplier Delta") picks one; otherwise it asks and lists the suppliers. No buttons, no guess.
 - **Share a note with the business.** A button on each session note sends it to Memory as an ordinary proposal (Jev's tier, privacy check, Inbox approval). The note stays in the session.
 - **Take access away.** Admin form in the client bar; the access row is marked ended, audited, nothing deleted.
 - **Stage list editor.** Settings, admin: one stage per line; the last is the end of the journey.

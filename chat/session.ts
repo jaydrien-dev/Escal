@@ -1,3 +1,4 @@
+import { mailboxOutbox } from '../integrations/send.ts';
 import { randomUUID } from 'node:crypto';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { approve, edit, getApproval, reject } from '../approvals/approvals.ts';
@@ -10,6 +11,8 @@ import { requireAdmin } from '../accounts/accounts.ts';
 import { isEnabled, setFlag } from '../config/flags.ts';
 import { PRICE_STALE_DAYS } from '../config/asks.ts';
 import { listMailboxes } from '../integrations/mailbox.ts';
+import { registerPlatformFacts } from '../agents/brief.ts';
+import { onPricesAdded } from '../extraction/priceproposal.ts';
 import { writeClientReply } from '../agents/chat.ts';
 import { checkLine } from '../agents/checks.ts';
 import type { Writer } from '../agents/writer.ts';
@@ -78,7 +81,10 @@ export async function listNotes(a: Actor, threadId: string): Promise<Item[]> {
 // --- Say it, preview it, do it --------------------------------------------------------------------------------------------------
 // The model only reads the request into a few typed fields (which item, how many, what markup or price). It never picks a price: every
 // line must match a price on record, and anything unclear stops with a plain reason instead of a guess.
-export type QuoteParser = (text: string, items: string[]) => Promise<{ lines: { item: string; quantity?: number; markup?: number; sell?: number }[] } | null>;
+// A line is either an item on record (`item` is exactly one of them) or a one-off (`custom`: what it is, as the person wrote it, with the price and maybe the cost they said).
+export interface ParsedLine { item: string; custom?: boolean; quantity?: number; markup?: number; sell?: number; cost?: number; currency?: string }
+// `currency`: the currency the person asked the whole quote to be in ("in MYR"), only if they said so.
+export type QuoteParser = (text: string, items: string[]) => Promise<{ lines: ParsedLine[]; currency?: string } | null>;
 
 interface PriceRow { id: string; item: string; value: string | number; currency: string; unit: string | null; valid_from: Date | string | null; valid_to: Date | string | null; counterparty_id: string; confirmed_at?: Date | string }
 const day = (d: Date | string | null) => (d ? new Date(d).toISOString().slice(0, 10) : null);
@@ -94,6 +100,40 @@ const mentions = (text: string, name: string) => {
   return key.length > 0 && key.every((w) => words.has(w));
 };
 
+// A question a person can answer with one tap (the chat draws this as buttons: web/rich.ts). Tapping sends the option as their message.
+const FENCE = '```';
+const choicesBlock = (q: string, options: string[]) => (options.length >= 2 ? `\n${FENCE}choices\n${q}\n${options.slice(0, 8).map((o) => `- ${o}`).join('\n')}\n${FENCE}` : '');
+// What a person can tap when a quote needs a markup: what the business has set as its minimum, and the markup of this client's last quote. Only real values, never a guess.
+async function markupOptions(a: Actor, clientId: string): Promise<string[]> {
+  const min = (((await getOrganisation(a))?.settings ?? {}) as { margin_threshold?: number | null }).margin_threshold;
+  const at = new Map((await a.dal.find<{ entity: string; at: Date | string }>('audit_log', { action: 'quote.drafted' })).map((e) => [e.entity, +new Date(e.at)]));
+  const last = (await a.dal.find<{ id: string; status: string; margin: string | number | null }>('quotes', { client_id: clientId })).filter((q) => q.status !== 'rejected' && q.margin !== null)
+    .sort((x, y) => (at.get(`quote:${y.id}`) ?? 0) - (at.get(`quote:${x.id}`) ?? 0))[0];
+  const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
+  return [...(typeof min === 'number' ? [`At ${pct(min)} over cost (your minimum)`] : []), ...(last ? [`At ${pct(Number(last.margin))} over cost (same as their last quote)`] : [])];
+}
+
+// What was really charged before for something like this one-off (founder, 14 Nov 2026): from quotes already made for anyone, newest first, at most three different prices,
+// each with the client and the day. Only recorded prices, never a guess and never a cost or margin. "Like it" is the same words, or a shared word of four letters or more.
+const words = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).filter((w) => !GENERIC.has(w)));
+export async function pastPrices(a: Actor, item: string): Promise<{ sell: number; currency: string; note: string }[]> {
+  const mine = item.trim().toLowerCase(), mw = words(item);
+  const at = new Map((await a.dal.find<{ entity: string; at: Date | string }>('audit_log', { action: 'quote.drafted' })).map((e) => [e.entity, +new Date(e.at)]));
+  const names = new Map((await a.dal.find<{ id: string; name: string }>('counterparties')).map((c) => [c.id, c.name]));
+  const seen = new Set<string>(), out: { sell: number; currency: string; note: string; when: number }[] = [];
+  const quotes = (await a.dal.find<{ id: string; client_id: string; status: string; items: { item: string; sell: number; currency: string }[] }>('quotes')).filter((q) => q.status !== 'rejected')
+    .sort((x, y) => (at.get(`quote:${y.id}`) ?? 0) - (at.get(`quote:${x.id}`) ?? 0));
+  for (const q of quotes) for (const l of q.items) {
+    const same = l.item.trim().toLowerCase() === mine || [...words(l.item)].some((w) => mw.has(w));
+    const key = `${l.sell}${l.currency}`;
+    if (!same || seen.has(key) || out.length >= 3) continue;
+    seen.add(key);
+    const when = at.get(`quote:${q.id}`);
+    out.push({ sell: l.sell, currency: l.currency, when: when ?? 0, note: `${money(l.sell)} ${l.currency} for ${names.get(q.client_id) ?? 'a client'}${when ? `, ${new Date(when).toISOString().slice(0, 10)}` : ''}${l.item.trim().toLowerCase() === mine ? '' : ` (as "${l.item.slice(0, 40)}")`}` });
+  }
+  return out;
+}
+
 export async function prepareQuote(a: Actor, parse: QuoteParser, threadId: string, text: string, now = new Date()): Promise<void> {
   const th = await sessionThread(a, threadId);
   const client = await getClient(a, th.client_id);
@@ -101,48 +141,80 @@ export async function prepareQuote(a: Actor, parse: QuoteParser, threadId: strin
   const prices = await a.dal.find<PriceRow>('prices');
   const known = [...new Set(prices.map((p) => p.item))];
   const suppliers = new Map((await a.dal.find<{ id: string; name: string }>('counterparties')).map((c) => [c.id, c.name]));
-  const parsed = known.length ? await parse(text, known) : null;
-  if (!parsed?.lines.length) return void await say(known.length
-    ? `I could not tell what to quote. I can only quote items that have a price on record, and nothing here matched one. On record: ${known.slice(0, 8).join(', ')}${known.length > 8 ? ' and more' : ''}. Say which item, how many, and either the price or how much over cost, for example "500 of ${known[0]} at 12% over cost". If this job has no price on record yet, add its rate in Memory first, then ask again.`
-    : 'There are no prices on record yet, so I cannot quote anything. Add them in Memory first.', undefined, known.length ? 'question' : null);
+  const parsed = await parse(text, known); // with nothing on record it can still read a one-off line
+  if (!parsed?.lines.length) return void await say(`I could not tell what to quote. Say what it is, how many, and the price, for example "1 of delivery to the north office at 120 USD", or, for something on the price list, how much over cost, for example "${known.length ? `500 of ${known[0]}` : '500 of item-a'} at 12% over cost".${known.length ? ` On the price list: ${known.slice(0, 8).join(', ')}${known.length > 8 ? ' and more' : ''}.` : ''} Anything that is not on the price list can be quoted as a one-off: just tell me its price.`, undefined, 'question');
   const today = now.toISOString().slice(0, 10);
-  const lines: QuoteLine[] = [], problems: string[] = [], old: string[] = [];
+  const lines: QuoteLine[] = [], problems: string[] = [], old: string[] = [], offers: string[] = [], customs: ParsedLine[] = [], curs = new Set<string>();
   for (const l of parsed.lines) {
+    if (l.custom) { customs.push(l); continue; } // handled below, once the currencies of the lines on record are known
     const rows = prices.filter((p) => p.item.toLowerCase() === l.item.toLowerCase() && (!day(p.valid_from) || day(p.valid_from)! <= today) && (!day(p.valid_to) || day(p.valid_to)! >= today));
     if (!rows.length) { problems.push(`There is no price on record for ${l.item} that is valid today.`); continue; }
     let use = rows;
-    if (rows.length > 1) { // naming the supplier ("from Mill") picks one; otherwise it is asked, never guessed
+    if (rows.length > 1) { // naming the supplier ("from Supplier Gamma") picks one; otherwise it is asked, never guessed
       const named = rows.filter((p) => suppliers.get(p.counterparty_id) && mentions(text, suppliers.get(p.counterparty_id)!));
       if (named.length === 1) use = named;
-      else { problems.push(`There is more than one price on record for ${l.item}, from ${[...new Set(rows.map((p) => suppliers.get(p.counterparty_id) ?? 'a supplier'))].join(' and ')}. Say which supplier, for example "from ${suppliers.get(rows[0].counterparty_id) ?? 'the supplier'}".`); continue; }
+      else {
+        const names = [...new Set(rows.map((p) => suppliers.get(p.counterparty_id) ?? 'a supplier'))];
+        problems.push(`There is more than one price on record for ${l.item}, from ${names.join(' and ')}. Say which supplier.`);
+        offers.push(choicesBlock(`Which supplier for ${l.item}?`, names.map((n) => `from ${n}`)));
+        continue;
+      }
     }
-    if (l.sell === undefined && l.markup === undefined) { problems.push(`For ${l.item}, say the price to quote or how much over cost.`); continue; }
+    if (l.sell === undefined && l.markup === undefined) {
+      problems.push(`For ${l.item}, say the price to quote or how much over cost.`);
+      const tries = await markupOptions(a, th.client_id);
+      if (tries.length) offers.push(choicesBlock(`How should I price ${l.item}?`, tries));
+      continue;
+    }
     if (use[0].confirmed_at && now.getTime() - new Date(use[0].confirmed_at).getTime() > PRICE_STALE_DAYS * 86_400_000) old.push(l.item);
+    curs.add(use[0].currency);
     lines.push({ item: l.item, priceId: use[0].id, quantity: l.quantity, ...(l.sell !== undefined ? { sell: l.sell } : { markup: l.markup }) });
   }
-  if (problems.length) return void await say(`I did not make a quote. ${problems.join(' ')}`, undefined, 'question');
-  const r = await draftQuote(a, { clientId: th.client_id, lines }, now);
+  // One-off lines: something with no price on record, priced by the person (founder, 13 Nov 2026: a lot of work is ad hoc). The currency is what they said, else the one
+  // the other lines are in, else the only currency this business has on record; otherwise it is asked, never assumed.
+  const only = new Set(prices.map((p) => p.currency));
+  for (const l of customs) {
+    const cur = (l.currency ?? (curs.size === 1 ? [...curs][0] : only.size === 1 ? [...only][0] : undefined))?.toUpperCase();
+    if (l.sell === undefined || !(l.sell > 0)) {
+      const past = await pastPrices(a, l.item);
+      problems.push(`"${l.item}" is not on the price list, so I need your price for it (and what it costs you, if you want the margin worked out). Quote it as a one-off by telling me the price, for example "at 120 USD, cost 90".${past.length ? ` Earlier quotes for something like it: ${past.map((p) => p.note).join('; ')}. Tap one to use that price again.` : ''}`);
+      offers.push(choicesBlock(`"${l.item.slice(0, 60)}" has no price on record. What now?`, [...past.map((p) => `${l.quantity ?? 1} of ${l.item.slice(0, 60)} at ${p.sell} ${p.currency}`), `Ask the suppliers for a price on ${l.item.slice(0, 40)}`, 'I will give the price myself']));
+      continue;
+    }
+    if (!cur || !/^[A-Z]{3}$/.test(cur)) { problems.push(`In which currency is the price for "${l.item}"?`); continue; }
+    curs.add(cur);
+    lines.push({ item: l.item, quantity: l.quantity, sell: l.sell, adhoc: { cost: l.cost, currency: cur, source: `chat_thread:${threadId}`, by: a.profileId } });
+  }
+  if (problems.length) return void await say(`I did not make a quote. ${problems.join(' ')}${offers[0] ?? ''}`, undefined, 'question');
+  // One currency for the quote when the person asked for one, or when the lines are in different ones (then the first line's): converted at the rate an admin set, never a guessed one.
+  const asked = parsed.currency && /^[A-Za-z]{3}$/.test(parsed.currency) ? parsed.currency.toUpperCase() : undefined;
+  const r = await draftQuote(a, { clientId: th.client_id, lines, currency: asked ?? (curs.size > 1 ? [...curs][0] : undefined) }, now);
   if (r.status === 'incomplete') return void await say(`I did not make a quote. ${r.problems.join(' ')}`, undefined, 'question');
   await attach(a, th.client_id, 'quote', r.quoteId, `quote:${r.quoteId}`);
   const [q] = await a.dal.find<{ items: { item: string; sell: number; quantity: number; currency: string; unit: string | null }[] }>('quotes', { id: r.quoteId });
   const verdict = r.check.status === 'below' ? ' This is BELOW your margin threshold.' : r.check.status === 'threshold_not_set' ? ' No margin threshold is set, so it is yours to judge.' : '';
   const pct = r.margin === null ? 'unknown' : `${(r.margin * 100).toFixed(1)}%`;
-  await say(`Here is the quote for ${client.name}, not done yet:\n${describe(q)}\nTotal ${totalOf(q)}. Margin ${pct} over cost.${verdict}${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}${old.length ? ` The price for ${old.join(', ')} was last confirmed over ${PRICE_STALE_DAYS} days ago: check it is still right.` : ''}\n"Do it" approves this quote and moves ${client.name} to Quoted. ${await sendNote(a)}`, r.approvalId);
+  await say(`Here is the quote${r.code ? ` ${r.code}` : ''} for ${client.name}, not done yet:\n${describe(q, true)}\nTotal ${totalOf(q)}. Margin ${pct} over cost.${verdict}${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}${old.length ? ` The price for ${old.join(', ')} was last confirmed over ${PRICE_STALE_DAYS} days ago: check it is still right.` : ''}\n"Do it" approves this quote and moves ${client.name} to Quoted. ${await sendNote(a)}`, r.approvalId);
 }
 
 // "Same as last time": the items, quantities and prices of this client's most recent quote that was not turned down, made again as a new preview. It goes
 // through the same price rules as any quote (a price valid today, one supplier, margin against the threshold), so a changed cost shows up in the preview.
-export async function prepareRepeat(a: Actor, threadId: string, now = new Date()): Promise<void> {
+export async function prepareRepeat(a: Actor, threadId: string, now = new Date(), fallback?: QuoteParser): Promise<void> {
   const th = await sessionThread(a, threadId);
   const mine = (await a.dal.find<{ id: string; status: string; items: { item: string; quantity: number; sell: number }[] }>('quotes', { client_id: th.client_id })).filter((q) => q.status !== 'rejected' && q.items.length);
   const at = new Map((await a.dal.find<{ entity: string; at: Date | string }>('audit_log', { action: 'quote.drafted' })).map((e) => [e.entity, +new Date(e.at)]));
   const last = mine.sort((x, y) => (at.get(`quote:${y.id}`) ?? 0) - (at.get(`quote:${x.id}`) ?? 0))[0];
+  // No saved quote, but the person asked for one earlier in this chat (a helper may have only written it as text): quote from what they said, as a real preview.
+  if (!last && fallback) {
+    const said = (await a.dal.find<{ seq: number | string; role: string; content: string }>('chat_messages', { thread_id: threadId })).filter((m) => m.role === 'user').sort((x, y) => Number(x.seq) - Number(y.seq)).slice(-5, -1).map((m) => m.content);
+    if (said.length) return await prepareQuote(a, fallback, threadId, said.join('\n').slice(-4000), now);
+  }
   if (!last) return void await post(a, threadId, 'agent', 'There is no earlier quote for this client to repeat. Say what to quote, for example "quote 100 of WIDGET-A at 12% over cost".', undefined, 'question');
   await prepareQuote(a, async () => ({ lines: last.items.map((l) => ({ item: l.item, quantity: l.quantity, sell: l.sell })) }), threadId, 'the same as last time', now);
 }
 
 // The card for this client, still waiting: a quote or a message to them. Anything else reads as missing.
-type MsgKind = 'quote' | 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting' | 'payment_request' | 'supplier_order' | 'rfq';
+type MsgKind = 'quote' | 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting' | 'payment_request' | 'supplier_order' | 'rfq' | 'supplier_chase' | 'checkin' | 'renewal';
 async function pending(a: Actor, threadId: string, approvalId: string) {
   const th = await sessionThread(a, threadId);
   const ap = await getApproval(a.dal, approvalId).catch(() => undefined);
@@ -158,8 +230,9 @@ async function pending(a: Actor, threadId: string, approvalId: string) {
   return { kind, quoteId, text, supplierIds, orderId, client: await getClient(a, th.client_id) };
 }
 
-const describe = (q: { items: { item: string; sell: number; quantity: number; currency: string; unit: string | null }[] }) =>
-  q.items.map((l) => `- ${l.quantity} × ${l.item} at ${money(l.sell)} ${l.currency}${l.unit ? ` per ${l.unit}` : ''}`).join('\n');
+// `mark` adds a note to one-off lines (for the person deciding); the text that goes to the client never has it.
+const describe = (q: { items: { item: string; sell: number; quantity: number; currency: string; unit: string | null; adhoc?: boolean }[] }, mark = false) =>
+  q.items.map((l) => `- ${l.quantity} × ${l.item} at ${money(l.sell)} ${l.currency}${l.unit ? ` per ${l.unit}` : ''}${mark && l.adhoc ? ' (one-off, not from the price book)' : ''}`).join('\n');
 const totalOf = (q: { items: { sell: number; quantity: number; currency: string }[] }) => `${money(q.items.reduce((s, l) => s + l.sell * l.quantity, 0))} ${q.items[0].currency}`;
 
 // An order confirmation or a payment reminder, from the latest approved quote of this client. Fixed wording; no model writes it.
@@ -175,7 +248,7 @@ export async function prepareMessage(a: Actor, threadId: string, kind: 'confirma
     ? `Dear ${client.name},\n\nThank you for your order. This confirms:\n${describe(q)}\nTotal: ${totalOf(q)}.\n\nPlease tell us if anything here is not right.`
     : `Dear ${client.name},\n\nA friendly reminder that payment of ${totalOf(q)} for this order is still outstanding:\n${describe(q)}\n\nIf you have already paid, please ignore this note and tell us the date so we can update our records.`;
   const r = await draftClientMessage(a, { clientId: th.client_id, kind, quoteId: q.id, text });
-  await say(`Here is the ${kind === 'confirmation' ? 'order confirmation' : 'payment reminder'} for ${client.name}, not done yet:\n\n${text}\n\n"Do it" approves this text${kind === 'confirmation' ? ` and moves ${client.name} to Confirmed` : ''}. ${await sendNote(a)}`, r.approvalId);
+  await say(`Here is the ${kind === 'confirmation' ? 'order confirmation' : 'payment reminder'}${r.code ? ` ${r.code}` : ''} for ${client.name}, not done yet:\n\n${text}\n\n"Do it" approves this text${kind === 'confirmation' ? ` and moves ${client.name} to Confirmed` : ''}. ${await sendNote(a)}`, r.approvalId);
 }
 
 // A quiet quote (Phase 1): fixed wording from the approved quote, no model. It is a draft with a card and one button like every other message.
@@ -198,6 +271,47 @@ Please tell us if you would like to go ahead, or if you would like anything chan
 ${text}
 
 "Do it" approves this text. ${await sendNote(a)}`, r.approvalId);
+  return r;
+}
+
+// --- Chasing (founder, 14 Nov 2026) -------------------------------------------------------------------------------------------------------
+// Things that wait on someone else get a prepared nudge. Each is fixed wording (no model), a draft with the usual card and one button, in the chat of the client it is
+// about; the choosing of WHAT to chase is in chat/chase.ts and agents/admin.ts. Nothing here sends, and none of it repeats without a limit.
+
+// A friendly check-in with a client who has ordered regularly and has been silent for a while.
+export async function prepareCheckIn(a: Actor, threadId: string, lastOrder: string): Promise<{ approvalId: string }> {
+  const th = await sessionThread(a, threadId);
+  const client = await getClient(a, th.client_id);
+  const text = `Dear ${client.name},\n\nIt has been a while since your last order with us (${lastOrder}). We would be glad to help again: tell us if there is anything you need, or if what you need has changed.\n\nThank you.`;
+  const r = await draftClientMessage(a, { clientId: th.client_id, kind: 'checkin', quoteId: '', text });
+  await appendAudit(a.dal, { actor: 'agent:sales', action: 'chase.checkin_prepared', entity: `counterparty:${th.client_id}`, after: { last_order: lastOrder, approval: r.approvalId } });
+  await post(a, threadId, 'agent', `${client.name} has ordered regularly and has not been in touch for a while. Here is a friendly check-in, not done yet:\n\n${text}\n\n"Do it" approves this text. ${await sendNote(a)}`, r.approvalId);
+  return r;
+}
+
+// A reminder to a supplier whose order has had no answer. It sits in the chat of the client the order is for; the order itself is not changed.
+export async function prepareSupplierChase(a: Actor, orderId: string): Promise<{ approvalId: string } | null> {
+  const [o] = await a.dal.find<SupplierOrderRow>('supplier_orders', { id: orderId });
+  const threadId = o && (await a.dal.find<{ id: string }>('chat_threads', { client_id: o.client_id }))[0]?.id;
+  const supplier = o && (await a.dal.find<{ id: string; name: string }>('counterparties', { id: o.supplier_id }))[0];
+  if (!o || !threadId || !supplier) return null;
+  const client = await getClient(a, o.client_id);
+  const sent = day(o.approved_at ?? o.created_at);
+  const text = `Hello ${supplier.name},\n\nOn ${sent} we sent you this order:\n${orderLines(o.items)}\n\nWe have not had a confirmation yet. Could you please confirm that you have it, and tell us when we can expect delivery?\n\nThank you.`;
+  const r = await draftSupplierMessage(a, { clientId: o.client_id, supplierIds: [supplier.id], kind: 'supplier_chase', quoteId: o.quote_id, orderId: o.id, text });
+  await appendAudit(a.dal, { actor: 'agent:sales', action: 'chase.supplier_prepared', entity: `supplier_order:${o.id}`, source: `quote:${o.quote_id}`, after: { approval: r.approvalId } });
+  await post(a, threadId, 'agent', `${supplier.name} has not answered the order for ${client.name}. Here is a reminder to them, not done yet:\n\n${text}\n\n"Do it" approves this text. ${await sendNote(a, supplier.name)}`, r.approvalId);
+  return r;
+}
+
+// A note asking to renew something that is about to end (a contract, a licence, an agreement) with a client it is with. Memory says when it ends; this only words the ask.
+export async function prepareRenewal(a: Actor, threadId: string, o: { itemId: string; field: string; ends: string }): Promise<{ approvalId: string }> {
+  const th = await sessionThread(a, threadId);
+  const client = await getClient(a, th.client_id);
+  const text = `Dear ${client.name},\n\nOur arrangement "${o.field}" ends on ${o.ends}. If you would like to continue it, please tell us and we will take care of the renewal. If anything should change, let us know.\n\nThank you.`;
+  const r = await draftClientMessage(a, { clientId: th.client_id, kind: 'renewal', quoteId: '', text });
+  await appendAudit(a.dal, { actor: 'agent:admin', action: 'admin.renewal_prepared', entity: `memory_item:${o.itemId}`, source: `counterparty:${th.client_id}`, after: { ends: o.ends, approval: r.approvalId } });
+  await post(a, threadId, 'agent', `"${o.field}" with ${client.name} ends on ${o.ends}. Here is a note asking to renew it, not done yet:\n\n${text}\n\n"Do it" approves this text. ${await sendNote(a)}`, r.approvalId);
   return r;
 }
 
@@ -237,11 +351,12 @@ async function deliver(a: Actor, client: { id: string; name: string }, kind: str
   if (!(await sendingOn(a))) return { sent: false, line: `Sending is off, so nothing was sent to ${client.name}: send it yourself.` };
   const to = (await a.dal.find<{ email: string | null }>('counterparties', { id: client.id }))[0]?.email;
   if (!to) return { sent: false, line: `${client.name} has no email address on record, so nothing was sent. Add one on the client details page, or send it yourself.` };
-  if (!sender) return { sent: false, line: `No mail server is set up, so nothing was sent to ${client.name}: send it yourself.` };
+  const out = sender ?? await mailboxOutbox(a.dal).catch(() => null); // a mail server set by the host wins; otherwise the business's own connected mailbox
+  if (!out) return { sent: false, line: `No mailbox is connected to send from, so nothing was sent to ${client.name}: connect one in Settings, or send it yourself.` };
   try {
     // Replies go to the connected business mailbox, where the team reads them (founder, 10 Nov 2026).
     const replyTo = (await listMailboxes(a.dal)).find((m) => m.status === 'connected')?.username;
-    await sender.send({ to, subject, text: body, ...(replyTo && { replyTo }) });
+    await out.send({ to, subject, text: body, ...(replyTo && { replyTo }) });
     await appendAudit(a.dal, { actor: a.profileId, action: 'client.message_sent', entity: `counterparty:${client.id}`, after: { kind, approval: approvalId, to_domain: to.split('@')[1] ?? '' } });
     return { sent: true, line: `Sent to ${to}.` };
   } catch (e) {
@@ -265,10 +380,10 @@ export async function doIt(a: Actor, threadId: string, approvalId: string, sende
   const mine = changed?.text.replace(/\r\n/g, '\n').trim();
   if (mine && kind !== 'quote' && mine !== text.trim()) { await edit(a, approvalId, { text: mine }, changed?.reason?.trim().slice(0, 300) || undefined); text = mine; }
   else await approve(a, approvalId);
-  if (kind === 'supplier_order' || kind === 'rfq') return finishSupplierMessage(a, threadId, p, approvalId, text, sender);
+  if (kind === 'supplier_order' || kind === 'rfq' || kind === 'supplier_chase') return finishSupplierMessage(a, threadId, p, approvalId, text, sender);
   const stages = await stageList(a);
   const toStage = kind === 'quote' ? 'Quoted' : kind === 'confirmation' ? 'Confirmed' : null;
-  let body = text, subject = kind === 'confirmation' ? 'Your order confirmation' : kind === 'update' ? 'An update on your order' : kind === 'payment_request' ? 'Payment for your order' : kind === 'followup' ? 'Following up on your quote' : kind === 'reply' ? 'Re: your message' : kind === 'meeting' ? 'Following up on our meeting' : 'A reminder about your payment';
+  let body = text, subject = kind === 'confirmation' ? 'Your order confirmation' : kind === 'update' ? 'An update on your order' : kind === 'payment_request' ? 'Payment for your order' : kind === 'followup' ? 'Following up on your quote' : kind === 'reply' ? 'Re: your message' : kind === 'meeting' ? 'Following up on our meeting' : kind === 'checkin' ? 'Checking in' : kind === 'renewal' ? 'Renewing our arrangement' : 'A reminder about your payment';
   if (kind === 'quote') {
     await releaseQuote(a, quoteId);
     const [q] = await a.dal.find<Parameters<typeof describe>[0]>('quotes', { id: quoteId });
@@ -282,7 +397,10 @@ export async function doIt(a: Actor, threadId: string, approvalId: string, sende
     // The move rests on what the platform recorded: the approved quote, or the approved confirmation.
     await moveClient(a, client.id, toStage, kind === 'quote' ? { kind: 'quote', ref: quoteId } : { kind: 'approval', ref: approvalId }); moved = ` ${client.name} is now at ${toStage}.`; }
   const out = await deliver(a, client, kind, approvalId, subject, body, sender);
-  await post(a, threadId, 'agent', `Done. ${kind === 'quote' ? 'The quote is approved.' : 'Approved.'}${moved} ${out.line}${out.sent ? '' : `\n\nHere is the text to send yourself:\n\n${body}`}`);
+  // Approving below the margin threshold is allowed (founder, 13 Nov 2026) but never silent, whether it was the button or a yes in the chat.
+  const m = kind === 'quote' ? (await a.dal.find<{ after: { margin?: { status?: string; margin: number | null; threshold: number | null } } | null }>('audit_log', { action: 'quote.drafted', entity: `quote:${quoteId}` }))[0]?.after?.margin : undefined;
+  const warn = m?.status === 'below' && m.margin !== null && m.threshold !== null ? ` Warning: this quote is BELOW your margin threshold (${(m.margin * 100).toFixed(1)}% over cost against ${(m.threshold * 100).toFixed(1)}%), and it was approved anyway.` : '';
+  await post(a, threadId, 'agent', `Done. ${kind === 'quote' ? 'The quote is approved.' : 'Approved.'}${warn}${moved} ${out.line}${out.sent ? '' : `\n\nHere is the text to send yourself:\n\n${body}`}${kind === 'quote' ? `\n\n[Open the quote to print or save as a PDF](/quote/${quoteId})` : ''}`);
 }
 export async function notThis(a: Actor, threadId: string, approvalId: string, reason?: string): Promise<void> {
   await pending(a, threadId, approvalId);
@@ -504,10 +622,12 @@ export async function markSupplierPaid(a: Actor, orderId: string): Promise<void>
 // "Do it" on an order to a supplier or a request for a price: approved, then sent to each supplier if sending is on and they have an address.
 async function finishSupplierMessage(a: Actor, threadId: string, p: Awaited<ReturnType<typeof pending>>, approvalId: string, text: string, sender?: Outbox): Promise<void> {
   const suppliers = (await a.dal.find<{ id: string; name: string }>('counterparties', { type: 'supplier' })).filter((s) => p.supplierIds.includes(s.id));
-  const subject = p.kind === 'rfq' ? 'Request for a price' : 'Our order';
+  const subject = p.kind === 'rfq' ? 'Request for a price' : p.kind === 'supplier_chase' ? 'Following up on our order' : 'Our order';
   const lines: string[] = []; let sentAny = false;
   for (const s of suppliers) { const out = await deliver(a, s, p.kind, approvalId, subject, text, sender); lines.push(`${s.name}: ${out.line}`); sentAny ||= out.sent; }
-  if (p.orderId) {
+  if (p.kind === 'supplier_chase') { // a reminder changes nothing about the order itself: it stays as it was
+    await appendAudit(a.dal, { actor: a.profileId, action: 'supplier_order.chase_approved', entity: `supplier_order:${p.orderId}`, after: { sent: sentAny, approval: approvalId } });
+  } else if (p.orderId) {
     await a.dal.update('supplier_orders', { status: sentAny ? 'sent' : 'approved', approved_at: new Date().toISOString() }, { id: p.orderId });
     await appendAudit(a.dal, { actor: a.profileId, action: 'supplier_order.approved', entity: `supplier_order:${p.orderId}`, source: `quote:${p.quoteId}`, after: { sent: sentAny, approval: approvalId } });
   } else await appendAudit(a.dal, { actor: a.profileId, action: 'rfq.approved', entity: `counterparty:${p.client.id}`, after: { suppliers: suppliers.length, sent: sentAny, approval: approvalId } });
@@ -537,3 +657,33 @@ ${text}
 "Do it" approves this text. ${await sendNote(a)}`, r.approvalId);
   return true;
 }
+
+// What every helper is told about sending, read live (agents/brief.ts cannot know about the switch itself).
+registerPlatformFacts(async (a, threadId) => {
+  const th = threadId ? (await a.dal.find<{ client_id: string | null }>('chat_threads', { id: threadId }))[0] : undefined;
+  const client = th?.client_id ? (await a.dal.find<{ name: string; email: string | null }>('counterparties', { id: th.client_id }))[0] : undefined;
+  return { sending: await sendingOn(a), ...(client && { client }) };
+});
+
+// A price someone asked a supplier for has come in (its card was approved into the price book): the client's chat is told, with one tap to quote it. This only follows up on
+// requests a person made in a chat (rfq.prepared); it looks at nothing else and is not a price watcher. It tells once per request, and never quotes by itself.
+onPricesAdded(async (a, rows) => {
+  const asked = await a.dal.find<{ entity: string; after: { item?: string; quantity?: number | null; approval?: string } | null }>('audit_log', { action: 'rfq.prepared' });
+  const told = new Set((await a.dal.find<{ after: { approval?: string } | null }>('audit_log', { action: 'rfq.price_arrived' })).map((e) => e.after?.approval));
+  const threads = await a.dal.find<{ id: string; client_id: string | null }>('chat_threads');
+  for (const r of asked) {
+    const q = r.after;
+    if (!q?.item || !q.approval || told.has(q.approval)) continue;
+    const ap = await getApproval(a.dal, q.approval).catch(() => undefined);
+    if (ap?.status !== 'approved') continue; // only for a request that was really made
+    const want = q.item.toLowerCase();
+    const hit = rows.find((p) => { const have = p.item.toLowerCase(); return have === want || have.includes(want) || want.includes(have); });
+    const clientId = r.entity.slice(r.entity.indexOf(':') + 1), th = threads.find((x) => x.client_id === clientId);
+    if (!hit || !th) continue;
+    const client = (await a.dal.find<{ name: string }>('counterparties', { id: clientId }))[0]?.name ?? 'the client';
+    const qty = q.quantity ?? 1, short = hit.item.length <= 30;
+    const taps = short ? (await markupOptions(a, clientId)).map((o) => `Quote ${qty} of ${hit.item}: ${o}`) : [];
+    await post(a, th.id, 'agent', `A price for ${hit.item} has come in: ${hit.supplier} charges ${money(hit.value)} ${hit.currency}${hit.unit ? ` per ${hit.unit}` : ''}. You asked for it for ${client}. ${taps.length >= 2 ? 'Tap to quote it:' : `To quote it, say how many and the markup, for example "quote ${qty} of ${hit.item} at 12% over cost".`}${choicesBlock(`Quote ${hit.item} for ${client}?`, taps)}`, undefined, 'question');
+    await appendAudit(a.dal, { actor: 'agent:sales', action: 'rfq.price_arrived', entity: `counterparty:${clientId}`, source: `approval:${q.approval}`, after: { approval: q.approval, item: hit.item, supplier: hit.supplier } });
+  }
+});

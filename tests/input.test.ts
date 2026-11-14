@@ -125,7 +125,7 @@ test('"same as last time" repeats the client\'s latest quote as a new preview th
     expect(first).toContain('100 × WIDGET-A at 5.04');
     await prepareRepeat(s.o.actor, c.threadId);
     const again = (await messages(s.o.actor, c.threadId)).at(-1)!;
-    expect(again.content).toContain('Here is the quote for Acme, not done yet');
+    expect(again.content).toMatch(/Here is the quote QUO-\d{4}-\d{4} for Acme, not done yet/);
     expect(again.content).toContain('100 × WIDGET-A at 5.04');
     expect(again.approval_id).toBeTruthy();
     expect(await s.o.actor.dal.find('quotes', { client_id: c.clientId })).toHaveLength(2);

@@ -118,12 +118,12 @@ test('a stage moves only on recorded evidence, or by a person who is audited; a 
 test('"Do it" on a quote moves the client on the approved quote, and links the quote to the job', async () => {
   const { admin, employee } = await setup();
   const sup = randomUUID();
-  await admin.dal.insert('counterparties', { id: sup, type: 'supplier', name: 'Mill', terms: {} });
-  await admin.dal.insert('prices', { id: randomUUID(), counterparty_id: sup, item: 'cotton', value: 10, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#1' });
-  const quoter: QuoteParser = async () => ({ lines: [{ item: 'cotton', quantity: 5, markup: 0.2 }] });
+  await admin.dal.insert('counterparties', { id: sup, type: 'supplier', name: 'Supplier Gamma', terms: {} });
+  await admin.dal.insert('prices', { id: randomUUID(), counterparty_id: sup, item: 'item-one', value: 10, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#1' });
+  const quoter: QuoteParser = async () => ({ lines: [{ item: 'item-one', quantity: 5, markup: 0.2 }] });
   const quoteJev: Jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: 'quote', confidence: 0.95 } } }; } } });
   const c = await createClient(employee, 'Mine');
-  await send(employee, { jev: quoteJev, quoter, drafter: undefined as never, writer: undefined as never } as ChatDeps, 'quote him 5 cotton at 20%', c.threadId);
+  await send(employee, { jev: quoteJev, quoter, drafter: undefined as never, writer: undefined as never } as ChatDeps, 'quote him 5 item-one at 20%', c.threadId);
   const card = (await messages(employee, c.threadId)).at(-1)!.approval_id!;
   const job = (await currentJob(employee, c.clientId))!;
   expect((await jobLinks(employee, job.id)).map((l) => l.kind)).toEqual(['quote']);

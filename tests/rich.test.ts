@@ -22,3 +22,10 @@ test('choices become buttons that send the option as text; multi gives ticks; on
   expect(many).toContain('type="checkbox" name="pick" value="A"');
   expect(r('```choices\nOnly\n- one\n```')).not.toContain('<button');
 });
+
+test('a link in a message may only point inside this site', () => {
+  expect(r('[Open it](/quote/abc-123)')).toContain('<a href="/quote/abc-123">Open it</a>');
+  expect(r('[x](//evil.example/a)')).not.toContain('<a ');
+  expect(r('[x](https://evil.example)')).not.toContain('<a ');
+  expect(r('[x](javascript:alert(1))')).not.toContain('<a ');
+});

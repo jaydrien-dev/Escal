@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { FAILED_JOB_FLAG_DAYS, PRICE_ENDS_WITHIN_DAYS, QUIET_CLIENT_BUSINESS_DAYS, UNANSWERED_AFTER_BUSINESS_DAYS } from '../config/asks.ts';
+import { FAILED_JOB_FLAG_DAYS, PRICE_ENDS_WITHIN_DAYS, QUIET_CLIENT_BUSINESS_DAYS, REORDER_MIN_ORDERS, REORDER_STOP_AFTER_GAPS, UNANSWERED_AFTER_BUSINESS_DAYS } from '../config/asks.ts';
 import { businessDaysBetween } from '../chat/followup.ts';
 import { LOST, stagesFrom } from '../chat/clients.ts';
 import { accuracyOf, APPROVAL_CONFIG } from '../approvals/approvals.ts';
@@ -82,7 +82,8 @@ const priceEnds: Loop = {
       if (!to || to < today || to > until) continue;
       // A later price for the same supplier and item (no end, or ending after this one) means it is covered.
       if (prices.some((q) => q.id !== p.id && q.counterparty_id === p.counterparty_id && q.item.toLowerCase() === p.item.toLowerCase() && (!q.valid_to || day(q.valid_to) > to))) continue;
-      out.push({ key: `price_ends:${p.id}`, source: `price:${p.id}`, summary: `${names.get(p.counterparty_id) ?? 'A supplier'}'s price for ${p.item} (${p.value} ${p.currency}) ends on ${to}`, reason: 'No newer price for the same item and supplier is on record, so quotes after that date will find none. Ask for a fresh price list.', urgent: to <= day(new Date(s.now.getTime() + 2 * 86_400_000)) });
+      out.push({ key: `price_ends:${p.id}`, source: `price:${p.id}`, summary: `${names.get(p.counterparty_id) ?? 'A supplier'}'s price for ${p.item} (${p.value} ${p.currency}) ends on ${to}`, reason: 'No newer price for the same item and supplier is on record, so quotes after that date will find none. Ask for a fresh price list: a note you can send is below (it is not sent for you).',
+        draft: `Hello ${names.get(p.counterparty_id) ?? 'there'},\n\nYour price for ${p.item} (${p.value} ${p.currency}) is valid until ${to}. Could you please send your updated price list, with the date it starts and how long it is valid?\n\nThank you.`, urgent: to <= day(new Date(s.now.getTime() + 2 * 86_400_000)) });
     }
     return out;
   },
@@ -162,7 +163,40 @@ const suggestQuotes: Loop = {
   },
 };
 
-export const STANDING: Loop[] = [unansweredMail, quietClients, priceEnds, mailboxHealth, overdueActions, failedJobs, trustOffer, suggestQuotes];
+// A client who usually reorders (founder, 13 Nov 2026): from the days their quotes were approved, only a pattern in their OWN history (at least REORDER_MIN_ORDERS), never a price
+// or a guess. "Usually" is the middle of the gaps between their orders. It is flagged once they are as late as that usual gap, and stops when they are far past it. The link opens
+// their chat with "same as last time" typed in; the preview that makes still needs "Do it". Nothing is made or sent here. A client already being quoted again is left alone.
+const reorders: Loop = {
+  id: 'reorders', agent: 'sales', title: 'Clients who usually reorder', goal: 'A regular client is not forgotten when their next order is due.',
+  reads: ['counterparties', 'quotes', 'approvals', 'chat_threads'], everyMinutes: 720, usesModel: false, repeatAfterDays: 14,
+  async look(s) {
+    const quotes = await s.read<{ id: string; client_id: string; status: string }>('quotes');
+    const owner = new Map(quotes.filter((q) => q.status === 'approved').map((q) => [`quote:${q.id}`, q.client_id]));
+    const being = new Set(quotes.filter((q) => q.status === 'draft' || q.status === 'pending_approval').map((q) => q.client_id));
+    const when = new Map<string, number[]>();
+    for (const ap of await s.read<{ decided_at: Date | string | null; proposal: { source?: { ref?: string } } | null }>('approvals', { status: 'approved' })) {
+      const c = owner.get(ap.proposal?.source?.ref ?? '');
+      if (c && ap.decided_at) when.set(c, [...(when.get(c) ?? []), new Date(ap.decided_at).getTime()]);
+    }
+    const names = new Map((await s.read<Client>('counterparties', { type: 'client' })).filter((c) => c.stage !== LOST).map((c) => [c.id, c.name]));
+    const threads = await s.read<Thread>('chat_threads');
+    const out: Finding[] = [], DAY = 86_400_000;
+    for (const [id, all] of when) {
+      const times = [...new Set(all.map((t) => Math.floor(t / DAY)))].sort((x, y) => x - y); // two approvals on one day are one order
+      const name = names.get(id), th = threads.find((x) => x.client_id === id);
+      if (!name || !th || being.has(id) || times.length < REORDER_MIN_ORDERS) continue;
+      const gaps = times.slice(1).map((t, i) => t - times[i]).sort((x, y) => x - y);
+      const usual = gaps.length % 2 ? gaps[(gaps.length - 1) / 2] : (gaps[gaps.length / 2 - 1] + gaps[gaps.length / 2]) / 2;
+      const since = Math.floor(s.now.getTime() / DAY) - times[times.length - 1];
+      if (usual < 1 || since < usual || since > usual * REORDER_STOP_AFTER_GAPS) continue;
+      out.push({ key: `reorder:${id}:${times[times.length - 1]}`, source: `counterparty:${id}`, lane: 'decide', link: `/chat/t/${th.id}?say=${encodeURIComponent('same as last time')}`,
+        summary: `${name} usually reorders about every ${Math.round(usual)} days; the last was ${since} days ago`, reason: `Worked out from the ${times.length} days their quotes were approved. A preview of the same order as last time is one tap away, and nothing happens until you press "Do it".` });
+    }
+    return out;
+  },
+};
+
+export const STANDING: Loop[] = [unansweredMail, quietClients, priceEnds, mailboxHealth, overdueActions, failedJobs, trustOffer, suggestQuotes, reorders];
 
 let registered = false;
 export function registerStandingLoops(): void {

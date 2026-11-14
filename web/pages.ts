@@ -14,11 +14,11 @@ import type { MemoryCard } from './tabs.ts';
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => ENTITIES[c]);
 
-// Three tabs (founder, 8 Nov 2026): Inbox, Chat, Settings. Memory and privacy, and the helpers and rules, are pages reached from Settings.
-export const TABS = ['inbox', 'chat', 'settings'] as const;
+// Four tabs (founder, 8 and 14 Nov 2026): Inbox, Chat, Helpers, Settings. Memory and privacy, and the helpers and rules, are pages reached from Settings.
+export const TABS = ['inbox', 'chat', 'helpers', 'settings'] as const;
 export type Tab = (typeof TABS)[number] | 'business' | 'memory';
 
-export interface Ctx { lang: Lang; path: string; waiting?: number; paused?: boolean; admin?: boolean }
+export interface Ctx { lang: Lang; path: string; waiting?: number; helpersNeed?: number; paused?: boolean; admin?: boolean }
 export interface CardData { ap: ApprovalRow; workflow: string | null; names: Map<string, string> }
 
 const THEME = colour('brand');
@@ -32,7 +32,7 @@ const show = (v: unknown): string => v === null || v === undefined ? '—'
 export function page(c: Ctx, title: string, body: string, activeTab?: Tab): string {
   const active = activeTab === 'business' || activeTab === 'memory' ? 'settings' : activeTab; // those pages belong to Settings
   const nav = active === undefined ? '' : `<nav class="tabs" aria-label="${esc(t(c.lang, 'nav.label'))}">${TABS.map((x) =>
-    `<a href="/${x}"${x === active ? ' aria-current="page"' : ''}>${esc(t(c.lang, `tab.${x}`))}${x === 'inbox' && c.waiting ? ` <span class="count" aria-label="${esc(t(c.lang, 'inbox.waiting', { n: c.waiting }))}">${c.waiting}</span>` : ''}</a>`).join('')}</nav>`;
+    `<a href="/${x}"${x === active ? ' aria-current="page"' : ''}>${esc(t(c.lang, `tab.${x}`))}${x === 'helpers' && c.helpersNeed ? ` <span class="count" aria-label="${esc(t(c.lang, 'helpers.needsYou', { n: c.helpersNeed }))}">${c.helpersNeed}</span>` : ''}${x === 'inbox' && c.waiting ? ` <span class="count" aria-label="${esc(t(c.lang, 'inbox.waiting', { n: c.waiting }))}">${c.waiting}</span>` : ''}</a>`).join('')}</nav>`;
   const langs = LANGS.map((l) => `<a href="${esc(c.path)}?lang=${l}" lang="${l}"${l === c.lang ? ' aria-current="true"' : ''}>${LANG_NAMES[l]}</a>`).join('');
   const out = active === undefined ? '' : `<form method="post" action="/logout"><button>${esc(t(c.lang, 'logout'))}</button></form>`;
   return `<!doctype html><html lang="${c.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`

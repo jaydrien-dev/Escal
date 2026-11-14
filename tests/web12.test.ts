@@ -165,7 +165,9 @@ test('pausing an agent from the Business tab takes effect, and turning it on aga
     await expect(gate(s.o.actor, 'builder')).rejects.toThrow(/paused/);
     page = (await s.go('/business?ok=agents.nowPaused&agent=builder')).text;
     expect(page).toContain('the Builder is paused.');
-    expect(page).toContain('Turn on');
+    const helpers = (await s.go('/helpers')).text; // and the Helpers tab says so and offers to turn it on
+    expect(helpers).toMatch(/Builder<\/strong><\/span> <span class="tag paused">Paused/);
+    expect(helpers).toContain('Turn on');
     expect(page).toMatch(/Builder<\/strong> <span class="tag paused">Paused/); // the diagram agrees
     await s.go('/business/agents/builder/resume', { method: 'POST' });
     await gate(s.o.actor, 'builder');
@@ -1133,11 +1135,11 @@ test('client pages: adding a client, the stage and job and note forms, a preview
 
     // a preview waiting for the button shows both buttons, and pressing one is a normal form post
     const sup = randomUUID();
-    await s.o.actor.dal.insert('counterparties', { id: sup, type: 'supplier', name: 'Mill', terms: {} });
-    await s.o.actor.dal.insert('prices', { id: randomUUID(), counterparty_id: sup, item: 'cotton', value: 10, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#1' });
+    await s.o.actor.dal.insert('counterparties', { id: sup, type: 'supplier', name: 'Supplier Gamma', terms: {} });
+    await s.o.actor.dal.insert('prices', { id: randomUUID(), counterparty_id: sup, item: 'item-one', value: 10, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#1' });
     const { prepareQuote } = await import('../chat/session.ts');
     const threadId = path.split('/').pop()!;
-    await prepareQuote(s.o.actor, async () => ({ lines: [{ item: 'cotton', quantity: 5, markup: 0.2 }] }), threadId, 'quote 5 cotton at 20%');
+    await prepareQuote(s.o.actor, async () => ({ lines: [{ item: 'item-one', quantity: 5, markup: 0.2 }] }), threadId, 'quote 5 item-one at 20%');
     page = (await s.go(path)).text;
     expect(page).toContain('not done yet');
     expect(page).toContain('action="' + path + '/do"');

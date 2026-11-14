@@ -16,8 +16,8 @@ async function setup() {
   const emp = await addMember(db, admin, 'e@x.test', 'employee');
   const employee = await authenticate(db, emp.token);
   const sup = randomUUID();
-  await admin.dal.insert('counterparties', { id: sup, type: 'supplier', name: 'Mill', terms: {} });
-  await admin.dal.insert('prices', { id: randomUUID(), counterparty_id: sup, item: 'cotton', value: 10, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#1' });
+  await admin.dal.insert('counterparties', { id: sup, type: 'supplier', name: 'Supplier Gamma', terms: {} });
+  await admin.dal.insert('prices', { id: randomUUID(), counterparty_id: sup, item: 'item-one', value: 10, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#1' });
   return { db, admin, employee };
 }
 type S = Awaited<ReturnType<typeof setup>>;
@@ -33,7 +33,7 @@ const jevClient: Jev = allowPrivacy({ threshold: 0.7, client: { async call() { r
 // A client with an approved quote, at Quoted: the starting point of the quiet-quote tests.
 async function quoted(s: S, name = 'Acme', email = 'buyer@acme.test') {
   const c = await createClient(s.employee, name, { email });
-  await prepareQuote(s.employee, quoter, c.threadId, 'quote 10 cotton at 20%');
+  await prepareQuote(s.employee, quoter, c.threadId, 'quote 10 item-one at 20%');
   await doIt(s.employee, c.threadId, (await lastCard(s, c.threadId)).approval_id!);
   expect((await getClient(s.employee, c.clientId)).stage).toBe('Quoted');
   return c;
@@ -55,7 +55,7 @@ test('a quote met by silence gets a follow-up drafted; it waits, never repeats w
   expect(await sweepQuiet(s.admin.dal, later(14))).toBe(1);
   const card = await lastCard(s, c.threadId);
   expect(card.content).toContain('has not replied to the quote');
-  expect(card.content).toContain('10 × cotton at 12 USD per kg'); // fixed wording from the approved quote
+  expect(card.content).toContain('10 × item-one at 12 USD per kg'); // fixed wording from the approved quote
   expect(card.content).not.toMatch(/margin|cost price/i);
   expect(card.approval_id).toBeTruthy();
   expect(await sweepQuiet(s.admin.dal, later(15))).toBe(0); // the first is still waiting for a person
@@ -73,7 +73,7 @@ test('no follow-up once the client has written or moved on from Quoted, or while
   const wrote = await quoted(s, 'Writer', 'w@client.test');
   const moved = await quoted(s, 'Mover', 'm@client.test');
   const fresh = await createClient(s.employee, 'Fresh', { email: 'f@client.test' });
-  await prepareQuote(s.employee, quoter, fresh.threadId, 'quote 10 cotton at 20%'); // a preview nobody pressed yet
+  await prepareQuote(s.employee, quoter, fresh.threadId, 'quote 10 item-one at 20%'); // a preview nobody pressed yet
   await setClientStage(s.employee, moved.clientId, 'Confirmed');
   await new Promise((r) => setTimeout(r, 20));
   await intakeClientMail(s.admin.dal, jevClient, { documentId: randomUUID(), own: [], sender: 'w@client.test', subject: 'Re: quote' });
@@ -86,7 +86,7 @@ test('mail from before the quote was approved does not count as a reply; only ma
   const c = await createClient(s.employee, 'Early', { email: 'e@client.test' });
   await intakeClientMail(s.admin.dal, jevClient, { documentId: randomUUID(), own: [], sender: 'e@client.test', subject: 'Hello' }); // before any quote
   await new Promise((r) => setTimeout(r, 20));
-  await prepareQuote(s.employee, quoter, c.threadId, 'quote 10 cotton at 20%');
+  await prepareQuote(s.employee, quoter, c.threadId, 'quote 10 item-one at 20%');
   await doIt(s.employee, c.threadId, (await lastCard(s, c.threadId)).approval_id!);
   expect(await sweepQuiet(s.admin.dal, later(14))).toBe(1);
 });
@@ -115,14 +115,14 @@ test('a client mail that needs an answer leaves a reply draft with one button; n
 test('an enquiry for prices leaves a quote preview waiting, made by the same price rules', async () => {
   const s = await setup();
   const c = await createClient(s.employee, 'Acme', { email: 'buyer@acme.test' });
-  await intakeClientMail(s.admin.dal, jevMail('enquiry'), mail('Hello, please quote 500 cotton'), { writer, quoter });
+  await intakeClientMail(s.admin.dal, jevMail('enquiry'), mail('Hello, please quote 500 item-one'), { writer, quoter });
   const msgs = (await messages(s.employee, c.threadId)).map((m) => m.content);
   expect(msgs.some((m) => m.includes('This email asks for prices'))).toBe(true);
   const preview = await lastCard(s, c.threadId);
-  expect(preview.content).toContain('500 × cotton at 12 USD per kg');
+  expect(preview.content).toContain('500 × item-one at 12 USD per kg');
   expect(preview.approval_id).toBeTruthy();
   expect((await s.admin.dal.find<{ status: string }>('quotes'))[0].status).toBe('draft'); // not done until the button
-  await intakeClientMail(s.admin.dal, jevMail('enquiry'), mail('and 20 silk please'), { writer, quoter }); // nothing on record for it
+  await intakeClientMail(s.admin.dal, jevMail('enquiry'), mail('and 20 item-two please'), { writer, quoter }); // nothing on record for it
   expect((await lastCard(s, c.threadId)).content).toMatch(/could not tell what to quote/i);
 });
 

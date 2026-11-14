@@ -570,6 +570,9 @@ CREATE TABLE agent_tasks (
   tools_used jsonb NOT NULL DEFAULT '{}',
   plan jsonb NOT NULL DEFAULT '[]', -- the steps the helper set itself, and what each came to (Loop Engineering rule 1): recorded as the job goes
   node_id uuid,
+  priority smallint NOT NULL DEFAULT 2 CHECK (priority BETWEEN 1 AND 3), -- 1 first, 2 normal, 3 later: the order a helper takes its waiting jobs in
+  worker integer, -- which of the helper's numbered workers (Research 1, 2, 3) took it; set when it is picked up
+  started_at timestamptz,
   created_by uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz
@@ -1160,6 +1163,42 @@ CREATE TABLE snoozes (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 GRANT SELECT, INSERT ON snoozes TO escal_app;
+
+-- One unique code for everything the business makes or keeps, given by the Admin helper (agents/filing.ts). Given once; the app can add rows and read
+-- them, never change or delete one (no UPDATE or DELETE grant). A code is never reused: the code and the thing it files are each unique.
+CREATE TABLE filing_codes (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  kind text NOT NULL,
+  year integer NOT NULL,
+  seq integer NOT NULL,
+  code text NOT NULL,
+  ref text NOT NULL,
+  title text NOT NULL,
+  folder text NOT NULL,
+  filed_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, code),
+  UNIQUE (tenant_id, ref)
+);
+GRANT SELECT, INSERT ON filing_codes TO escal_app;
+
+-- "Do this again every so often" for a client (founder, 14 Nov 2026): when it falls due, the Sales helper prepares the same order as last time as a PREVIEW, for one tap.
+-- A rule never makes or sends anything by itself; it can be stopped, and it stops by itself if the client is Lost.
+CREATE TABLE repeat_rules (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  client_id uuid NOT NULL,
+  every_days integer NOT NULL CHECK (every_days BETWEEN 1 AND 366),
+  month_day integer CHECK (month_day BETWEEN 1 AND 31), -- set for "every month": the same day of each month (a short month uses its last day)
+  next_on date NOT NULL,
+  status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'stopped')),
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (tenant_id, client_id) REFERENCES counterparties(tenant_id, id)
+);
+GRANT SELECT, INSERT ON repeat_rules TO escal_app;
+GRANT UPDATE (status, next_on) ON repeat_rules TO escal_app;
 CREATE INDEX chat_messages_by_thread ON chat_messages (tenant_id, thread_id, seq);
 -- The text of every stored document in pieces, for ranked full-text search (founder, 11 Nov 2026: top-tier context). Derived data: the original file is
 -- the record, this only lets a helper find the right passage. Never changed, only added to.

@@ -76,6 +76,12 @@ export async function proposePricesAll(dal: TenantDal): Promise<number> {
   return made;
 }
 
+// Whoever wants to know that prices went in (the chat tells the client's chat that a price someone asked a supplier for has come) registers here; the extraction
+// code does not import the chat.
+export type PricesAdded = (a: Actor, rows: PriceRow[]) => Promise<void>;
+const listeners: PricesAdded[] = [];
+export const onPricesAdded = (f: PricesAdded) => { listeners.push(f); };
+
 // When the card is approved the prices go in. Each keeps the line it was read from; a still-valid price for the same supplier and item ends the day before.
 export async function applyPriceBook(a: Actor, ap: ApprovalRow): Promise<void> {
   const rows = ((ap.payload as { rows?: PriceRow[] } | null)?.rows ?? []);
@@ -93,6 +99,7 @@ export async function applyPriceBook(a: Actor, ap: ApprovalRow): Promise<void> {
     added++;
   }
   await appendAudit(a.dal, { actor: a.profileId, action: 'price.book_updated', entity: `approval:${ap.id}`, source: ap.proposal.source.ref, after: { added, ended } });
+  for (const f of listeners) await f(a, rows).catch(() => undefined); // telling someone never undoes the prices going in
 }
 onApproved(PRICE_STEP, applyPriceBook);
 

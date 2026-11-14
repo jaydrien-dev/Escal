@@ -560,6 +560,57 @@ GRANT SELECT, INSERT ON snoozes TO escal_app;
 GRANT UPDATE (username) ON portals TO escal_app;
 `,
   },
+  {
+    name: 'filing codes, 13 Nov 2026',
+    sql: `
+      -- One unique code for everything the business makes or keeps, given by the Admin helper. Given once; the app can add rows and read them, never change or delete one.
+      CREATE TABLE IF NOT EXISTS filing_codes (
+        id uuid PRIMARY KEY,
+        tenant_id uuid NOT NULL REFERENCES tenants(id),
+        kind text NOT NULL,
+        year integer NOT NULL,
+        seq integer NOT NULL,
+        code text NOT NULL,
+        ref text NOT NULL,
+        title text NOT NULL,
+        folder text NOT NULL,
+        filed_by text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (tenant_id, code),
+        UNIQUE (tenant_id, ref)
+      );
+      GRANT SELECT, INSERT ON filing_codes TO escal_app;`,
+  },
+  {
+    name: 'repeat rules, 14 Nov 2026',
+    sql: `
+      -- "Do this again every so often" for a client: when it falls due a preview of the same order is prepared. Never makes or sends anything by itself.
+      CREATE TABLE IF NOT EXISTS repeat_rules (
+        id uuid PRIMARY KEY,
+        tenant_id uuid NOT NULL REFERENCES tenants(id),
+        client_id uuid NOT NULL,
+        every_days integer NOT NULL CHECK (every_days BETWEEN 1 AND 366),
+        month_day integer CHECK (month_day BETWEEN 1 AND 31),
+        next_on date NOT NULL,
+        status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'stopped')),
+        created_by uuid NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        FOREIGN KEY (tenant_id, client_id) REFERENCES counterparties(tenant_id, id)
+      );
+      GRANT SELECT, INSERT ON repeat_rules TO escal_app;
+      GRANT UPDATE (status, next_on) ON repeat_rules TO escal_app;`,
+  },
+  {
+    name: 'helper jobs: priority and numbered workers, 14 Nov 2026',
+    sql: `
+      ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS priority smallint NOT NULL DEFAULT 2 CHECK (priority BETWEEN 1 AND 3);
+      ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS worker integer;
+      ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS started_at timestamptz;`,
+  },
+  {
+    name: 'repeat rules: same day of the month, 14 Nov 2026',
+    sql: `ALTER TABLE repeat_rules ADD COLUMN IF NOT EXISTS month_day integer CHECK (month_day BETWEEN 1 AND 31);`,
+  },
 ];
 
 export async function migrate(db: Queryable & { exec?(sql: string): Promise<unknown> }): Promise<string[]> {

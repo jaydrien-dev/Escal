@@ -18,6 +18,10 @@ import { clientJobs, draftStatusUpdate, getJob, jobLinks, jobTimes, moveClient, 
 import { LOST, broughtInBy, getClient, peopleWithAccess, pickUp, setClientEmail, setStages, shareClient, stageList, unshareClient } from '../chat/clients.ts';
 import { draftText, addJob, addNote, bulkWaiting, prepareMessage, doAll, doIt, sendingOn, setSending, finishJob, listJobs, listNotes, listPayments, markPayment, checkPayment, notThis, paymentsNeedCheck, promoteNote, setPaymentsNeedCheck, waitingApprovals, markSupplierPaid } from '../chat/session.ts';
 import { messages, send, sessions, startSession, thread, type ChatDeps } from '../chat/chat.ts';
+import { activeRepeat, setRepeat, stopRepeat } from '../chat/repeat.ts';
+import { sweepChases } from '../chat/chase.ts';
+import { addJob as addHelperJob, dropJob, helpersView, setPriority, setWorkers } from '../agents/overview.ts';
+import { helpersPage } from './helpers.ts';
 import { FLAGS, isEnabled } from '../config/flags.ts';
 import { listConnections, revoke } from '../integrations/integrations.ts';
 import { availableFolders, connectMailbox, finishMailboxOAuth, listMailboxes, addTestMail, pullMailbox, pullOlder, setFolders, setSentFolders, type MailDeps } from '../integrations/mailbox.ts';
@@ -38,6 +42,11 @@ import { answerCandidate, completeTask, overrideTask } from '../workflows/tasks.
 import { requestWorkflowActivation, rollback, setDryRun, viewVersion } from '../workflows/engine.ts';
 import { isAgentWorkflow } from '../workflows/design.ts';
 import { activity, activityPage } from './activity.ts';
+import { filingCsv, filingJson, filingView, MONTH, monthView, previousMonth } from '../agents/filing.ts';
+import { listFx, setFxRate } from '../agents/fx.ts';
+import { getCompany, setCompany } from '../chat/company.ts';
+import { quoteDoc, quotePage } from './quote.ts';
+import { filingPage, monthPage } from './filing.ts';
 import { moneyPage, moneyView } from './money.ts';
 import { portalsPage, portalsView } from './portals.ts';
 import { answerForm, declineForm, openForms } from '../chat/forms.ts';
@@ -50,7 +59,7 @@ import { addPortal, decideRecipe, setPortalStatus, setPortalsOn } from '../porta
 import { addGoal, goalLabel, goalStatuses, removeGoal } from '../chat/goals.ts';
 import { importPasted } from '../ingestion/csvimport.ts';
 import { approve, delegate, requestModeChange, revokeDelegation, trustMeter } from '../approvals/approvals.ts';
-import { dailyLimit, setDailyLimit } from '../workflows/usage.ts';
+import { computerLimit, dailyLimit, setComputerLimit, setDailyLimit, setUtcOffset, utcOffsetMinutes } from '../workflows/usage.ts';
 import { buildDigest, digestText } from '../workflows/evidence.ts';
 import { t } from './i18n.ts';
 import type { Ctx } from './pages.ts';
@@ -66,6 +75,7 @@ export type Reply = { status: number; html: string } | { to: string } | { file: 
 const OK_KEYS = ['goals.added', 'goals.removed', 'pause.nowOn', 'pause.nowOff', 'import.ready', 'trust.asked', 'away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
 const pausable = (k: string): k is Pausable => (AGENTS as readonly string[]).includes(k);
 const agentKey = (k: string) => k;
+const HELPER_OK = ['helpers.added', 'helpers.updated', 'chase.done', 'chase.none'];
 const done = (path: string, key: string, agent?: string): Reply => ({ to: `${path}?ok=${key}${agent ? `&agent=${agent}` : ''}` });
 
 function notice(r: Route): Notice | undefined {
@@ -92,7 +102,7 @@ async function chatView(a: Actor, threadId: string | null, all = false, detail =
     const waiting = th.client_id ? await waitingApprovals(a, threadId) : await bulkWaiting(a, threadId);
     const names = new Map((await a.dal.find<{ id: string; name: string }>('profiles')).map((p) => [p.id, p.name])); // for what other people wrote in this chat
     const stages = await stageList(a);
-    const client = th.client_id ? { requests: (await clientJobs(a, th.client_id)).map((j) => ({ id: j.id, reference: j.reference, title: j.title, stage: j.stage, status: j.status })), jobs: await listJobs(a, threadId), notes: (await listNotes(a, threadId)).map((n) => ({ id: n.id, text: String(n.value) })), access: a.role === 'admin' ? await peopleWithAccess(a, th.client_id) : [], payments: await listPayments(a, threadId), by: await broughtInBy(a, th.client_id), admin: a.role === 'admin', email: (await a.dal.find<{ email: string | null }>('counterparties', { id: th.client_id }))[0]?.email ?? null, stage: (await getClient(a, th.client_id)).stage ?? stages[0], stages: [...stages, LOST], undo: await undoTarget(a, th.client_id), people: a.role === 'admin' ? (await a.dal.find<{ id: string; name: string }>('profiles')).filter((p) => p.id !== a.profileId).map((p) => ({ id: p.id, name: p.name })) : [] } : undefined;
+    const client = th.client_id ? { requests: (await clientJobs(a, th.client_id)).map((j) => ({ id: j.id, reference: j.reference, title: j.title, stage: j.stage, status: j.status })), jobs: await listJobs(a, threadId), notes: (await listNotes(a, threadId)).map((n) => ({ id: n.id, text: String(n.value) })), access: a.role === 'admin' ? await peopleWithAccess(a, th.client_id) : [], payments: await listPayments(a, threadId), by: await broughtInBy(a, th.client_id), repeat: await activeRepeat(a.dal, th.client_id).then((r) => (r ? { every: r.every_days, monthDay: r.month_day, next: new Date(r.next_on).toISOString().slice(0, 10) } : null)), admin: a.role === 'admin', email: (await a.dal.find<{ email: string | null }>('counterparties', { id: th.client_id }))[0]?.email ?? null, stage: (await getClient(a, th.client_id)).stage ?? stages[0], stages: [...stages, LOST], undo: await undoTarget(a, th.client_id), people: a.role === 'admin' ? (await a.dal.find<{ id: string; name: string }>('profiles')).filter((p) => p.id !== a.profileId).map((p) => ({ id: p.id, name: p.name })) : [] } : undefined;
     return { mode: detail ? 'client' : 'session', voice: sttEnabled(), sessions: list, hasMore: false, current: { id: threadId, title: th.title, client, context: await contextUsage(a, threadId) },
       messages: await Promise.all((await messages(a, threadId)).map(async (m) => ({ role: m.role, content: m.content, label: m.label, agent: m.agent, by: m.role === 'user' && m.author && m.author !== a.profileId ? names.get(m.author) ?? null : null, waiting: m.approval_id && waiting.has(m.approval_id) ? m.approval_id : null, editText: m.approval_id && waiting.has(m.approval_id) && th.client_id ? await draftText(a, threadId, m.approval_id) : null, bulk: !th.client_id }))) };
   }
@@ -195,7 +205,7 @@ async function settingsView(a: Actor, mfaSecret?: string, choosing?: { id: strin
     admin: a.role === 'admin', mfaEnabled: a.mfaEnabled, mfaSecret, warning: await adminWarning(a.dal),
     members: (await a.dal.find<{ id: string; name: string; email: string; status: string }>('profiles')).map((p) => ({ ...p, role: roles.get(p.id) ?? 'employee', me: p.id === a.profileId })),
     memoryAccess: s.memory_approval ?? 'any_employee', margin: s.margin_threshold ?? null, priceMove: s.price_move_threshold ?? null,
-    languages: (org?.languages as string[] | undefined) ?? ['en'], dailyLimit: await dailyLimit(a.dal), stages: await stageList(a), paymentsNeedCheck: await paymentsNeedCheck(a), sendingOn: await sendingOn(a),
+    languages: (org?.languages as string[] | undefined) ?? ['en'], dailyLimit: await dailyLimit(a.dal), computerMinutes: await computerLimit(a.dal), utcHours: (await utcOffsetMinutes(a.dal)) / 60, company: a.role === 'admin' ? await getCompany(a) : undefined, fx: a.role === 'admin' ? Object.values(Object.fromEntries((await listFx(a)).map((r) => [`${r.from}${r.to}`, r]))) : [], stages: await stageList(a), paymentsNeedCheck: await paymentsNeedCheck(a), sendingOn: await sendingOn(a),
     connections: await listConnections(a.dal),
     away: await awayView(a),
     paused: await allPaused(a.dal),
@@ -219,7 +229,7 @@ const num = (raw: string | null, c: Ctx) => {
 
 export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const { a, c, url } = r, p = url.pathname, id = (m: RegExpMatchArray | null) => m?.[1] ?? '';
-  const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|upload|stage|undo|share|unshare|promote|job|note|pay|paycheck|do|doall|no|client|email|prepare))?$`));
+  const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|upload|stage|undo|share|unshare|promote|job|note|pay|paycheck|do|doall|no|client|email|prepare|repeat))?$`));
   const jobDone = p.match(new RegExp(`^/chat/t/(${UUID})/job/(${UUID})/done$`));
   const page = async (tab: 'chat' | 'business' | 'memory' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
     status, html: tab === 'memory' ? memoryPage(c, await memoryView(a, url), n) : tab === 'chat' ? chatPage(c, { ...(await chatView(a, thr?.[1] ?? null, p === '/chat/all', thr?.[2] === 'client')), forms: thr ? await openForms(a, thr[1]) : [], jobs: thr ? await jobsView(a, thr[1]) : [], prefill: url.searchParams.get('say')?.slice(0, 300) }, n) : tab === 'business' ? businessPage(c, await businessView(a, c), await operationsView(a), n) : settingsPage(c, await settingsView(a), n),
@@ -254,6 +264,19 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
   }
   if (!r.post && p === '/settings/money') return a.role === 'admin' ? { status: 200, html: moneyPage(c, await moneyView(a), url.searchParams.get('ok') === 'money.paid' ? 'money.paid' : undefined) } : { to: '/settings' };
   if (!r.post && p === '/settings/portals') return a.role === 'admin' ? { status: 200, html: portalsPage(c, await portalsView(a), url.searchParams.get('ok') ? { ok: url.searchParams.get('ok')! } : undefined) } : { to: '/settings' };
+  // The filing system, kept by the Admin helper: the tree, and two downloads so the business can always take its filing with it.
+  // A quote as a document to print or save as a PDF (client-facing numbers only).
+  const quoteUrl = p.match(/^\/quote\/([0-9a-f-]{36})$/);
+  if (!r.post && quoteUrl) return { status: 200, html: quotePage(c, await quoteDoc(a, quoteUrl[1])) };
+  if (!r.post && p === '/filing') return { status: 200, html: filingPage(c, await filingView(a, url.searchParams.get('q') ?? '')) };
+  if (!r.post && (p === '/filing/month' || p === '/filing/month.csv')) {
+    const m = url.searchParams.get('m') ?? previousMonth();
+    if (!MONTH.test(m)) return { to: '/filing' };
+    const v = await monthView(a, m);
+    return p === '/filing/month' ? { status: 200, html: monthPage(c, v) } : { file: { name: `filing-${m}.csv`, bytes: Buffer.from(filingCsv(v)), type: 'text/csv; charset=utf-8' } };
+  }
+  if (!r.post && p === '/filing/export.csv') return { file: { name: 'filing-index.csv', bytes: Buffer.from(filingCsv(await filingView(a))), type: 'text/csv; charset=utf-8' } };
+  if (!r.post && p === '/filing/export.json') return { file: { name: 'filing.json', bytes: Buffer.from(filingJson(await filingView(a))), type: 'application/json; charset=utf-8' } };
   if (!r.post && p === '/settings/activity') return a.role === 'admin' ? { status: 200, html: activityPage(c, await activity(a)) } : { to: '/settings' };
   if (!r.post && p === '/chat/all') return page('chat', notice(r));
   if (!r.post && p === '/business/memory') return { to: '/memory' };
@@ -278,6 +301,31 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       await finishWorkplaceOAuth(a, url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '');
       return done('/settings', 'wp.connected');
     } catch (e) { if (e instanceof AccountError) return page('settings', { error: e.message }, 400); throw e; }
+  }
+  // The Helpers tab (founder, 14 Nov 2026): what each helper is doing and what waits for it. Anyone can look and add a job; admins pause a helper and set its workers.
+  if (p === '/helpers' || p.startsWith('/helpers/')) {
+    const view = async (n?: Notice, status = 200): Promise<Reply> => ({ status, html: helpersPage(c, await helpersView(a), n) });
+    if (!r.post) {
+      const ok = url.searchParams.get('ok') ?? '';
+      return p === '/helpers' ? view(HELPER_OK.includes(ok) ? { ok: t(c.lang, ok, { n: url.searchParams.get('n') ?? '0' }) } : undefined) : undefined;
+    }
+    try {
+      const back = (key: string, n?: number): Reply => ({ to: `/helpers?ok=${key}${n === undefined ? '' : `&n=${n}`}` });
+      if (p === '/helpers/job') { const f = await r.form(); await addHelperJob(a, f.get('agent') ?? '', f.get('goal') ?? '', (f.get('priority') ?? 'normal') as 'normal'); return back('helpers.added'); }
+      const jb = p.match(new RegExp(`^/helpers/job/(${UUID})/(first|later|normal|drop)$`));
+      if (jb) { if (jb[2] === 'drop') await dropJob(a, jb[1]); else await setPriority(a, jb[1], jb[2]); return back('helpers.updated'); }
+      if (p === '/helpers/chase') { const n = await sweepChases(a.dal); return n ? back('chase.done', n) : back('chase.none'); }
+      const hl = p.match(/^\/helpers\/loops\/([a-z][a-z0-9_]*)\/(on|off)$/);
+      if (hl) { await setLoopOn(a, hl[1], hl[2] === 'on'); return back('helpers.updated'); }
+      const hw = p.match(/^\/helpers\/(\w+)\/(workers|pause|resume)$/);
+      if (hw) {
+        if (!pausable(hw[1])) throw new AccountError('Choose one of the helpers.');
+        if (hw[2] === 'workers') await setWorkers(a, hw[1], Number((await r.form()).get('n')));
+        else await setAgentPaused(a, hw[1], hw[2] === 'pause');
+        return back('helpers.updated');
+      }
+    } catch (e) { if (e instanceof AccountError) return view({ error: e.message }, 400); throw e; }
+    return undefined;
   }
   if (!r.post) return ['chat', 'business', 'memory', 'settings'].includes(tab) ? page(tab, notice(r)) : undefined;
   const homeKey = (['chat', 'business', 'memory', 'operations', 'settings'] as const).find((x) => p.startsWith(`/${x}/`));
@@ -315,6 +363,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     if (thr?.[2] === 'doall') { await doAll(a, thr[1], (await r.form()).get('approval') ?? '', r.deps.sender); return { to: `/chat/t/${thr[1]}` }; }
     if (thr?.[2] === 'prepare') { await prepareMessage(a, thr[1], (await r.form()).get('kind') === 'reminder' ? 'reminder' : 'confirmation'); return { to: `/chat/t/${thr[1]}` }; }
     if (thr?.[2] === 'email') { await setClientEmail(a, (await thread(a, thr[1])).client_id ?? '', (await r.form()).get('email') ?? ''); return { to: `/chat/t/${thr[1]}/client` }; }
+    if (thr?.[2] === 'repeat') { const every = (await r.form()).get('every') ?? ''; if (every === 'stop') await stopRepeat(a, thr[1]); else await setRepeat(a, thr[1], every); return { to: `/chat/t/${thr[1]}` }; }
     if (thr?.[2] === 'job') { await addJob(a, thr[1], (await r.form()).get('title') ?? ''); return { to: `/chat/t/${thr[1]}/client` }; }
     if (thr?.[2] === 'note') { await addNote(a, r.deps.jev, thr[1], (await r.form()).get('text') ?? ''); return done(`/chat/t/${thr[1]}/client`, 'client.noteSaved'); }
     if (thr?.[2] === 'pay') {
@@ -463,6 +512,10 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     const gr = p.match(new RegExp(`^/settings/goals/(${UUID})/remove$`));
     if (gr) { await removeGoal(a, gr[1]); return done('/settings', 'goals.removed'); }
     if (p === '/settings/payments') { await setPaymentsNeedCheck(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/company') { const f = await r.form(); await setCompany(a, { name: f.get('name') ?? '', details: f.get('details') ?? '', terms: f.get('terms') ?? '' }); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/fx') { const f = await r.form(); await setFxRate(a, { from: f.get('from') ?? '', to: f.get('to') ?? '', rate: Number(f.get('rate')) }); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/computer-limit') { await setComputerLimit(a, Number((await r.form()).get('minutes'))); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/timezone') { await setUtcOffset(a, Number((await r.form()).get('hours'))); return done('/settings', 'settings.saved'); }
     if (p === '/settings/limit') { await setDailyLimit(a, Number((await r.form()).get('limit'))); return done('/settings', 'settings.saved'); }
     if (p === '/settings/openweb') { await setOpenWeb(a, (await r.form()).get('on') === 'yes'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/sites/add') { await addSite(a, (await r.form()).get('host') ?? ''); return done('/settings', 'sites.added'); }

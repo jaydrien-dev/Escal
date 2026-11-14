@@ -5,6 +5,7 @@ import { PAYMENT_CHANGE } from '../chat/fraudguard.ts';
 import { TRANSCRIPT } from '../agents/secretary.ts';
 import { FILE_RELEVANCE } from '../integrations/files.ts';
 import { ACTION_QUESTION, BUILDER_KIND, NEW_CLIENT_QUESTION, ROUTE_QUESTION } from '../chat/chat.ts';
+import { APPROVAL_QUESTION } from '../chat/approve.ts';
 import { JEV_CONFIG, restClient, type JevQuestion } from '../decisions/jev.ts';
 import { privacyQuestion } from '../memory/privacy.ts';
 import { EXECUTION_QUESTION } from '../workflows/execution.ts';
@@ -23,6 +24,7 @@ const suites: Suite[] = [
   { name: 'builder: build a workflow, or day-to-day work', question: BUILDER_KIND, state: (t) => ({ request: t }), examples: data.builder_kind as [string, string][] },
   { name: 'new client: is this chat about one particular client', question: NEW_CLIENT_QUESTION, state: (t) => ({ request: t }), examples: data.new_client as [string, string][] },
   { name: 'client chat: what is being asked for', question: ACTION_QUESTION, state: (t) => ({ request: t }), examples: data.action as [string, string][] },
+  { name: 'chat approval: is the message a yes, a no, a change, or neither', question: APPROVAL_QUESTION, state: (t) => ({ request: t }), examples: data.approval_reply as [string, string][] },
   { name: 'client mail: what does it need from us', question: MAIL_NEEDS, state: (t) => ({ sender: 'buyer@client.example.test', subject: '', text: t }), examples: data.mail_needs as [string, string][] },
   { name: 'files: is this a business document', question: FILE_RELEVANCE, state: (t) => ({ name: t, type: 'application/octet-stream' }), examples: data.file_relevance as [string, string][] },
   { name: 'meetings: is this file a transcript', question: TRANSCRIPT, state: (t) => ({ filename: 'upload', start: t }), examples: data.transcript as [string, string][] },

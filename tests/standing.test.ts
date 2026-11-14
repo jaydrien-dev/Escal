@@ -22,8 +22,8 @@ const ofLoop = async (a: Awaited<ReturnType<typeof setup>>['a'], id: string) => 
 const say = (a: Awaited<ReturnType<typeof setup>>['a'], threadId: string, role: 'user' | 'agent', content: string, author: string | null = null) =>
   a.dal.insert('chat_messages', { id: randomUUID(), role, author, content, thread_id: threadId, agent: role === 'agent' ? 'sales' : null });
 
-test('what the standing checks are: eight, none uses the model, none reads memory or documents, and the helpers with nothing standing say so', () => {
-  expect(STANDING.map((l) => l.id)).toEqual(['unanswered_mail', 'quiet_clients', 'price_ends', 'mailbox_health', 'overdue_actions', 'failed_jobs', 'trust_offer', 'suggest_quotes']);
+test('what the standing checks are: nine, none uses the model, none reads memory or documents, and the helpers with nothing standing say so', () => {
+  expect(STANDING.map((l) => l.id)).toEqual(['unanswered_mail', 'quiet_clients', 'price_ends', 'mailbox_health', 'overdue_actions', 'failed_jobs', 'trust_offer', 'suggest_quotes', 'reorders']);
   expect(STANDING.every((l) => !l.usesModel)).toBe(true);
   expect(STANDING.flatMap((l) => l.reads).every((t) => t in READABLE)).toBe(true);
   expect(STANDING.flatMap((l) => l.reads)).not.toContain('memory_items');
@@ -89,6 +89,8 @@ test('Admin: a price ending within a week with nothing newer behind it is flagge
     expect(rows[0].summary).toContain("Supplier Alpha's price for WIDGET-A");
     expect(rows[0].source).toMatch(/^price:/);
     expect(rows[0].reason).toContain('Ask for a fresh price list');
+    expect(rows[0].draft).toContain('Hello Supplier Alpha,'); // a note to send, never sent for them
+    expect(rows[0].draft).toContain('send your updated price list');
   } finally { s.done(); }
 });
 
@@ -152,3 +154,40 @@ test('the standing checks only add alerts: nothing was sent, approved or changed
   } finally { s.done(); }
 });
 
+
+test('Sales: a client who usually reorders is flagged once they are as late as their usual gap, with their chat opened on "same as last time"; too early, too late, too little history, or already being quoted are not', async () => {
+  const s = await setup();
+  try {
+    const { draftQuote, } = await import('../agents/sales.ts');
+    const { approve } = await import('../approvals/approvals.ts');
+    const { releaseQuote } = await import('../agents/sales.ts');
+    const sup = randomUUID(), price = randomUUID();
+    await s.a.dal.insert('counterparties', { id: sup, type: 'supplier', name: 'Supplier Gamma', terms: {} });
+    await s.a.dal.insert('prices', { id: price, counterparty_id: sup, item: 'item-one', value: 10, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#1' });
+    const DAY = 86_400_000;
+    const order = async (clientId: string, daysAgo: number) => {
+      const r = await draftQuote(s.a, { clientId, lines: [{ item: 'item-one', priceId: price, quantity: 1, sell: 12 }] });
+      if (r.status !== 'drafted') throw new Error('quote not made');
+      await approve(s.a, r.approvalId, undefined, new Date(Date.now() - daysAgo * DAY)); // the day it was approved
+      await releaseQuote(s.a, r.quoteId);
+    };
+    const reg = await createClient(s.a, 'Regular Co', { email: 'r@client.example.test' });
+    const few = await createClient(s.a, 'Twice Co', { email: 't@client.example.test' });
+    const busy = await createClient(s.a, 'Busy Co', { email: 'b@client.example.test' });
+    for (const d of [70, 40, 10]) { await order(reg.clientId, d); await order(busy.clientId, d); } // every 30 days, last 10 days ago
+    for (const d of [70, 10]) await order(few.clientId, d);
+    await s.a.dal.insert('quotes', { id: randomUUID(), client_id: busy.clientId, items: [], margin: null }); // a new quote is already being made for Busy Co
+    await runLoops(s.a.dal, null, later(0));
+    expect(await ofLoop(s.a, 'reorders')).toHaveLength(0); // 10 days since the last: not due
+    await runLoops(s.a.dal, null, later(25)); // 35 days since the last: as late as their usual 30
+    const rows = await ofLoop(s.a, 'reorders');
+    expect(rows).toHaveLength(1); // Twice Co has too little history, Busy Co is being quoted
+    expect(rows[0]).toMatchObject({ agent: 'sales', source: `counterparty:${reg.clientId}`, status: 'open' });
+    expect(rows[0].link).toBe(`/chat/t/${reg.threadId}?say=same%20as%20last%20time`);
+    expect(rows[0].summary).toContain('Regular Co usually reorders about every 30 days; the last was 35 days ago');
+    await s.a.dal.update('loop_alerts', { status: 'done' }, { id: rows[0].id });
+    const dismissed = (await ofLoop(s.a, 'reorders')).length;
+    await runLoops(s.a.dal, null, later(120)); // 130 days since: far past their usual gap, they have probably moved on
+    expect((await ofLoop(s.a, 'reorders')).length).toBe(dismissed);
+  } finally { s.done(); }
+});

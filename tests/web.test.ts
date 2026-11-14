@@ -231,7 +231,7 @@ test('the other tabs have with the badge and the shell', async () => {
       const current = tab === 'business' || tab === 'memory' ? 'settings' : tab;
       expect(html).toContain(`aria-current="page">${t('en', `tab.${current}`)}`);
       for (const other of ['Inbox', 'Chat', 'Settings']) expect(html).toContain(`>${other}</a>`);
-      expect(html.match(/<nav class="tabs"[^>]*>(.*?)<\/nav>/)![1].match(/<a /g)).toHaveLength(3);
+      expect(html.match(/<nav class="tabs"[^>]*>(.*?)<\/nav>/)![1].match(/<a /g)).toHaveLength(4);
     }
     expect((await s.go('/nope')).res.status).toBe(404);
   } finally { s.server.close(); }

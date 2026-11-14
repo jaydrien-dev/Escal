@@ -256,7 +256,7 @@ test('a Secretary job finds free time with its own tool, cites the events it rea
   const id = await startTask(s.admin, 'secretary', 'Find an hour for a supplier call this week');
   const t = await runTask(s.admin, { brain: disciplinedBrain(brain), st: s.st, jev }, id);
   expect(t.status).toBe('done');
-  expect(seen[0].sort()).toEqual(['ask_person', 'find_free_slots', 'plan', 'read_document', 'report', 'search_memory']);
+  expect(seen[0].sort()).toEqual(['ask_choice', 'ask_dates', 'ask_file', 'ask_person', 'compare_options', 'find_free_slots', 'plan', 'read_document', 'report', 'search_memory']); // the ask_ tools only ask the person; none of them books or sends
   expect(seen[0]).not.toContain('read_page');
   expect(t.tools_used).toMatchObject({ find_free_slots: 1, report: 1 });
   expect(t.result!.evidence[0].ref).toMatch(/^memory_item:/);

@@ -10,7 +10,7 @@ import { isEnabled, setFlag } from '../config/flags.ts';
 import { requireAdmin } from '../accounts/accounts.ts';
 import type { Storage } from '../extraction/extract.ts';
 import { ingest } from '../ingestion/ingest.ts';
-import { mayRunAutomatically } from '../workflows/usage.ts';
+import { mayRunAutomatically, mayUseComputer } from '../workflows/usage.ts';
 import { stopWanted, clearStop } from './runner.ts';
 import { clip, type Workspace, type WorkspaceMaker } from './workspace.ts';
 
@@ -83,6 +83,7 @@ export async function runComputer(a: Actor, d: ComputerDeps, req: ComputerReques
   const goal = req.goal.trim().slice(0, 2000);
   if (!goal) throw new AccountError('Say what the job is.');
   if (!(await mayRunAutomatically(a.dal))) throw new AccountError('The daily limit for automatic work is reached, so no computer job was started.');
+  if (!(await mayUseComputer(a.dal))) throw new AccountError('The daily limit on computer time is reached, so no computer job was started. An admin can raise it in Settings.');
   const handed = (req.files ?? []).slice(0, 5);
   const docs: { id: string; filename: string; file_path: string }[] = [];
   for (const id of handed) { const [doc] = await a.dal.find<{ id: string; filename: string; file_path: string }>('source_documents', { id }); if (!doc) throw new AccountError('A document handed to the computer does not exist.'); docs.push(doc); }
