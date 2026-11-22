@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
 import { llmQuoter } from '../agents/llm.ts';
+import { llmWriter } from '../agents/writer.ts';
 import { realDeps } from '../web/server.ts';
 import { caseTools, sweepCases } from '../chat/case.ts';
 import { createClient } from '../chat/clients.ts';
@@ -21,7 +22,7 @@ test.skipIf(!live)('a real model: the Admin leads, colleagues are brought in, an
   await a.dal.insert('prices', { id: randomUUID(), counterparty_id: sup, item: 'item-one', value: 4, currency: 'USD', unit: 'unit', valid_from: null, valid_to: null, source_reference: 'source_document:x#line-1' });
   await a.dal.insert('chat_messages', { id: randomUUID(), role: 'user', author: null, thread_id: c.threadId, agent: null, content: 'New email from Northwind Trading <buyer@northwind.example.test>\nSubject: Prices for 500 units\n\nHello, we are a new buyer and would like prices for 500 units of item-one, delivered next month. Who handles this on your side?' });
   const st = storage(), real = realDeps(st).team!; // the same wiring the server uses: browser machines included
-  expect(await sweepCases(a.dal, { ...real, jev, extra: (x, th) => caseTools(x, th, { quoter: llmQuoter }) })).toBe(1);
+  expect(await sweepCases(a.dal, { ...real, jev, extra: (x, th) => caseTools(x, th, { quoter: llmQuoter, writer: llmWriter('chat-v1') }) })).toBe(1);
   // The swarm is fire-and-forget: wait until it has made a task, then until nothing is queued or running for 10 checks in a row (the old loop ended at once, before any task existed, and the test passed having proved nothing).
   let quiet = 0;
   for (let i = 0; i < 840 && quiet < 10; i++) {

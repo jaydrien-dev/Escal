@@ -11,7 +11,8 @@ import type { TenantDal } from '../tenancy/dal.ts';
 import { mayRunAutomatically } from '../config/usage.ts';
 import { answeredSince } from './briefing.ts';
 import { createClient, stageList } from './clients.ts';
-import { prepareMessage, prepareQuote, type QuoteParser } from './session.ts';
+import { prepareMessage, prepareQuote, prepareReply, type QuoteParser } from './session.ts';
+import type { Writer } from '../agents/writer.ts';
 
 // A case (founder, 16 Nov 2026): when mail from a client arrives, the helpers start on it at once and talk it through in that client's chat: who they are, what they want, what we
 // have on record, what comes next. They work through every step they can, in the order of the business's stages, until something only a person may decide: that waits as a
@@ -20,12 +21,12 @@ import { prepareMessage, prepareQuote, type QuoteParser } from './session.ts';
 const isClientMail = (m: { role: string; author: string | null; content: string }) => m.role === 'user' && m.author === null && m.content.startsWith('New email from');
 
 /** What the helpers can do in a client chat besides read: PREPARE the next thing. It waits for a person; nothing is sent or changed by it. */
-export function caseTools(_a: Actor, threadId: string | null, d: { quoter?: QuoteParser }): ExtraTool[] {
+export function caseTools(_a: Actor, threadId: string | null, d: { quoter?: QuoteParser; writer?: Writer }): ExtraTool[] {
   if (!threadId) return [];
   return [{
     spec: {
-      name: 'prepare_preview', description: 'Prepare the next step for this client as a preview in this chat. It waits for a person to press "Do it"; nothing is sent or changed until then. kind quote: give the request in words (items, quantities, price rule). confirmation or reminder: written from the approved quote.',
-      parameters: { type: 'object', properties: { kind: { type: 'string', enum: ['quote', 'confirmation', 'reminder'] }, request: { type: 'string' } }, required: ['kind'] },
+      name: 'prepare_preview', description: 'Prepare the next step for this client as a preview in this chat. It waits for a person to press "Do it"; nothing is sent or changed until then. kind quote: give the request in words (items, quantities, price rule). confirmation or reminder: written from the approved quote. reply: a written answer to the client\'s last email in this chat (thanks, what happens next, what is still missing; no invented prices or dates).',
+      parameters: { type: 'object', properties: { kind: { type: 'string', enum: ['quote', 'confirmation', 'reminder', 'reply'] }, request: { type: 'string' } }, required: ['kind'] },
     },
     async run(args) {
       const kind = String(args.kind);
@@ -34,8 +35,13 @@ export function caseTools(_a: Actor, threadId: string | null, d: { quoter?: Quot
         const request = String(args.request ?? '').trim().slice(0, 2000);
         if (!request) return 'Error: give the request in words.';
         await prepareQuote(_a, d.quoter, threadId, request);
+      } else if (kind === 'reply') {
+        if (!d.writer) return 'Error: replies cannot be written right now. Say in the chat what should be said instead.';
+        const mail = (await _a.dal.find<{ seq: number | string; role: string; content: string }>('chat_messages', { thread_id: threadId })).filter((m) => m.role === 'user' && m.content.startsWith('New email from')).sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
+        if (!mail) return 'Error: there is no email from the client in this chat to answer.';
+        await prepareReply(_a, threadId, mail.content, d.writer);
       } else if (kind === 'confirmation' || kind === 'reminder') await prepareMessage(_a, threadId, kind);
-      else return 'Error: kind must be quote, confirmation or reminder.';
+      else return 'Error: kind must be quote, confirmation, reminder or reply.';
       return 'A preview is now waiting in this chat for a person to press "Do it" (or it says plainly why it could not be made). Stop at this step and say what is waiting.';
     },
   }, {
