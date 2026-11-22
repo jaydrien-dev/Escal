@@ -39,7 +39,7 @@ import { findBrowser } from '../evals/portal/browser.ts';
 test.skipIf(!findBrowser())('My business fits a phone and a desktop, and the five tabs stay on one line', async () => {
   const at = new Date().toISOString(), s = (text: string, n = 1) => ({ text, sources: Array(n).fill('chat_message:x'), at, by: 'agent:admin' });
   const plan = { v: 2, changed: 'next', why: 'first step', sections: { summary: s('A weekend helper for small jobs near home.'), customers: s('People nearby with no time.\n\n- Busy parents\n- Shift workers', 2), next: s('Ask five neighbours what they would pay.') } } as never;
-  const html = myBusinessPage(c, { plan, stage: 'plan', chosen: 'plan', versions: [plan], waiting: [{ id: 'a', section: 'What it sells' }], diagram: null, miles: [], owner: null, law: { on: false, rows: [], flags: [] } });
+  const html = myBusinessPage(c, { plan, stage: 'plan', chosen: 'plan', versions: [plan], waiting: [{ id: 'a', section: 'What it sells' }], diagram: null, miles: [], owner: null, law: { on: false, rows: [], flags: [], errands: [] } });
   const browser = await chromium.launch({ executablePath: findBrowser()!, headless: true });
   try {
     for (const [name, size] of [['phone', { width: 390, height: 800 }], ['desktop', { width: 1280, height: 900 }]] as const) {

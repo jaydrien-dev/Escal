@@ -41,6 +41,7 @@ import { activity, activityPage } from './activity.ts';
 import { fileNew, filingCsv, filingJson, filingView, MONTH, monthView, previousMonth } from '../agents/filing.ts';
 import { describe, interpret, lookup, SOURCES, type Query, type Source } from '../memory/lookup.ts';
 import { bizView, myBusinessPage } from './mybusiness.ts';
+import { setStep, type StepStatus } from '../compliance/errands.ts';
 import { beginBusiness, ideaChosen, startRunning } from '../plan/plan.ts';
 import { removeStripeKey, removeWebhookSecret, saveStripeKey, saveWebhookSecret, syncStripe } from '../accounting/stripe.ts';
 import { artifactFile, getArtifact, listArtifacts } from '../artifacts/artifacts.ts';
@@ -304,6 +305,11 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
   if (!r.post && p === '/settings/portals') return a.role === 'admin' ? { status: 200, html: portalsPage(c, await portalsView(a), url.searchParams.get('ok') ? { ok: url.searchParams.get('ok')! } : undefined) } : { to: '/settings' };
   if (r.post && p === '/mybusiness/start') { const mode = (await r.form()).get('mode'); return { to: `/chat/t/${await beginBusiness(a, mode === 'plan' ? 'plan' : 'ideation')}` }; }
   if (r.post && p === '/mybusiness/run') { await requireAdmin(a); try { await startRunning(a); } catch (e) { if (e instanceof AccountError) return { to: `/mybusiness?err=${encodeURIComponent(e.message)}` }; throw e; } return { to: '/chat' }; }
+  if (r.post && p === '/mybusiness/errand/step') {
+    const f = await r.form();
+    try { await setStep(a, String(f.get('id') ?? ''), Number(f.get('step')) - 1, String(f.get('to')) as StepStatus, `profile:${a.profileId}`, `profile:${a.profileId}`); } catch (e) { if (!(e instanceof AccountError)) throw e; }
+    return { to: '/mybusiness' };
+  }
   if (r.post && p === '/mybusiness/stage') { await ideaChosen(a); return { to: '/mybusiness' }; }
   if (!r.post && p === '/mybusiness') return { status: 200, html: myBusinessPage(c, await bizView(a)) };
   if (!r.post && p === '/search') return { status: 200, html: searchPage(c, await searchAll(a, url.searchParams.get('q') ?? '')) };

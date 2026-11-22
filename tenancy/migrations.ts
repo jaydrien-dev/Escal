@@ -723,6 +723,18 @@ CREATE INDEX IF NOT EXISTS artifacts_by_tenant ON artifacts (tenant_id, created_
       GRANT SELECT, INSERT ON requirement_flags TO escal_app;`,
   },
   {
+    name: 'errands: steps only a person can do, 22 Nov 2026',
+    sql: `
+      CREATE TABLE IF NOT EXISTS errands (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), country text NOT NULL, title text NOT NULL, why text NOT NULL,
+        steps jsonb NOT NULL, not_known text, status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dropped')),
+        created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS errands_by_status ON errands (tenant_id, status);
+      GRANT SELECT, INSERT ON errands TO escal_app;
+      GRANT UPDATE (steps, status) ON errands TO escal_app;`,
+  },
+  {
     name: 'lessons for seeds (session 20)',
     sql: `CREATE TABLE IF NOT EXISTS lessons (
         id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),

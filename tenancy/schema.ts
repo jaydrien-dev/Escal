@@ -1145,6 +1145,15 @@ CREATE TABLE requirement_flags (
   item text NOT NULL, why text NOT NULL, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
 GRANT SELECT, INSERT ON requirement_flags TO escal_app;
+-- Errands (founder, 22 Nov 2026): things only a person can do (register, open an account, file, sign), each a short list of steps. A step cites the public page a helper opened in that job, or says which professional to ask; the platform stamps the day it was read. "Done" is the person's word.
+CREATE TABLE errands (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), country text NOT NULL, title text NOT NULL, why text NOT NULL,
+  steps jsonb NOT NULL, not_known text, status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dropped')),
+  created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX errands_by_status ON errands (tenant_id, status);
+GRANT SELECT, INSERT ON errands TO escal_app;
+GRANT UPDATE (steps, status) ON errands TO escal_app;
 -- Lessons (Session 20): what was tried and what came of it, in general words only (no names or figures; seed/seed.ts refuses them). origin: 'own' (written here) or 'seed' (carried in from a seed file).
 CREATE TABLE lessons (
   id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),

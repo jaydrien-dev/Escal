@@ -43,6 +43,7 @@ const TABLES: Record<string, string[]> = {
   deadlines: ['id', 'title', 'kind', 'due_on', 'owed_to', 'amount_minor', 'currency', 'source', 'status', 'decided_by', 'decided_at', 'note', 'created_by'],
   requirements: ['id', 'country', 'topic', 'what', 'source_url', 'read_on', 'not_known', 'status', 'decided_by', 'decided_at', 'note', 'created_by'],
   requirement_flags: ['id', 'requirement_id', 'item', 'why', 'created_by'],
+  errands: ['id', 'country', 'title', 'why', 'steps', 'not_known', 'status', 'created_by'],
   owner_links: ['id', 'profile_id', 'other_tenant_id', 'other_profile_id'],
   lessons: ['id', 'tried', 'result', 'advice', 'origin', 'created_by'],
   objectives: ['id', 'title', 'due_on', 'status', 'created_by'],
