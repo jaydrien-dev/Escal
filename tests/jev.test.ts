@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { createWorkflow, type ApprovalRow } from '../approvals/approvals.ts';
+import { type ApprovalRow } from '../approvals/approvals.ts';
 import { listAudit } from '../audit/audit.ts';
 import { classifyRisk, decide, jevRouter, scoreExtraction, JEV_CONFIG, type Jev, type JevClient, type JevQuestion } from '../decisions/jev.ts';
 import type { Extraction } from '../extraction/extract.ts';
@@ -191,32 +191,30 @@ test('no typed decision is made by an LLM call (source scan)', () => {
 
 test('an item Jev cannot route (outage or unsure) becomes an approval card for a person; a confident one does not', async () => {
   const { a, st, assist } = await setup();
-  const wf = await createWorkflow(a, 'Intake');
   const pending = async () => (await a.dal.find<ApprovalRow>('approvals')).filter((x) => x.status === 'pending');
 
-  await receive(a, st, assist, jevRouter(a, st, router().jev, {}, wf), { filename: 'amendment.eml', bytes: fixture('amendment.eml') });
+  await receive(a, st, assist, jevRouter(a, st, router().jev, {}, true), { filename: 'amendment.eml', bytes: fixture('amendment.eml') });
   expect(await pending()).toHaveLength(0);
 
-  await receive(a, st, assist, jevRouter(a, st, stub(() => choice('enquiry', 0.5)).jev, {}, wf), { filename: 'pasted.txt', bytes: fixture('pasted.txt') });
-  await receive(a, st, assist, jevRouter(a, st, down, {}, wf), { filename: 'prices.xlsx', bytes: fixture('prices.xlsx') });
+  await receive(a, st, assist, jevRouter(a, st, stub(() => choice('enquiry', 0.5)).jev, {}, true), { filename: 'pasted.txt', bytes: fixture('pasted.txt') });
+  await receive(a, st, assist, jevRouter(a, st, down, {}, true), { filename: 'prices.xlsx', bytes: fixture('prices.xlsx') });
   const cards = await pending();
   expect(cards).toHaveLength(2);
   const unsure = cards.find((c) => c.proposal.after === 'enquiry')!;
   expect(unsure.proposal.confidence).toEqual({ score: 0.5, reason: expect.stringContaining('not sure enough') });
   expect(unsure.proposal.source.ref).toMatch(/^source_document:/);
-  expect(unsure.step_type).toBe('route');
+  expect(unsure.step).toBe('route_item');
   expect(cards.find((c) => c.proposal.after === null)!.proposal.change).toContain('unavailable');
 });
 
 test('fields Jev could not check become one approval card for the document', async () => {
   const { a, st, assist } = await setup();
-  const wf = await createWorkflow(a, 'Intake');
   const r = await receive(a, st, assist, async () => ({ routed: false, reason: 'test' }), { filename: 'pasted.txt', bytes: fixture('pasted.txt') });
-  await scoreExtraction(a, st, stub(() => ({ type: 'noul', noul: 0.99 })).jev, r.ingested.id, wf);
+  await scoreExtraction(a, st, stub(() => ({ type: 'noul', noul: 0.99 })).jev, r.ingested.id, true);
   expect(await a.dal.find('approvals')).toHaveLength(0);
-  await scoreExtraction(a, st, stub(() => ({ type: 'noul', noul: 0.3 })).jev, r.ingested.id, wf);
+  await scoreExtraction(a, st, stub(() => ({ type: 'noul', noul: 0.3 })).jev, r.ingested.id, true);
   const cards = await a.dal.find<ApprovalRow>('approvals');
   expect(cards).toHaveLength(1);
-  expect(cards[0].step_type).toBe('extract');
+  expect(cards[0].step).toBe('check_fields');
   expect(cards[0].status).toBe('pending');
 });

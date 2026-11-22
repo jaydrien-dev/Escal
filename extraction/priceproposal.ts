@@ -11,7 +11,6 @@ import type { Extraction } from './extract.ts';
 // with the line it came from. Money always needs a person: nothing here approves itself. A price that replaces a still-valid one ends the old one.
 
 export const PRICE_STEP = 'price_book_update';
-const PRICE_WORKFLOW = 'Price book agent'; // ends in "agent": it is a helper's own, not a workflow the business built
 
 export interface PriceRow { item: string; value: number; currency: string; unit: string | null; valid_from: string | null; valid_to: string | null; supplier: string; ref: string }
 
@@ -30,14 +29,6 @@ export function rowsOf(ex: Extraction, documentId: string): PriceRow[] {
   return out;
 }
 
-async function workflowId(dal: TenantDal): Promise<string> {
-  const [w] = await dal.find<{ id: string }>('workflows', { name: PRICE_WORKFLOW });
-  if (w) return w.id;
-  const id = randomUUID();
-  await dal.insert('workflows', { id, name: PRICE_WORKFLOW });
-  return id;
-}
-
 // One card for a set of price rows read from a document (a mail, a price list, or a pasted spreadsheet). Nothing is written to the price book until it is approved.
 export async function createPriceCard(dal: TenantDal, d: { id: string; filename: string | null }, rows: PriceRow[], model: string, promptVersion: string): Promise<string> {
     const today = new Date().toISOString().slice(0, 10);
@@ -49,7 +40,7 @@ export async function createPriceCard(dal: TenantDal, d: { id: string; filename:
     const after: Record<string, string> = {};
     for (const r of rows) after[`${r.supplier}: ${r.item}`] = `${r.value} ${r.currency}${r.unit ? ` per ${r.unit}` : ''}${r.valid_from ? ` from ${r.valid_from}` : ''}${r.valid_to ? ` until ${r.valid_to}` : ''}`;
   const id = await createApproval(dal, {
-      workflowId: await workflowId(dal), step: PRICE_STEP, stepType: 'update_record', createdBy: 'agent:admin', modelVersion: model, promptVersion,
+      step: PRICE_STEP, createdBy: 'agent:admin', modelVersion: model, promptVersion,
       proposal: {
         change: `Add ${rows.length} price${rows.length > 1 ? 's' : ''} from "${d.filename ?? 'a document'}" to the price book?${replaces ? ` ${replaces} price${replaces > 1 ? 's' : ''} now in force for the same item and supplier would end.` : ''}${newSuppliers.length ? ` New supplier${newSuppliers.length > 1 ? 's' : ''}: ${newSuppliers.join(', ')}.` : ''}`,
         before: null, after, source: { type: 'document', ref: `source_document:${d.id}`, link: `/sources/${d.id}` },

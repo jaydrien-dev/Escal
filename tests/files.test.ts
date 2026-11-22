@@ -4,7 +4,7 @@ import { approve } from '../approvals/approvals.ts';
 import { listAudit } from '../audit/audit.ts';
 import { setFlag } from '../config/flags.ts';
 import { pendingRouter } from '../ingestion/pipeline.ts';
-import { ADAPTERS, applyWorkplaceWrite, browse, finishWorkplaceOAuth, listWorkplace, registerAdapter, requestWorkplaceWrite, setPicks, startWorkplaceOAuth, syncAccount, versionsOf, type FileSource, type FilesDeps } from '../integrations/files.ts';
+import { ADAPTERS, applyWorkplaceWrite, proposeCalendarEvent, setWorkplaceNet, browse, finishWorkplaceOAuth, listWorkplace, registerAdapter, requestWorkplaceWrite, setPicks, startWorkplaceOAuth, syncAccount, versionsOf, type FileSource, type FilesDeps } from '../integrations/files.ts';
 import { listConnections, open, revoke, type Net } from '../integrations/integrations.ts';
 import { finishMailboxOAuth } from '../integrations/mailbox.ts';
 import { startOAuth } from '../integrations/oauth.ts';
@@ -396,7 +396,7 @@ test('the day-one brief counts what was really read, is for admins only, and say
   await syncAccount(a.dal, id, d);
   const b = (await briefView(a))!;
   expect(b).toMatchObject({ files: { read: 2, folders: 1 }, events: 1 });
-  expect(b.spend.limit).toBeGreaterThan(0);
+  expect(b.spend.limit).toBeGreaterThanOrEqual(0); // 0 = no limit
   const html = briefHtml({ lang: 'en', path: '/inbox' }, b);
   expect(html).toContain('2 files read from the folders you picked.');
   expect(html).toContain('1 calendar events read.');
@@ -456,4 +456,25 @@ test('Microsoft: the one sign-in starts both connections with an expired token, 
   expect(refreshBody.get('grant_type')).toBe('refresh_token');
   expect(refreshBody.get('scope')).toContain('Files.Read.All');
   expect(refreshBody.get('scope')).not.toContain('IMAP');
+});
+
+test('a helper only prepares a calendar card; "Do it" puts it in the calendar once, and only with sending on', async () => {
+  const db = await appDb();
+  const { actor: a, id, d } = await ready(db, 'a@x.test', true);
+  const { net, calls } = recorder();
+  const ap = await proposeCalendarEvent(a, { title: 'Check delivery', start: '2026-11-20T09:00:00Z', end: '2026-11-20T10:00:00Z' }, 'agent_task:t1');
+  expect(calls).toEqual([]); // preparing sends nothing
+  setWorkplaceNet(net, d);
+  try {
+    await approve(a, ap); // sending is off: approved, but nothing goes out, and it says so in the audit log
+    expect(calls).toEqual([]);
+    expect((await listAudit(a.dal)).map((e) => e.action)).toContain('workplace.write_failed');
+    await setFlag(a.dal, 'third_party_send', true, 'admin');
+    const ap2 = await proposeCalendarEvent(a, { title: 'Call', start: '2026-11-21T09:00:00Z', end: '2026-11-21T09:30:00Z' }, 'agent_task:t2');
+    await approve(a, ap2);
+    expect(calls).toHaveLength(1);
+    expect((calls[0][2] as { url: string }).url).toContain('/calendars/cal1/events');
+    await expect(applyWorkplaceWrite(a, net, ap2)).rejects.toThrow('already sent');
+  } finally { setWorkplaceNet(null); }
+  expect(id).toBeTruthy();
 });

@@ -2,7 +2,6 @@ import { getOrganisation } from '../accounts/organisation.ts';
 import type { Actor } from '../accounts/accounts.ts';
 import { LOST, stageList } from '../chat/clients.ts';
 import { MIN_CLOSED_FOR_FIGURES, OLD_AFTER_DAYS } from '../config/asks.ts';
-import { taskCounts } from '../workflows/tasks.ts';
 import { t } from './i18n.ts';
 import { esc, type Ctx } from './pages.ts';
 
@@ -16,12 +15,15 @@ export interface OwnerView {
   speed: { closed: number; enough: boolean; medianDays: number | null };
   // This month, from records (founder, 13 Nov 2026): what was approved, and, where orders were placed with suppliers, what the business charged against what the orders cost.
   // Only what is known: a quote whose cost nobody typed is not counted, and currencies are never added together.
-  profit: { month: string; approved: { n: number; revenue: number; currency: string } | null; ordered: { n: number; revenue: number; cost: number; margin: number | null; currency: string } | null; mixed: boolean; adhocNoCost: number };
+  profit: { range: string; month: string; approved: { n: number; revenue: number; currency: string } | null; ordered: { n: number; revenue: number; cost: number; margin: number | null; currency: string } | null; mixed: boolean; adhocNoCost: number };
 }
 
 const DAY = 86_400_000;
 
-export async function ownerView(a: Actor, now = new Date()): Promise<OwnerView | null> {
+/** The time ranges for the money numbers: the calendar month (the default) or the last 7, 30, 90 or 365 days. */
+export const RANGES = ['month', '7d', '30d', '90d', '12m'] as const;
+const RANGE_DAYS: Record<string, number> = { '7d': 7, '30d': 30, '90d': 90, '12m': 365 };
+export async function ownerView(a: Actor, now = new Date(), range = 'month'): Promise<OwnerView | null> {
   if (a.role !== 'admin') return null;
   const stages = await stageList(a);
   const last = stages[stages.length - 1]; // the last stage is the end of a client's journey
@@ -47,7 +49,6 @@ export async function ownerView(a: Actor, now = new Date()): Promise<OwnerView |
   });
 
   const escalated = (await a.dal.find<{ status: string }>('approvals', { status: 'escalated' })).length;
-  const overdue = (await taskCounts(a.dal)).overdue;
   const unchecked = await a.dal.find<{ counterparty_id: string }>('client_payments', { status: 'awaiting_check' });
   // An ended price used on purpose is an exception for as long as that quote is live (a rejected quote drops out, so it disappears once resolved).
   const liveQuote = new Map(quotes.map((q) => [`quote:${q.id}`, q.client_id]));
@@ -65,7 +66,6 @@ export async function ownerView(a: Actor, now = new Date()): Promise<OwnerView |
     { key: 'owner.exc.mismatch', n: mismatches, source: 'owner.src.orders', clients: [] },
     { key: 'owner.exc.differences', n: differences, source: 'owner.src.inbox', clients: [] },
     { key: 'owner.exc.escalated', n: escalated, source: 'owner.src.approvals', clients: [] },
-    { key: 'owner.exc.overdue', n: overdue, source: 'owner.src.tasks', clients: [] },
     { key: 'owner.exc.payments', n: unchecked.length, source: 'owner.src.payments', clients: links(unchecked.map((p) => p.counterparty_id)) },
     { key: 'owner.exc.ended', n: endedQuotes.length, source: 'owner.src.quotes', clients: links(endedQuotes) },
   ].filter((x) => x.n > 0);
@@ -73,13 +73,14 @@ export async function ownerView(a: Actor, now = new Date()): Promise<OwnerView |
   const days = clients.filter((c) => closedAt.has(c.id) && created.has(c.id)).map((c) => (closedAt.get(c.id)! - created.get(c.id)!) / DAY).sort((x, y) => x - y);
   const enough = days.length >= MIN_CLOSED_FOR_FIGURES;
   const median = enough ? (days.length % 2 ? days[(days.length - 1) / 2] : (days[days.length / 2 - 1] + days[days.length / 2]) / 2) : null;
-  return { margin: { quotes: quotes.length, below, threshold, belowClients: links(lowQuotes.map((q) => q.client_id)) }, backlog, exceptions, speed: { closed: days.length, enough, medianDays: median }, profit: await profitOf(a, audit, now) };
+  return { margin: { quotes: quotes.length, below, threshold, belowClients: links(lowQuotes.map((q) => q.client_id)) }, backlog, exceptions, speed: { closed: days.length, enough, medianDays: median }, profit: await profitOf(a, audit, now, (RANGES as readonly string[]).includes(range) ? range : 'month') };
 }
 
 type Line = { sell: number; quantity: number; cost: number | null; currency: string; price_id: string | null; adhoc?: boolean };
-async function profitOf(a: Actor, audit: { action: string; entity: string; at: Date | string }[], now: Date): Promise<OwnerView['profit']> {
-  const month = now.toISOString().slice(0, 7);
-  const approvedIn = new Set(audit.filter((e) => e.action === 'quote.approved' && new Date(e.at).toISOString().slice(0, 7) === month).map((e) => e.entity.slice(6)));
+async function profitOf(a: Actor, audit: { action: string; entity: string; at: Date | string }[], now: Date, range: string): Promise<OwnerView['profit']> {
+  const month = now.toISOString().slice(0, 7), days = RANGE_DAYS[range];
+  const inRange = (e: { at: Date | string }) => days ? now.getTime() - new Date(e.at).getTime() < days * DAY && new Date(e.at) <= now : new Date(e.at).toISOString().slice(0, 7) === month;
+  const approvedIn = new Set(audit.filter((e) => e.action === 'quote.approved' && inRange(e)).map((e) => e.entity.slice(6)));
   const quotes = (await a.dal.find<{ id: string; status: string; items: Line[] }>('quotes')).filter((q) => approvedIn.has(q.id) && q.status === 'approved' && q.items.length);
   const orders = (await a.dal.find<{ quote_id: string; total: string | number; currency: string; status: string }>('supplier_orders')).filter((o) => ['approved', 'sent', 'paid'].includes(o.status));
   const supplierOf = new Map((await a.dal.find<{ id: string; counterparty_id: string }>('prices')).map((p) => [p.id, p.counterparty_id]));
@@ -104,7 +105,7 @@ async function profitOf(a: Actor, audit: { action: string; entity: string; at: D
   const top = (m: Map<string, number>) => [...m.entries()].sort((x, y) => y[1] - x[1])[0];
   const ta = top(approved), to = top(ordRev);
   return {
-    month, mixed: approved.size > 1 || ordRev.size > 1, adhocNoCost,
+    range, month, mixed: approved.size > 1 || ordRev.size > 1, adhocNoCost,
     approved: ta ? { n: count.get(ta[0])!, revenue: ta[1], currency: ta[0] } : null,
     ordered: to ? { n: ordN.get(to[0])!, revenue: to[1], cost: ordCost.get(to[0])!, margin: ordCost.get(to[0])! > 0 ? (to[1] - ordCost.get(to[0])!) / ordCost.get(to[0])! : null, currency: to[0] } : null,
   };
@@ -119,13 +120,13 @@ export function ownerHtml(c: Ctx, v: OwnerView): string {
   const speed = v.speed.enough ? t(c.lang, 'owner.speed.line', { days: (v.speed.medianDays ?? 0).toFixed(1), n: v.speed.closed }) : t(c.lang, 'owner.speed.notEnough', { n: v.speed.closed, min: MIN_CLOSED_FOR_FIGURES });
   const m = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-GB', { maximumFractionDigits: 2 });
   const p = v.profit;
-  const profit = !p.approved ? t(c.lang, 'owner.profit.none')
+  const profit = !p.approved ? t(c.lang, p.range === 'month' ? 'owner.profit.none' : 'owner.profit.noneRange')
     : [t(c.lang, 'owner.profit.approved', { n: p.approved.n, rev: `${m(p.approved.revenue)} ${p.approved.currency}` }),
       p.ordered && p.ordered.margin !== null ? t(c.lang, 'owner.profit.ordered', { n: p.ordered.n, rev: `${m(p.ordered.revenue)} ${p.ordered.currency}`, cost: `${m(p.ordered.cost)} ${p.ordered.currency}`, pct: pct(p.ordered.margin) }) : t(c.lang, 'owner.profit.noOrders'),
       ...(p.adhocNoCost ? [t(c.lang, 'owner.profit.adhoc', { n: p.adhocNoCost })] : []), ...(p.mixed ? [t(c.lang, 'owner.profit.mixed')] : [])].join(' ');
   return `<details class="fold"><summary>${esc(t(c.lang, 'owner.title'))}</summary>`
     + `<h3>${esc(t(c.lang, 'owner.margin'))}</h3><p>${esc(margin)}</p>${open(v.margin.belowClients)}<p class="muted">${esc(t(c.lang, 'owner.margin.note'))}</p>`
-    + `<h3>${esc(t(c.lang, 'owner.profit'))}</h3><p>${esc(profit)}</p>`
+    + `<h3>${esc(t(c.lang, v.profit.range === 'month' ? 'owner.profit' : 'owner.profit.title'))}</h3><nav class="seg chips" aria-label="${esc(t(c.lang, 'owner.range'))}">${RANGES.map((r) => `<a href="/inbox${r === 'month' ? '' : `?range=${r}`}"${r === v.profit.range ? ' aria-current="page"' : ''}>${esc(t(c.lang, `owner.range.${r}`))}</a>`).join('')}</nav><p>${esc(profit)}</p>`
     + `<h3>${esc(t(c.lang, 'owner.exceptions'))}</h3>` + (v.exceptions.length ? `<ul class="list">${v.exceptions.map((x) => `<li>${esc(t(c.lang, x.key, { n: x.n }))} <span class="muted">${esc(t(c.lang, 'owner.source', { src: t(c.lang, x.source) }))}</span>${open(x.clients)}</li>`).join('')}</ul>` : `<p>${esc(t(c.lang, 'owner.exc.none'))}</p>`)
     + `<h3>${esc(t(c.lang, 'owner.backlog'))}</h3><ul class="list">${v.backlog.map((b) => `<li>${esc(b.stage)}: ${b.n}${b.old ? ` · ${esc(t(c.lang, 'owner.old', { n: b.old, days: OLD_AFTER_DAYS }))}` : ''}</li>`).join('')}</ul>`
     + `<h3>${esc(t(c.lang, 'owner.speed'))}</h3><p>${esc(speed)}</p><p class="muted">${esc(t(c.lang, 'owner.teamOnly'))}</p></details>`;

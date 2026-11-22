@@ -5,7 +5,7 @@ import { isEnabled, setFlag } from '../config/flags.ts';
 import { getCredentials, putCredentials } from '../integrations/secrets.ts';
 
 // Portals (founder, 13 Nov 2026): websites the business uses that have no API. An admin adds one with its login; the login is sealed (CREDENTIAL_KEY, bound to the
-// organisation), never shown again and never written to the audit log. Helpers may then use it, read-only, through a temporary cloud computer. Admin-only throughout, and the
+// organisation), never shown again and never written to the audit log. Helpers may then use it through a temporary cloud computer; a person confirms any button that sends, pays, orders, deletes or closes something. Admin-only throughout, and the
 // whole feature is OFF until an admin turns on `machine_portals`: typing the login into a cloud computer run by another company is a third-party step.
 const fail = (m: string): never => { throw new AccountError(m); };
 

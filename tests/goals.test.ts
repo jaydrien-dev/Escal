@@ -98,7 +98,7 @@ test('a goal that slips raises one alert a week naming who is over the line; not
 test('Settings lists the goals with who is over the line and lets an admin add and remove them; the Inbox line says how many are on track', async () => {
   const s = await setup();
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(s.db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(s.db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   try {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const jar: Record<string, string> = {};
@@ -108,12 +108,12 @@ test('Settings lists the goals with who is over the line and lets an admin add a
       return { res, text: await res.text() };
     };
     await go('/login', { email: 'a@x.test', password: PW, code: totpNow(s.o.secret) });
-    expect((await go('/settings')).text).toContain('No goals yet.');
+    expect((await go('/organisation/settings')).text).toContain('No goals yet.');
     expect((await go('/settings/goals/add', { kind: 'min_margin', n: '12' })).res.status).toBe(303);
     const c = await createClient(s.a, 'Ann Lee', { email: 'ann@client.example.test' });
     await s.a.dal.insert('quotes', { id: randomUUID(), client_id: c.clientId, items: [], margin: 0.05, status: 'pending_approval' });
     await go('/settings/goals/add', { kind: 'reply_within_days', n: '2' });
-    const page = (await go('/settings')).text;
+    const page = (await go('/organisation/settings')).text;
     expect(page).toContain('No open quote below a 12% margin');
     expect(page).toContain('1 over the line');
     expect(page).toContain('Ann Lee (5.0%)');

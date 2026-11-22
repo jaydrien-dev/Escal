@@ -23,8 +23,8 @@ export const summaryLine = (change: string) => (change.match(/^.*?[.!?](?=\s|$)/
 
 // One tap for many (the laziness rule): a plain record change with no money, nothing sent to anyone, and Jev confident.
 // Everything else stays one by one. The server checks this again for each item; the page only offers the button.
-const BULK_STEPS = ['update_record', 'log', 'lookup', 'compare', 'compute', 'extract'];
-export const bulkSafe = (ap: ApprovalRow) => ap.kind === 'change' && BULK_STEPS.includes(ap.step_type ?? '') && moneyAtRisk(ap) === null
+const BULK_STEPS = ['file_document', 'client_import', 'price_book_update', 'confirmation_compare', 'check_fields']; // plain record changes and checks
+export const bulkSafe = (ap: ApprovalRow) => ap.kind === 'change' && BULK_STEPS.includes(ap.step) && moneyAtRisk(ap) === null
   && !JSON.stringify(ap.proposal.after ?? '').includes('currency') && confidenceBand(ap.proposal.confidence.score) === 'high';
 
 // "While you were away": counts of things the platform itself recorded in the last day. Nothing here is estimated.
@@ -35,7 +35,7 @@ export async function awayLines(dal: TenantDal, now = new Date()): Promise<{ key
 }
 
 // The one thing an admin does next to get going (laziness: the app leads, so nobody hunts through Settings). Where each step is done.
-const NEXT_AT: Record<string, string> = { mailbox: '/settings', invites: '/settings', workflow: '/business' };
+const NEXT_AT: Record<string, string> = { mailbox: '/organisation/settings', invites: '/organisation' };
 export function nextStep(steps: { step: string; done: boolean }[]): { step: string; at: string; done: number; of: number } | undefined {
   const todo = steps.find((s) => !s.done && NEXT_AT[s.step]);
   return todo && { step: todo.step, at: NEXT_AT[todo.step], done: steps.filter((s) => s.done).length, of: steps.length };
@@ -45,11 +45,11 @@ export const agentKey = (createdBy: string) => createdBy.startsWith('agent:') ? 
 
 export interface Group { key: string; items: ApprovalRow[]; risk: number | null; deadline: number }
 
-// Similar = same producer, workflow and step. Biggest money first, then the nearest deadline.
+// Similar = same producer and step. Biggest money first, then the nearest deadline.
 export function groupInbox(rows: ApprovalRow[]): Group[] {
   const by = new Map<string, Group>();
   for (const r of rows) {
-    const key = [r.created_by, r.workflow_id, r.step].join('|');
+    const key = [r.created_by, r.step].join('|');
     const g = by.get(key) ?? { key, items: [], risk: null, deadline: Infinity };
     g.items.push(r);
     const risk = moneyAtRisk(r);

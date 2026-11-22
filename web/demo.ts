@@ -1,4 +1,3 @@
-import { createWorkflow } from '../approvals/approvals.ts';
 import { totpNow } from '../accounts/crypto.ts';
 import { checkOrderConfirmation } from '../extraction/confirmation.ts';
 import { ingest } from '../ingestion/ingest.ts';
@@ -12,9 +11,8 @@ const db = await appDb();
 const { actor, secret } = await org(db, 'demo@example.test');
 const st = storage();
 await seedQuote(actor, 4.2, 4.2);
-const wf = await createWorkflow(actor, 'Order confirmation check');
 const doc = await ingest(actor, st, { filename: 'order-confirmation.eml', bytes: fixture('order-confirmation.eml') });
-await checkOrderConfirmation(actor, st, fixtureAssist(actor), doc.id, wf);
+await checkOrderConfirmation(actor, st, fixtureAssist(actor), doc.id);
 
 const server = await listen(db, st, Number(process.env.PORT ?? 3000));
 const port = (server.address() as { port: number }).port;

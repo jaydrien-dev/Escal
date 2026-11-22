@@ -48,5 +48,5 @@ export function portalsPage(c: Ctx, v: PortalsView, flash?: { ok?: string; error
     : `<p class="banner error">${L('computer.off')}</p><form method="post" action="/settings/computer/switch"><input type="hidden" name="on" value="1"><button class="primary">${L('portals.turnOn')}</button></form>`);
   return page(c, t(c.lang, 'portals.title'), `<h1>${L('portals.title')}</h1>${banner}<p class="muted">${L('portals.note')}</p>${sw}${comp}`
     + `<ul class="list">${portals || `<li class="muted">${L('portals.none')}</li>`}</ul><p class="muted">${L('portals.recipeNote')}</p>${v.on ? add : ''}`
-    + (runs ? `<h2>${L('portals.runs')}</h2><ul class="list">${runs}</ul>` : '') + `<p><a href="/settings">${L('audit.back')}</a></p>`, 'settings');
+    + (runs ? `<h2>${L('portals.runs')}</h2><ul class="list">${runs}</ul>` : '') + `<p><a href="/organisation/settings">${L('audit.back')}</a></p>`, 'settings');
 }

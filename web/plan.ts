@@ -8,7 +8,7 @@ import { summaryLine } from './inbox.ts';
 // morning is a single press; anything a person wants to read first is unticked, and each line links to its chat. Every item still goes through the ordinary
 // "Do it" of its own client (same checks, same audit, the same emails when sending is on), so nothing here is a shortcut around approval: it is the same
 // approval, pressed for several at once. Only items the person may decide appear.
-export interface PlanItem { approvalId: string; threadId: string; client: string; summary: string; outward: boolean }
+export interface PlanItem { approvalId: string; threadId: string; client: string; summary: string; outward: boolean; preview: string /* the preview text itself, for a small thumbnail */ }
 
 export async function planItems(a: Actor, approvals: ApprovalRow[]): Promise<PlanItem[]> {
   const out: PlanItem[] = [];
@@ -27,7 +27,7 @@ export async function planItems(a: Actor, approvals: ApprovalRow[]): Promise<Pla
     }
     const thread = clientId ? threads.find((t) => t.client_id === clientId)?.id : undefined;
     if (!clientId || !thread) continue;
-    out.push({ approvalId: ap.id, threadId: thread, client: parties.get(clientId)?.name ?? 'A client', summary: summaryLine(ap.proposal.change), outward: sending && to.some((id) => !!parties.get(id)?.email) });
+    out.push({ approvalId: ap.id, threadId: thread, client: parties.get(clientId)?.name ?? 'A client', summary: summaryLine(ap.proposal.change), preview: ap.proposal.change, outward: sending && to.some((id) => !!parties.get(id)?.email) });
   }
   return out;
 }

@@ -43,4 +43,4 @@ test('a backup restores the account and old copies are pruned', async () => {
     expect((await back.query<{ n: number }>('SELECT count(*)::int AS n FROM tenants')).rows[0].n).toBe(1);
     await back.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 60_000);
+}, 180_000); // 17 s alone, over 60 s when the whole suite runs at once: a database dump and restore are slow under load

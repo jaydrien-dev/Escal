@@ -6,13 +6,12 @@ import { AgentPausedError, listOutputs, setAgentPaused } from '../agents/core.ts
 import { runResearch, startResearch } from '../agents/research.ts';
 import { setMarginThreshold } from '../agents/sales.ts';
 import type { Writer } from '../agents/writer.ts';
-import { approve, createWorkflow, reject } from '../approvals/approvals.ts';
+import { approve, reject } from '../approvals/approvals.ts';
 import { setFlag } from '../config/flags.ts';
 import {
-  activateNode, analyse, applyNodeEdit, attachEvidence, brainstorm, chat, editNode, firstRun, proposeNode, runNode,
+  activateNode, analyse, applyNodeEdit, attachEvidence, brainstorm, chat, editNode, firstRun, proposeNode, 
   setNodePaused, setPriceMoveThreshold, settleRecommendation, startIdeaIntake, workspace, type NodeStatus,
 } from '../strategy/strategy.ts';
-import { createDraft, requestWorkflowActivation, sandboxRun } from '../workflows/engine.ts';
 import { addMember, appDb, org } from './helpers.ts';
 
 function writerStub(reply: string): Writer & { inputs: string[] } {
@@ -28,21 +27,9 @@ async function setup() {
 }
 type S = Awaited<ReturnType<typeof setup>>;
 
-const DEF = {
-  name: 'Check prices', summary: 'Read a price and ask for a check.', trigger: { type: 'price_change', label: 'A supplier changes a price' },
-  steps: [{ id: 's1', type: 'extract', label: 'Read the new price' }, { id: 's2', type: 'request_approval', label: 'Check it with you' }],
-};
-const liveWorkflow = async (s: S) => {
-  const id = await createWorkflow(s.admin, 'Price check');
-  const r = await createDraft(s.admin.dal, id, DEF, 'agent:builder');
-  if (!r.ok) throw new Error(r.problems.join(' '));
-  await sandboxRun(s.admin.dal, r.versionId!);
-  await approve(s.admin, await requestWorkflowActivation(s.admin, r.versionId!));
-  return id;
-};
 const addNode = async (s: S, status: NodeStatus, over: object = {}) => {
   const id = randomUUID();
-  await s.admin.dal.insert('strategy_nodes', { id, kind: 'workflow', origin: 'brainstorm', label: `Node ${status}`, status, ...over });
+  await s.admin.dal.insert('strategy_nodes', { id, kind: 'department', origin: 'brainstorm', label: `Node ${status}`, status, ...over });
   return id;
 };
 // A price that moved, and a quote built on it.
@@ -66,20 +53,19 @@ test('strategy output is an approval item only: nothing live changes', async () 
   await expect(setPriceMoveThreshold(s.emp, 0.08)).rejects.toThrow('admin only');
   await expect(setPriceMoveThreshold(s.admin, 0)).rejects.toThrow('above 0');
   await setPriceMoveThreshold(s.admin, 0.08);
-  const before = { versions: await count(s, 'workflow_versions'), quotes: await s.admin.dal.find('quotes'), prices: await s.admin.dal.find('prices'), nodes: await count(s, 'strategy_nodes') };
+  const before = { quotes: await s.admin.dal.find('quotes'), prices: await s.admin.dal.find('prices'), nodes: await count(s, 'strategy_nodes') };
 
   const r = await analyse(s.admin);
   expect(r.recommendations).toHaveLength(2); // the 10% price move and the quote below the 10% threshold
   expect(r.recommendations[0].text).toMatch(/moved up 10\.0%.*1 quote\(s\) use this price/);
   for (const rec of r.recommendations) {
-    const [ap] = await s.admin.dal.find<{ status: string; created_by: string; step_type: string }>('approvals', { id: rec.approvalId });
-    expect(ap).toMatchObject({ status: 'pending', created_by: 'agent:admin', step_type: 'request_approval' });
+    const [ap] = await s.admin.dal.find<{ status: string; created_by: string; step: string }>('approvals', { id: rec.approvalId });
+    expect(ap).toMatchObject({ status: 'pending', created_by: 'agent:admin', step: 'strategy_recommendation' });
   }
   const outs = (await listOutputs(s.admin, 'admin')) as { approval_id: string | null }[];
   expect(outs).toHaveLength(2);
   expect(outs.every((o) => o.approval_id)).toBe(true);
   // Nothing else moved.
-  expect(await count(s, 'workflow_versions')).toBe(before.versions);
   expect(await s.admin.dal.find('quotes')).toEqual(before.quotes);
   expect(await s.admin.dal.find('prices')).toEqual(before.prices);
   expect(await count(s, 'strategy_nodes')).toBe(before.nodes);
@@ -101,19 +87,6 @@ test('strategy output is an approval item only: nothing live changes', async () 
     expect(src.split('\n').filter((l) => l.startsWith('import')).join()).not.toMatch(/integrations|sender/i);
     expect(src).not.toMatch(/markOutputSent|fetch\(/);
   }
-});
-
-test('only an Active node runs', async () => {
-  const s = await setup();
-  const wf = await liveWorkflow(s);
-  for (const status of ['idea', 'researched', 'proposed', 'approved', 'paused'] as const) {
-    const id = await addNode(s, status, { workflow_id: wf });
-    await expect(runNode(s.admin, id, { type: 'price_change' })).rejects.toThrow(`is ${status}, so it does not run`);
-  }
-  expect(await count(s, 'runs')).toBe(1); // only the sandbox run from activating the workflow
-  const active = await addNode(s, 'active', { workflow_id: wf });
-  const r = await runNode(s.admin, active, { type: 'price_change' }, { extract: async () => ({ output: 'x' }) });
-  expect(r.status).toBe('waiting_approval');
 });
 
 test('go or no-go: evidence, a card, a decision, then an admin turns it on', async () => {
@@ -143,9 +116,6 @@ test('go or no-go: evidence, a card, a decision, then an admin turns it on', asy
   expect(await settleRecommendation(s.admin, q.id)).toBe('rejected');
   expect((await workspace(s.admin)).nodes.find((x) => x.id === m)!.status).toBe('researched');
 
-  // A workflow node cannot be turned on before its workflow is.
-  const w = await addNode(s, 'approved', { workflow_id: await createWorkflow(s.admin, 'Unbuilt') });
-  await expect(activateNode(s.admin, w)).rejects.toThrow('normal builder path');
 });
 
 test('an edit to a node is a draft until its card is approved', async () => {
@@ -170,7 +140,6 @@ test('the session resumes with the same chat and diagram after a reload', async 
   const s = await setup();
   await setMarginThreshold(s.admin, 0.1);
   await priceMove(s, 10, 12);
-  await createWorkflow(s.admin, 'Reorder check');
   await firstRun(s.emp, 'We buy items from suppliers and quote clients.');
   await expect(firstRun(s.emp, 'again')).rejects.toThrow('already set up');
   await chat(s.emp, 'What should we look at first?', writerStub('Look at the supplier whose price moved.'));
@@ -185,7 +154,6 @@ test('the session resumes with the same chat and diagram after a reload', async 
   expect(admin2).toEqual(first);
   expect(first.messages.map((m) => m.role)).toEqual(['user', 'agent', 'user', 'agent', 'agent', 'agent']);
   expect(first.nodes.filter((n) => n.kind === 'department')).toHaveLength(6);
-  expect(first.nodes.some((n) => n.label === 'Reorder check' && n.status === 'idea')).toBe(true);
   expect(first.research).toMatchObject([{ id: jobId, status: 'queued' }]);
 });
 
@@ -243,7 +211,6 @@ test('idea-to-business intake is unreachable with its flag OFF', async () => {
   const w = await workspace(s.admin);
   expect(w.nodes).toMatchObject([{ id: r.nodeId, origin: 'intake', status: 'idea', label_tag: 'Unverified' }]); // nothing is built
   expect(w.research).toMatchObject([{ id: r.researchId, status: 'queued' }]);
-  expect(await count(s, 'workflow_versions')).toBe(0);
 });
 
 test('a paused strategy agent does nothing; tenants cannot see each other', async () => {

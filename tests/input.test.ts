@@ -22,7 +22,7 @@ async function boot() {
   const o = await org(db);
   const st = storage();
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(db, st, 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(db, st, 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const jar: Record<string, string> = {};
   const go = async (path: string, body?: Record<string, string>) => {
@@ -100,7 +100,7 @@ test('importing prices: one card with each price\'s line; approving puts them in
 test('Settings has a place to paste a list (admins only), and pressing the button leads to the Inbox with the card', async () => {
   const s = await boot();
   try {
-    expect((await s.go('/settings')).text).toContain('Bring in a list');
+    expect((await s.go('/organisation/settings')).text).toContain('Bring in a list');
     const res = await s.go('/settings/import', { kind: 'clients', text: 'name,email\nAnn Lee,ann@client.example.test' });
     expect(res.res.status).toBe(303);
     expect(res.res.headers.get('location')).toBe('/inbox?ok=import.ready');

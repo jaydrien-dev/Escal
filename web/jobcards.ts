@@ -1,4 +1,5 @@
 import type { Actor } from '../accounts/accounts.ts';
+import { workingIn } from '../agents/history.ts';
 import { t } from './i18n.ts';
 import { esc, type Ctx } from './pages.ts';
 
@@ -16,16 +17,18 @@ export async function jobsView(a: Actor, threadId: string, now = new Date()): Pr
   const runs = (await a.dal.find<{ id: string; kind: string; portal_id: string | null; goal: string; status: string; how: string; steps: JobStep[]; document_ids: string[]; thread_id: string | null; created_at: string; finished_at: string | null }>('portal_runs'))
     .filter((r) => r.thread_id === threadId && now.getTime() - +new Date(r.finished_at ?? r.created_at) < RECENT_MS)
     .sort((x, y) => +new Date(x.created_at) - +new Date(y.created_at));
-  if (!runs.length) return [];
+  const working = (await workingIn(a, threadId)).filter((w) => !runs.some((r) => (r as { task_id?: string | null }).task_id === w.id))
+    .map((w): RunStrip => ({ id: w.id, portal: `agent:${w.agent}`, goal: w.goal, status: w.status === 'queued' ? 'queued' : 'thinking', how: 'model', seconds: Math.max(0, Math.round((now.getTime() - +new Date(w.since)) / 1000)), steps: [], files: [], canStop: false }));
+  if (!runs.length) return working;
   const portals = new Map((await a.dal.find<{ id: string; name: string }>('portals')).map((p) => [p.id, p.name]));
   const docs = new Map((await a.dal.find<{ id: string; filename: string; type: string }>('source_documents')).map((d) => [d.id, d]));
-  return runs.map((r) => ({
+  return [...working, ...runs.map((r) => ({
     id: r.id, portal: r.kind === 'computer' ? 'Computer' : portals.get(r.portal_id ?? '') ?? '?', goal: r.goal, status: r.status, how: r.how,
     seconds: Math.max(0, Math.round((new Date(r.finished_at ?? now).getTime() - +new Date(r.created_at)) / 1000)),
     steps: (Array.isArray(r.steps) ? r.steps : []).slice(-12).map((s) => { const x = s as unknown as { action: unknown; name?: string; target?: { name?: string }; result?: string }; return { action: typeof x.action === 'string' ? x.action : String((x.action as { action?: string } | null)?.action ?? ''), name: x.name ?? x.target?.name, result: x.result ?? '' }; }),
     files: (r.document_ids ?? []).flatMap((id) => { const d = docs.get(id); return d ? [{ id, name: d.filename, type: d.type }] : []; }),
     canStop: r.status === 'running' || r.status === 'waiting_for_person',
-  }));
+  }))];
 }
 
 /** One plain line for a step, in words a person would use. */
@@ -41,13 +44,15 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2,
 
 export function jobCards(c: Ctx, threadId: string, jobs: RunStrip[]): string {
   const L = (k: string, v: Record<string, string | number> = {}) => esc(t(c.lang, k, v));
-  return jobs.map((j) => {
+  const active = jobs.some((j) => j.canStop || j.status === 'thinking' || j.status === 'queued');
+  const stopAll = active ? `<form method="post" action="/chat/t/${esc(threadId)}/stop-all" class="inline stopall"><button class="danger">${L('jobs.stopAll')}</button></form>` : '';
+  return stopAll + jobs.map((j) => {
     const state = j.canStop ? L(j.status === 'waiting_for_person' ? 'jobs.waiting' : 'jobs.running') : L(`jobs.${j.status}`);
     const steps = j.steps.length ? `<ol class="jobsteps">${j.steps.map((s, i) => `<li class="${j.canStop && i === j.steps.length - 1 ? 'now' : 'ok'}">${esc(stepLabel(s))}</li>`).join('')}</ol>` : '';
     const stop = j.canStop ? `<form method="post" action="/chat/t/${esc(threadId)}/run/${esc(j.id)}/stop" class="inline"><button class="quiet">${L('jobs.stop')}</button></form>` : '';
     const files = j.files.map((f) => `<div class="filecard"><span class="ftype">${esc(TYPE[f.type] ?? 'File')}</span> <strong>${esc(f.name)}</strong>`
       + ` <a class="btn" href="/chat/t/${esc(threadId)}/file/${esc(f.id)}">${L('jobs.open')}</a>`
       + ` <a class="btn" href="/chat/t/${esc(threadId)}?say=${encodeURIComponent(t(c.lang, 'jobs.askAbout', { name: f.name }))}">${L('jobs.askAboutBtn')}</a></div>`).join('');
-    return `<article class="jobstrip" aria-live="polite"><header><strong>${esc(j.portal)}</strong> <span class="muted">${state} · ${clock(j.seconds)}</span>${stop}</header><p class="muted">${esc(j.goal.slice(0, 120))}</p>${steps}${files}</article>`;
+    return `<article class="jobstrip" aria-live="polite"><header><strong>${esc(j.portal.startsWith('agent:') ? t(c.lang, `helper.name.${j.portal.slice(6)}`) : j.portal)}</strong> <span class="muted">${state} · ${clock(j.seconds)}</span>${stop}</header><p class="muted">${esc(j.goal.slice(0, 120))}</p>${steps}${files}</article>`;
   }).join('');
 }

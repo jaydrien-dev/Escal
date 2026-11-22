@@ -7,27 +7,40 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "start": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings ops/start.ts",
+    "worker": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings ops/worker.ts",
+    "costs": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings ops/costs.ts",
     "demo": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings web/demo.ts",
     "doctor": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings ops/doctor.ts",
-    "drill": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings ops/rollback-drill.ts",
     "evals": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings evals/run.ts",
     "check": "npm run lint && npm run typecheck && npm test",
-    "evals:jev": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings evals/routing.ts"
+    "build-image": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings evals/portal/template.ts desktop",
+    "warm-snapshot": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings portals/snapshot.ts",
+    "evals:jev": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings evals/routing.ts",
+    "evals:approve": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings evals/approve.ts"
   },
   "evals:vision": "node --env-file-if-exists=.env --experimental-transform-types --no-warnings evals/vision.ts evals/runs/vision-latest.json",
   "devDependencies": {
+    "@electric-sql/pglite-socket": "^0.0.19",
     "@types/node": "^24.0.0",
     "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.15.5",
+    "@types/ws": "^8.18.2",
     "eslint": "^9.0.0",
+    "fflate": "^0.8.3",
     "typescript": "^5.6.0",
     "typescript-eslint": "^8.0.0",
     "vitest": "^3.0.0"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.3.14",
+    "docx": "^9.15.4",
     "e2b": "^2.63.0",
+    "marked": "^18.2.0",
+    "mermaid": "^12.3.0",
     "nodemailer": "^10.3.1",
+    "pg": "^8.16.3",
     "playwright-core": "^1.65.0",
-    "unpdf": "^1.4.0"
+    "unpdf": "^1.4.0",
+    "ws": "^8.23.0"
   }
 }

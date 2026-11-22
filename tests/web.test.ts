@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { ESLint } from 'eslint';
 import { expect, test } from 'vitest';
-import { assign } from '../accounts/accounts.ts';
+
 import { totpNow } from '../accounts/crypto.ts';
-import { createApproval, createWorkflow, getApproval, type Proposal } from '../approvals/approvals.ts';
+import { createApproval, getApproval, type Proposal } from '../approvals/approvals.ts';
 import { checkOrderConfirmation } from '../extraction/confirmation.ts';
 import { ingest } from '../ingestion/ingest.ts';
 import { bulkSafe, groupInbox, moneyAtRisk, summaryLine } from '../web/inbox.ts';
@@ -85,8 +85,8 @@ test('money at risk, summary line, and grouping order', () => {
   expect(summaryLine('Order OR-1 does not match: price differs. Margin moves.')).toBe('Order OR-1 does not match: price differs.');
   const row = (id: string, by: string, step: string, hours: number, p: Partial<Proposal>) => ({ id, created_by: by, workflow_id: 'w', step, deadline: new Date(Date.UTC(2026, 10, 3, hours)), proposal: proposal(p) }) as never;
   const groups = groupInbox([
-    row('a', 'agent:builder', 's1', 9, { before: { price: 1 }, after: { price: 2 } }),
-    row('b', 'agent:builder', 's1', 8, { before: { price: 1 }, after: { price: 5 } }),
+    row('a', 'agent:admin', 's1', 9, { before: { price: 1 }, after: { price: 2 } }),
+    row('b', 'agent:admin', 's1', 8, { before: { price: 1 }, after: { price: 5 } }),
     row('c', 'agent:sales', 's2', 1, { before: { x: 1 }, after: { y: 1 } }),
     row('d', 'agent:sales', 's3', 2, { before: { price: 1 }, after: { price: 3 } }),
   ]);
@@ -94,9 +94,9 @@ test('money at risk, summary line, and grouping order', () => {
 });
 
 test('one tap for a group only when it has no money, sends nothing, and Jev is confident', () => {
-  const ap = (o: Record<string, unknown>) => ({ kind: 'change', step_type: 'update_record', proposal: proposal({ before: { a: 1 }, after: { b: 2 }, confidence: { score: 0.9, reason: 'r' }, ...o }) }) as never;
+  const ap = (o: Record<string, unknown>) => ({ kind: 'change', step: 'file_document', proposal: proposal({ before: { a: 1 }, after: { b: 2 }, confidence: { score: 0.9, reason: 'r' }, ...o }) }) as never;
   expect(bulkSafe(ap({}))).toBe(true);
-  expect(bulkSafe({ ...(ap({}) as object), step_type: 'send' } as never)).toBe(false);
+  expect(bulkSafe({ ...(ap({}) as object), step: 'quote_review' } as never)).toBe(false);
   expect(bulkSafe({ ...(ap({}) as object), kind: 'activation' } as never)).toBe(false);
   expect(bulkSafe(ap({ before: { price: 1 }, after: { price: 2 } }))).toBe(false);
   expect(bulkSafe(ap({ after: { b: 2, currency: 'MYR' } }))).toBe(false);
@@ -126,23 +126,22 @@ async function boot() {
 
 async function mismatch(o: Awaited<ReturnType<typeof boot>>['o'], st: ReturnType<typeof storage>) {
   await seedQuote(o.actor, 4.2, 4.2);
-  const wf = await createWorkflow(o.actor, 'Order confirmation check');
   const doc = await ingest(o.actor, st, { filename: 'order-confirmation.eml', bytes: fixture('order-confirmation.eml') });
-  const r = await checkOrderConfirmation(o.actor, st, fixtureAssist(o.actor), doc.id, wf);
-  return { wf, approvalId: r.orders[0].approvalId!, docId: doc.id };
+  const r = await checkOrderConfirmation(o.actor, st, fixtureAssist(o.actor), doc.id);
+  return { approvalId: r.orders[0].approvalId!, docId: doc.id };
 }
 
 test('a tester approves an order confirmation mismatch from the Inbox and opens its audit trail, with no code on screen', async () => {
   const s = await boot();
   try {
-    expect((await s.go('/inbox')).res.headers.get('location')).toBe('/login');
+    expect((await s.go('/inbox')).res.headers.get('location')).toBe('/signup');
     expect((await s.signIn('a@x.test', '000000')).res.status).toBe(401);
     expect((await s.signIn('a@x.test', totpNow(s.o.secret))).res.status).toBe(303);
     const m = await mismatch(s.o, s.st);
 
     const inbox = (await s.go('/inbox')).text;
     expect(inbox).toContain('Early version');
-    expect(inbox).toContain('From the Builder');
+    expect(inbox).toContain('From the Sales and service agent');
     expect(inbox).toContain('Order OR-');
     expect(inbox).toContain('Money at risk: 0.15 USD');
     expect(inbox).toContain('Not scored yet');
@@ -161,7 +160,7 @@ test('a tester approves an order confirmation mismatch from the Inbox and opens 
     expect(after).toContain('Nothing is waiting for you.');
 
     const trail = (await s.go(`/approvals/${m.approvalId}/audit`)).text;
-    expect(trail).toMatch(/Created<\/strong> by the Builder/);
+    expect(trail).toMatch(/Created<\/strong> by the Sales and service agent/);
     expect(trail).toContain('Approved</strong> by Admin');
     expect(trail).toContain('Note: checked with supplier');
     expect(trail).not.toMatch(/<script|\{"|model_version/);
@@ -173,8 +172,7 @@ test('edit approves with the typed numbers; reject records the note; a bad numbe
   const s = await boot();
   try {
     await s.signIn('a@x.test', totpNow(s.o.secret));
-    const wf = await createWorkflow(s.o.actor, 'W');
-    const make = () => createApproval(s.o.actor.dal, { workflowId: wf, step: 'compare', stepType: 'compare', createdBy: 'agent:builder', proposal: proposal() });
+    const make = () => createApproval(s.o.actor.dal, { step: 'compare', createdBy: 'agent:admin', proposal: proposal() });
     const [a, b] = [await make(), await make()];
     const bad = await s.go(`/approvals/${a}/edit`, { method: 'POST', body: { f_confirmed_price: 'abc', f_currency: 'USD', f_margin: '1' } });
     expect(bad.res.status).toBe(400);
@@ -191,13 +189,11 @@ test('edit approves with the typed numbers; reject records the note; a bad numbe
 test('similar items collapse into one row; an employee sees only what they may decide; language switches', async () => {
   const s = await boot();
   try {
-    const wf = await createWorkflow(s.o.actor, 'W');
-    const other = await createWorkflow(s.o.actor, 'Other');
-    const mk = (workflowId: string, step: string, by: string) => createApproval(s.o.actor.dal, { workflowId, step, stepType: 'compare', createdBy: by, proposal: proposal() });
-    await mk(wf, 'compare', 'agent:builder'); await mk(wf, 'compare', 'agent:builder'); await mk(wf, 'compare', 'agent:builder'); await mk(other, 'compare', 'agent:sales');
+    const mk = (step: string, by: string) => createApproval(s.o.actor.dal, { step, createdBy: by, proposal: proposal() });
+    await mk('compare', 'agent:admin'); await mk('compare', 'agent:admin'); await mk('compare', 'agent:admin'); await mk('compare2', 'agent:sales');
     await s.signIn('a@x.test', totpNow(s.o.secret));
     const admin = (await s.go('/inbox?all=1')).text;
-    expect(admin).toContain('3 similar items from the Builder');
+    expect(admin).toContain('3 similar items from the Admin agent');
     expect(admin).toContain('Show all 3');
     expect(admin.match(/class="card"/g)!.length).toBe(1 + 3 + 1 + 1); /* the group, its three, the other one, and the admin's getting-started card */ // group row + its three cards + the lone item
 
@@ -205,11 +201,8 @@ test('similar items collapse into one row; an employee sees only what they may d
     for (const k of Object.keys(s.jar)) delete s.jar[k];
     await s.signIn('e@x.test');
     expect((await s.go('/inbox')).text).toContain('Nothing is waiting for you.');
-    await assign(s.o.actor, e.profileId, 'workflow', other);
-    await assign(s.o.actor, e.profileId, 'step_type', 'compare');
-    const emp = (await s.go('/inbox')).text;
-    expect(emp).toContain('From the Sales and service agent');
-    expect(emp).not.toContain('the Builder');
+    expect(e.profileId).toBeTruthy(); // an employee decides only the clients they handle, or what is handed to them: these cards are not theirs
+    expect((await s.go('/inbox')).text).not.toContain('the Admin agent');
 
     const ms = (await s.go('/inbox?lang=ms')).text;
     expect(ms).toContain('<html lang="ms">');
@@ -223,23 +216,73 @@ test('the other tabs have with the badge and the shell', async () => {
   const s = await boot();
   try {
     await s.signIn('a@x.test', totpNow(s.o.secret));
-    // Three tabs: Inbox, Chat, Settings. Memory and the helpers and rules are pages reached from Settings, which stays highlighted.
+    // Memory is its own tab (17 Nov 2026); the helpers and rules page is still reached from Settings, which stays highlighted.
     expect((await s.go('/operations')).res.headers.get('location')).toBe('/business');
-    for (const tab of ['chat', 'business', 'memory', 'settings']) {
+    for (const tab of ['chat', 'mybusiness', 'business', 'memory', 'organisation']) {
       const html = (await s.go(`/${tab}`)).text;
       expect(html).toContain('Early version');
-      const current = tab === 'business' || tab === 'memory' ? 'settings' : tab;
-      expect(html).toContain(`aria-current="page">${t('en', `tab.${current}`)}`);
-      for (const other of ['Inbox', 'Chat', 'Settings']) expect(html).toContain(`>${other}</a>`);
+      const current = tab === 'business' ? null : tab; // the helpers-and-rules page is reached from User settings and lights no tab
+      if (current) expect(html).toContain(`aria-current="page">${t('en', `tab.${current === 'memory' ? 'organisation' : current}`)}`);
+      for (const other of ['Workspace', 'Organisation']) expect(html).toContain(`>${other}</a>`);
       expect(html.match(/<nav class="tabs"[^>]*>(.*?)<\/nav>/)![1].match(/<a /g)).toHaveLength(4);
     }
     expect((await s.go('/nope')).res.status).toBe(404);
   } finally { s.server.close(); }
 });
 
+test('My business: starting with "help me find an idea" opens a chat where the Admin has spoken first; the idea button is refused until the idea is written down', async () => {
+  const s = await boot();
+  try {
+    await s.signIn('a@x.test', totpNow(s.o.secret));
+    const empty = (await s.go('/mybusiness')).text;
+    expect(empty).toContain('Help me find an idea');
+    expect(empty).toContain('I already have an idea');
+    const started = await s.go('/mybusiness/start', { method: 'POST', body: { mode: 'ideation' } });
+    expect(started.res.headers.get('location')).toMatch(/^\/chat\/t\//);
+    const chat = (await s.go(started.res.headers.get('location')!)).text;
+    expect(chat).toContain('I will do most of the asking');
+    const page = (await s.go('/mybusiness')).text;
+    expect(page).toContain('fills in by itself'); // started: the choices are gone, the page waits for the conversation
+    expect(page).not.toContain('Help me find an idea');
+    expect((await s.go('/mybusiness/stage', { method: 'POST', body: {} })).res.status).toBeGreaterThanOrEqual(300); // nothing is written down yet, so no move
+  } finally { s.server.close(); }
+});
+
+test('Money page: deadlines show at the top of the Inbox; an admin saves a read-only Stripe key and is told plainly when one is refused', async () => {
+  const s = await boot();
+  try {
+    await s.signIn('a@x.test', totpNow(s.o.secret));
+    expect((await s.go('/settings/money')).text).toContain('Accounting is switched off');
+    const { setFlag } = await import('../config/flags.ts'), { addDeadline } = await import('../accounting/accounting.ts');
+    await setFlag(s.o.actor.dal, 'accounting', true, 'test');
+    await addDeadline(s.o.actor, { title: 'Licence renewal', kind: 'licence', dueOn: new Date(Date.now() + 86_400_000).toISOString().slice(0, 10), source: 'chat_message:x', by: 'test' });
+    const inbox = (await s.go('/inbox')).text;
+    expect(inbox).toContain('Licence renewal');
+    expect(inbox).toContain('All deadlines and payments');
+    expect((await s.go('/settings/money')).text).toContain('Read-only Stripe key');
+    const bad = await s.go('/settings/money/stripe', { method: 'POST', body: { key: 'sk_live_x' } });
+    expect(decodeURIComponent(bad.res.headers.get('location')!)).toMatch(/err=.*restricted read-only key/);
+    const ok = await s.go('/settings/money/stripe', { method: 'POST', body: { key: 'rk_live_abc123' } });
+    expect(ok.res.headers.get('location')).toBe('/settings/money?ok=money.stripe.saved');
+    const after = (await s.go('/settings/money?ok=money.stripe.saved')).text;
+    expect(after).toContain('A key is saved for this business.');
+    expect(after).toContain('Key saved. It is read only.');
+    expect(after).not.toContain('rk_live_abc123'); // never shown again
+    const gone = await s.go('/settings/money/stripe/remove', { method: 'POST', body: {} });
+    expect(gone.res.headers.get('location')).toBe('/settings/money?ok=money.stripe.removed');
+    expect((await s.go('/settings/money')).text).not.toContain('A key is saved for this business.');
+    // With SHOT_DIR set, the pages are also photographed at phone width, to be looked at (a passing test is not a look at the page).
+    const { findBrowser } = await import('../evals/portal/browser.ts');
+    if (process.env.SHOT_DIR && findBrowser()) {
+      const { chromium } = await import('playwright-core');
+      const browser = await chromium.launch({ executablePath: findBrowser()!, headless: true });
+      try { for (const [name, path] of [['helpers', '/helpers'], ['money', '/settings/money'], ['inbox', '/inbox']] as const) { const p = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage(); await p.setContent((await s.go(path)).text); await p.screenshot({ path: `${process.env.SHOT_DIR}/acc-${name}.png`, fullPage: true }); } } finally { await browser.close(); }
+    }
+  } finally { s.server.close(); }
+});
+
 // --- layout at 375px and 1280px, in a real browser ------------------------------------------------
-const EDGE = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/chromium', '/usr/bin/google-chrome'].find(existsSync);
+const EDGE = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium', '/usr/bin/google-chrome'].find(existsSync);
 
 // Edge will not open a window narrower than about 500px, so each page goes in an iframe of the exact width.
 const MEASURE = `<script>addEventListener('load',()=>{const w=f.contentWindow,d=w.document,r=s=>{const b=d.querySelector(s).getBoundingClientRect();return{l:b.left,t:b.top,r:b.right,b:b.bottom}};

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
-import { utcOffsetMinutes } from '../workflows/usage.ts';
+import { utcOffsetMinutes } from '../config/usage.ts';
 import { t } from './i18n.ts';
 import { esc, type Ctx } from './pages.ts';
 
@@ -48,7 +48,7 @@ export async function whileAway(a: Actor, now = new Date(), limit = 6): Promise<
   const since = now.getTime() - 24 * 3_600_000;
   const tasks = (await a.dal.find<{ agent: string; status: string; thread_id: string | null; result: { summary?: string } | null; created_at: string }>('agent_tasks'))
     .filter((x) => x.status === 'done' && +new Date(x.created_at) >= since && x.result?.summary)
-    .map((x) => ({ at: +new Date(x.created_at), line: { when: x.created_at, text: `${x.agent}: ${String(x.result!.summary).replace(/\s+/g, ' ').slice(0, 110)}`, link: x.thread_id ? `/chat/t/${x.thread_id}` : '/helpers' } }));
+    .map((x) => ({ at: +new Date(x.created_at), line: { when: x.created_at, text: `${x.agent}: ${String(x.result!.summary).replace(/\s+/g, ' ').slice(0, 110)}`, link: x.thread_id ? `/chat/t/${x.thread_id}` : '/chat' } }));
   const portals = new Map((await a.dal.find<{ id: string; name: string }>('portals')).map((p) => [p.id, p.name]));
   const runs = (await a.dal.find<{ portal_id: string; status: string; thread_id: string | null; document_ids: string[]; finished_at: string | null; created_at: string }>('portal_runs'))
     .filter((x) => x.status === 'done' && +new Date(x.finished_at ?? x.created_at) >= since)

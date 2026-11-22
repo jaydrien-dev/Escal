@@ -1,4 +1,9 @@
 import { readFile } from 'node:fs/promises';
+import { CHAT_ARTIFACT_TOOLS } from './artifact-tools.ts';
+import { CHAT_MARKETING_TOOLS } from './marketing-tools.ts';
+import { CHAT_PLAN_TOOLS } from './plan-tools.ts';
+import { CHAT_ACCOUNTING_TOOLS } from './accounting-tools.ts';
+import { CHAT_COMPLIANCE_TOOLS } from './compliance-tools.ts';
 import { join } from 'node:path';
 import type { Actor } from '../accounts/accounts.ts';
 import { sourceOf, type Storage } from '../extraction/extract.ts';
@@ -9,7 +14,7 @@ import { findSlots, openActions } from './secretary.ts';
 // The tools a helper may use while it answers in a chat (founder, 11 Nov 2026). All of them only read. Each result carries the [ref] it can be cited by,
 // and the calculator keeps what it worked out, so a figure in the answer can be traced to a record or to a calculation shown in the chat.
 
-export interface ToolCtx { a: Actor; st?: Storage; threadId?: string | null; seen: Set<string>; calcs: string[] }
+export interface ToolCtx { a: Actor; st?: Storage; threadId?: string | null; agent?: string; seen: Set<string>; calcs: string[] }
 export interface ChatTool { spec: ToolSpec; run(args: Record<string, unknown>, c: ToolCtx): Promise<string> }
 const str = (v: unknown, max = 400) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -119,4 +124,4 @@ const calc: ChatTool = {
   spec: { name: 'calculate', description: 'Calculate. Use this for ANY arithmetic: totals, margins, percentages, conversions. Numbers, + - * / ^, brackets, % (12% is 0.12), round(x,n), min, max, sum. Example: 500*11.2 or (4.7-4)/4*100.', parameters: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] } },
   async run(args, c) { const e = str(args.expression, 200), v = calculate(e); const line = `${e} = ${fmt(v)}`; c.calcs.push(line); return line; },
 };
-export const CHAT_TOOLS: ChatTool[] = [searchRecords, readDoc, clientHistory, listQuotes, actions, slots, calc];
+export const CHAT_TOOLS: ChatTool[] = [searchRecords, readDoc, clientHistory, listQuotes, actions, slots, calc, ...CHAT_ARTIFACT_TOOLS, ...CHAT_MARKETING_TOOLS, ...CHAT_PLAN_TOOLS, ...CHAT_ACCOUNTING_TOOLS, ...CHAT_COMPLIANCE_TOOLS];

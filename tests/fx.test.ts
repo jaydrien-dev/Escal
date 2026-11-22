@@ -44,7 +44,7 @@ const parser = (cur?: string): QuoteParser => async (text, items) => {
   return { lines, ...(cur ? { currency: cur } : {}) };
 };
 const jev: Jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: 'quote', confidence: 0.95 } } }; } } });
-const deps = (q: QuoteParser) => ({ jev, quoter: q, drafter: undefined as never, writer: undefined as never }) as ChatDeps;
+const deps = (q: QuoteParser) => ({ jev, quoter: q, writer: undefined as never }) as ChatDeps;
 const last = async (u: Parameters<typeof messages>[0], t: string) => (await messages(u, t)).at(-1)!;
 
 test('lines in two currencies stop and name the missing rate; once an admin sets it, they are converted at that rate, shown, and the margin is the same', async () => {

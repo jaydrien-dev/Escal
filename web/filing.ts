@@ -1,6 +1,7 @@
 import { KINDS, type FilingView, type MonthView, type Node } from '../agents/filing.ts';
 import { t } from './i18n.ts';
 import { esc, page, type Ctx } from './pages.ts';
+import { emptyState } from './polish.ts';
 
 // The filing page (founder, 13 Nov 2026): everything the business has made or kept, each with its one code, in one tree, kept by the Admin helper. The tree IS the
 // diagram: folders open and close, each code sits where it is kept. Two downloads so the business can always take its filing away with it.
@@ -19,11 +20,14 @@ export function monthPage(c: Ctx, v: MonthView): string {
   return page(c, t(c.lang, 'filing.month.title', { m: v.month }), body, 'settings');
 }
 
+/** The tree of everything filed, for the Browse view of the Memory page. */
+export const filingTreeHtml = (v: FilingView): string => `<ul class="tree root">${branch(v.tree, true)}</ul>`;
+
 export function filingPage(c: Ctx, v: FilingView): string {
   const body = `<h1>${esc(t(c.lang, 'filing.title'))}</h1><p>${esc(t(c.lang, 'filing.intro'))}</p>`
     + `<form method="get" action="/filing" class="inline"><label class="sr" for="fq">${esc(t(c.lang, 'filing.search'))}</label><input id="fq" type="search" name="q" value="${esc(v.q)}" maxlength="100" placeholder="${esc(t(c.lang, 'filing.search'))}"> <button>${esc(t(c.lang, 'filing.find'))}</button></form>`
     + `<p class="muted">${esc(t(c.lang, 'filing.count', { n: v.total }))}</p>`
-    + (v.entries.length ? `<ul class="tree root">${branch(v.tree, true)}</ul>` : `<p class="muted">${esc(t(c.lang, 'filing.empty'))}</p>`)
+    + (v.entries.length ? `<ul class="tree root">${branch(v.tree, true)}</ul>` : emptyState(c, 'filing.empty', '/chat', 'filing.start'))
     + `<p class="actions"><a class="btn" href="/filing/export.csv">${esc(t(c.lang, 'filing.csv'))}</a> <a class="btn" href="/filing/export.json">${esc(t(c.lang, 'filing.json'))}</a></p>`;
   return page(c, t(c.lang, 'filing.title'), body, 'settings');
 }

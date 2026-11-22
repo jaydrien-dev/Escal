@@ -15,7 +15,7 @@ test('Settings: connect, status, folders, pull, revoke work on the page, and no 
   const db = await appDb();
   const o = await org(db);
   const jev: Jev = { threshold: 0.7, client: { call: async () => { throw new Error('down'); } } };
-  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => '' }, assist: fixtureAssist(o.actor) });
+  const server = await listen(db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => '' }, assist: fixtureAssist(o.actor) });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const jar: Record<string, string> = {};
   const go = async (path: string, body?: Record<string, string>) => {
@@ -28,7 +28,7 @@ test('Settings: connect, status, folders, pull, revoke work on the page, and no 
     const PASSWORD = 'page-test-app-password';
     const c = await go('/settings/mailboxes/connect', { host: 'mail.example.test', port: '993', username: 'me@mail.example.test', password: PASSWORD });
     expect(c.res.status).toBe(303);
-    let page = (await go('/settings')).text;
+    let page = (await go('/organisation/settings')).text;
     expect(page).toContain('me@mail.example.test');
     expect(page).toContain('Mailboxes');
     expect(page).toContain('Connect with Google');
@@ -39,6 +39,8 @@ test('Settings: connect, status, folders, pull, revoke work on the page, and no 
     // the network is offline in this test: the problem is shown in plain words, with no secret in it
     const pull = await go(`/settings/mailboxes/${conn.id}/pull`, {});
     expect(pull.text).toContain('Offline mode is on');
+    const fromHome = await go('/chat/pull', {}); // the same pull from the workspace home: the problem is said in plain words there too
+    expect(fromHome.text).toContain('Offline mode is on'); expect(fromHome.text).toContain('action="/chat/briefing"');
     expect(page).toContain(`/settings/mailboxes/${conn.id}/testmail`); // the button that adds synthetic test emails to a folder called Escal-test
     const testmail = await go(`/settings/mailboxes/${conn.id}/testmail`, {});
     expect(testmail.res.status).toBe(400);
@@ -46,7 +48,7 @@ test('Settings: connect, status, folders, pull, revoke work on the page, and no 
     const folders = await go(`/settings/mailboxes/${conn.id}/folders/load`, {});
     expect(folders.res.status).toBe(400);
     expect((await go(`/settings/mailboxes/${conn.id}/folders/save`, { folder: 'INBOX' })).res.status).toBe(303);
-    expect((await go('/settings')).text).toContain('INBOX');
+    expect((await go('/organisation/settings')).text).toContain('INBOX');
 
     const start = await go('/settings/mailboxes/oauth/start', { provider: 'google', username: 'me@mail.example.test' });
     expect(start.res.status).toBe(303);
@@ -56,7 +58,7 @@ test('Settings: connect, status, folders, pull, revoke work on the page, and no 
     expect(cb.text).toContain('not valid');
 
     expect((await go(`/settings/connections/${conn.id}/revoke`, {})).res.status).toBe(303);
-    page = (await go('/settings')).text;
+    page = (await go('/organisation/settings')).text;
     expect(page).toContain('Revoked');
     expect(page).not.toContain(`/settings/mailboxes/${conn.id}/pull`);
     for (const t of [page, pull.text, folders.text, cb.text]) expect(t).not.toContain(PASSWORD);

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
 import { fileNew, fileOutput, filingCsv, filingJson, filingView } from '../agents/filing.ts';
 import { messages, send, type ChatDeps } from '../chat/chat.ts';
@@ -7,6 +7,9 @@ import { createClient } from '../chat/clients.ts';
 import type { QuoteParser } from '../chat/session.ts';
 import type { Jev } from '../decisions/jev.ts';
 import { addMember, allowPrivacy, appDb, org } from './helpers.ts';
+
+// These tests cover the privacy layer, which is OFF by default (founder, 15 Nov 2026); they run with it switched on (PRIVACY_RULES=1).
+beforeAll(() => { process.env.PRIVACY_RULES = '1'; }); afterAll(() => { delete process.env.PRIVACY_RULES; });
 
 async function setup() {
   const db = await appDb();
@@ -20,7 +23,7 @@ async function setup() {
 }
 const quoter: QuoteParser = async (text, items) => { const item = items.find((i) => text.includes(i)); return item ? { lines: [{ item, quantity: 5, markup: 0.1 }] } : { lines: [] }; };
 const jev: Jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: 'quote', confidence: 0.95 } } }; } } });
-const deps = { jev, quoter, drafter: undefined as never, writer: undefined as never } as ChatDeps;
+const deps = { jev, quoter, writer: undefined as never } as ChatDeps;
 const year = new Date().getUTCFullYear();
 
 test('a real quote gets its code the moment it is drafted, shown in the preview, filed under its client, and the Admin helper is the one who filed it', async () => {

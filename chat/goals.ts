@@ -46,7 +46,7 @@ const measure: Record<GoalKind, (dal: TenantDal, target: number, now: Date) => P
     const out: string[] = [];
     for (const c of await live(dal)) {
       if (!c.thread) continue;
-      const m = (await dal.find<{ role: string; author: string | null; content: string; seq: string | number; created_at: Date | string }>('chat_messages', { thread_id: c.thread })).sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
+      const m = (await dal.find<{ role: string; author: string | null; content: string; seq: string | number; created_at: Date | string; label?: string | null }>('chat_messages', { thread_id: c.thread })).filter((m) => m.label !== 'state').sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
       if (m && m.role === 'user' && m.author === null && m.content.startsWith('New email from') && businessDaysBetween(new Date(m.created_at), now) > n) out.push(c.name);
     }
     return out;

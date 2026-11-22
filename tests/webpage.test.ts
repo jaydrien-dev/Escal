@@ -1,13 +1,14 @@
-import { expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { listAudit } from '../audit/audit.ts';
 import type { Jev, JevQuestion } from '../decisions/jev.ts';
 import type { Assist } from '../extraction/extract.ts';
 import { processPending } from '../ingestion/pipeline.ts';
-import { addSite, isPrivateAddress, listSites, normaliseHost, readPage, removeSite, setOpenWeb, webPageExecutor, type WebDeps } from '../integrations/webpage.ts';
-import { applyExecution } from '../workflows/execution.ts';
-import type { Definition } from '../workflows/definition.ts';
+import { addSite, isPrivateAddress, listSites, normaliseHost, readPage, removeSite, setOpenWeb, type WebDeps } from '../integrations/webpage.ts';
 import { storage } from './fixtures.ts';
 import { addMember, allowPrivacy, appDb, org } from './helpers.ts';
+
+// These tests cover the privacy layer, which is OFF by default (founder, 15 Nov 2026); they run with it switched on (PRIVACY_RULES=1).
+beforeAll(() => { process.env.PRIVACY_RULES = '1'; }); afterAll(() => { delete process.env.PRIVACY_RULES; });
 
 const HOST = 'prices.example.test';
 const PAGE = `<html><head><title>Price list</title><style>.x{color:red}</style><script>var secret = 1;</script></head><body>
@@ -93,7 +94,7 @@ test('only listed public https sites are read: off-list, private, loopback, meta
   expect(s.w.calls).toHaveLength(before); // nothing refused ever left
 });
 
-test('a page that wants a sign-in is not read: the site is marked, the step becomes a person\'s, and the reader never submits a form or keeps a login', async () => {
+test('a page that wants a sign-in is not read: the site is marked, and the reader never submits a form or keeps a login', async () => {
   const s = await setup({
     [`https://${HOST}/members`]: { body: '<form method="post" action="/login"><input name="user"><input type="password" name="pw"></form>' },
     [`https://${HOST}/area`]: { status: 302, location: '/account/login?next=/area' },
@@ -104,14 +105,6 @@ test('a page that wants a sign-in is not read: the site is marked, the step beco
   expect(await readPage(s.admin, s.deps, HOST, '/area')).toMatchObject({ status: 'needs_person' });
   expect((await listSites(s.admin))[0]).toMatchObject({ needs_person: true });
   expect(await s.admin.dal.find('source_documents')).toHaveLength(0); // nothing stored from a sign-in page
-
-  // the step that reads this site is a person's from now on
-  const d: Definition = { name: 'Read prices', summary: 'Read a price list.', trigger: { type: 'manual', label: 'You start it' }, steps: [{ id: 's1', type: 'lookup', label: 'Read the price list', connector: 'web_page', params: { site: HOST, path: '/list' } }] };
-  const jev = allowed();
-  expect((await applyExecution(s.admin, jev, d)).steps[0].execution).toBe('assisted');
-  // in a run, the executor stops the step for a person with the plain reason
-  s.tick(5000);
-  await expect(webPageExecutor(s.admin, s.deps)({ step: { ...d.steps[0], params: { site: HOST, path: '/members' } } } as never)).rejects.toThrow('sign-in');
 
   // every request was a plain GET with no cookie, no login and no body
   s.tick(5000);
@@ -170,23 +163,20 @@ test('only an admin manages the list, and one organisation never sees or reads t
   expect(vi.isMockFunction(fetch)).toBe(false);
 });
 
-test('the Research and Builder browser may read any public page when an admin allows it; other helpers stay on the list; every other protection stays', async () => {
+test('the Research browser may read any public page when an admin allows it; other helpers stay on the list; every other protection stays', async () => {
   const s = await setup({ [`https://${HOST}/list`]: { body: PAGE }, 'https://news.example.test/today': { body: '<html><title>News</title><p>Prices rose.</p></html>' } });
-  const step = (agents: string[], site: string) => ({ step: { id: 's1', type: 'lookup', label: 'Read it', connector: 'web_page', agents, params: { site, path: '/today' } } }) as never;
-  const run = (agents: string[], site = 'news.example.test') => webPageExecutor(s.admin, s.deps)(step(agents, site));
+  const run = (open: boolean, site = 'news.example.test', deps: WebDeps = s.deps) => readPage(s.admin, deps, site, '/today', { open });
 
-  await expect(run(['research'])).rejects.toThrow('not on your list'); // switched off: the list applies to everyone
+  await expect(run(true)).rejects.toThrow('not on your list'); // switched off: the list applies to everyone
   await setOpenWeb(s.admin, true);
   s.tick(5000);
-  const out = await run(['research']);
-  expect(out.output).toMatchObject({ text: expect.stringContaining('Prices rose.'), source: expect.stringMatching(/^source_document:/) }); // read, stored as a snapshot
+  const out = await run(true);
+  expect(out).toMatchObject({ status: 'read', text: expect.stringContaining('Prices rose.') }); // read, stored as a snapshot
   s.tick(5000);
-  expect((await run(['builder'])).output).toBeDefined(); // the Builder has the same browser
-  s.tick(5000);
-  await expect(run(['sales'])).rejects.toThrow('not on your list'); // other helpers stay on the list
+  await expect(run(false)).rejects.toThrow('not on your list'); // other helpers stay on the list
   s.tick(5000);
   const privateName: WebDeps = { ...s.deps, resolve: async () => ['10.0.0.9'] };
-  await expect(webPageExecutor(s.admin, privateName)(step(['research'], 'intranet.example.test'))).rejects.toThrow('private network'); // never inside the network
+  await expect(run(true, 'intranet.example.test', privateName)).rejects.toThrow('private network'); // never inside the network
   s.tick(5000);
   await expect(readPage(s.admin, { ...s.deps, env: { NET_MODE: 'offline' } }, 'news.example.test', '/today', { open: true })).rejects.toThrow('Offline mode is on');
 
@@ -195,5 +185,5 @@ test('the Research and Builder browser may read any public page when an admin al
   await expect(setOpenWeb(emp, false)).rejects.toThrow(/admin/);
   await setOpenWeb(s.admin, false);
   s.tick(5000);
-  await expect(run(['research'])).rejects.toThrow('not on your list'); // and it can be switched off again
+  await expect(run(true)).rejects.toThrow('not on your list'); // and it can be switched off again
 });

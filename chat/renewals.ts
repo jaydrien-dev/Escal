@@ -5,6 +5,7 @@ import { MAX_CHASES_PER_RUN, RENEW_WITHIN_DAYS } from '../config/asks.ts';
 import { listItems } from '../memory/memory.ts';
 import type { TenantDal } from '../tenancy/dal.ts';
 import { prepareRenewal } from './session.ts';
+import { hiddenByPrivacy } from '../memory/privacy.ts';
 
 // Renew it before it lapses (founder, 14 Nov 2026), the Admin helper's: a contract, licence or agreement the business has on record (a current fact with an end date) that ends
 // within RENEW_WITHIN_DAYS, or ended in the last month, gets a note asking to renew, once.
@@ -19,7 +20,7 @@ const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 export async function sweepRenewals(dal: TenantDal, now = new Date()): Promise<number> {
   if (await allPaused(dal)) return 0;
   const a = system(dal), today = day(now), from = day(new Date(now.getTime() - 30 * DAY)), until = day(new Date(now.getTime() + RENEW_WITHIN_DAYS * DAY));
-  const items = (await listItems(a, { type: 'fact', status: 'current' })).filter((i) => i.valid_to && !i.restricted && i.entity_key && i.field && day(i.valid_to) >= from && day(i.valid_to) <= until);
+  const items = (await listItems(a, { type: 'fact', status: 'current' })).filter((i) => i.valid_to && !hiddenByPrivacy(i) && i.entity_key && i.field && day(i.valid_to) >= from && day(i.valid_to) <= until);
   if (!items.length) return 0;
   const people = await dal.find<{ id: string; name: string; type: string }>('counterparties');
   const threads = await dal.find<{ id: string; client_id: string | null }>('chat_threads');

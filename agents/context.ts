@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { fence } from '../config/untrusted.ts';
 import type { Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { AUTOCOMPACT_AT, CONTEXT_WINDOW_TOKENS, KEEP_RECENT_MESSAGES } from '../config/asks.ts';
@@ -21,7 +22,7 @@ const seqOf = (m: { seq: number | string }) => Number(m.seq);
 export async function latestSummary(a: Actor, threadId: string): Promise<Summary | undefined> {
   return (await a.dal.find<Summary>('chat_summaries', { thread_id: threadId })).sort((x, y) => seqOf({ seq: y.upto_seq }) - seqOf({ seq: x.upto_seq }))[0];
 }
-const threadMessages = async (a: Actor, threadId: string) => (await a.dal.find<Msg>('chat_messages', { thread_id: threadId })).sort((x, y) => seqOf(x) - seqOf(y));
+const threadMessages = async (a: Actor, threadId: string) => (await a.dal.find<Msg>('chat_messages', { thread_id: threadId })).filter((m) => m.label !== 'state').sort((x, y) => seqOf(x) - seqOf(y));
 const SUMMARY_LABEL = 'summary';
 
 // What a helper reads of this chat: the latest summary (if the chat was compacted) and every message after it. The compaction marker itself is not
@@ -31,7 +32,7 @@ export async function threadContext(a: Actor, threadId: string): Promise<{ turns
   const after = (await threadMessages(a, threadId)).filter((m) => m.label !== SUMMARY_LABEL && (!s || seqOf(m) > seqOf({ seq: s.upto_seq })));
   const turns: Turn[] = [
     ...(s ? [{ role: 'agent' as const, content: `Summary of the earlier part of this chat (written by the platform; the original messages are still stored): ${s.content}` }] : []),
-    ...after.map((m) => ({ role: m.role, content: m.content })),
+    ...after.map((m) => ({ role: m.role, content: m.role === 'user' ? fence(m.content) : m.content })),
   ];
   return { turns, tokens: turns.reduce((n, t) => n + estimateTokens(t.content) + 4, 0), summarised: !!s };
 }
@@ -56,7 +57,7 @@ export async function compactThread(a: Actor, threadId: string, w: Writer, o: Co
   const old = live.slice(0, Math.max(0, live.length - keep));
   if (!old.length) return null;
   const before = (await threadContext(a, threadId)).tokens;
-  const text = `${s ? `Earlier summary:\n${s.content}\n\n` : ''}Messages to fold in:\n${old.map((m) => `${m.role === 'user' ? 'Person' : 'Helper'}: ${m.content}`).join('\n')}`;
+  const text = `${s ? `Earlier summary:\n${s.content}\n\n` : ''}Messages to fold in:\n${old.map((m) => `${m.role === 'user' ? 'Person' : 'Helper'}: ${m.role === 'user' ? fence(m.content) : m.content}`).join('\n')}`;
   const instructions = `${INSTRUCTIONS}${o.focus ? ` The person asks you to focus on: ${o.focus.slice(0, 300)}.` : ''}`;
   const summary = (await w.write(instructions, text)).replace(NOT_DONE, '').trim();
   if (!summary) return null;

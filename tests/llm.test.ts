@@ -1,7 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { complete, modelName } from '../agents/llm.ts';
 import { CUT_NOTE, llmWriter } from '../agents/writer.ts';
-import { llmDrafter } from '../workflows/builder.ts';
 import { llmAssist } from '../extraction/extract.ts';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
@@ -22,7 +21,7 @@ test('every text model call goes to OpenRouter with the model id from the enviro
   expect(init.headers.authorization).toBe('Bearer or-key');
   expect(JSON.parse(init.body)).toMatchObject({ model: 'vendor/cheap-model', messages: [{ role: 'system', content: 'be brief' }, { role: 'user', content: 'hi' }] });
   // What the audit trail records is the model actually used, for the writer, the Builder and extraction alike.
-  expect([llmWriter('p1').model, llmDrafter().model, llmAssist().model]).toEqual(['vendor/cheap-model', 'vendor/cheap-model', 'vendor/cheap-model']);
+  expect([llmWriter('p1').model, llmAssist().model]).toEqual(['vendor/cheap-model', 'vendor/cheap-model']);
 });
 
 test('a PDF is sent as a file and a picture as an image', async () => {

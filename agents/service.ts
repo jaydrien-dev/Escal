@@ -3,6 +3,7 @@ import { decide, type Jev } from '../decisions/jev.ts';
 import { listCurrent } from '../memory/memory.ts';
 import { emit, gate, NONE, type Card } from './core.ts';
 import type { Writer } from './writer.ts';
+import { hiddenByPrivacy } from '../memory/privacy.ts';
 
 // Customer service (spec 6): message triage, reply drafts, answers from the tenant's knowledge base only.
 // The knowledge base is the current, unrestricted facts whose key starts with `kb/`: the field is the topic
@@ -27,7 +28,7 @@ export async function triage(a: Actor, jev: Jev, m: Message) {
   const out = await emit(a, 'sales', {
     kind: 'triage', v: NONE, content: { from: m.from, source: m.sourceRef, category: d.ok ? d.label : null, reason: d.ok ? null : d.reason },
     card: d.ok ? undefined : {
-      step: 'triage', stepType: 'route', change: `What is the message from ${m.from} about? ${d.reason}`, before: null, after: d.label ?? null, source: source(m),
+      step: 'triage', change: `What is the message from ${m.from} about? ${d.reason}`, before: null, after: d.label ?? null, source: source(m),
       confidence: { score: d.confidence ?? 'pending', reason: d.reason }, suggested_action: 'edit',
     },
   });
@@ -45,7 +46,7 @@ export async function draftReply(a: Actor, jev: Jev, writer: Writer, m: Message)
   await gate(a, 'sales');
   if (!m.sourceRef.trim()) throw new AccountError('a message needs a source');
   const q = words(m.text);
-  const kb = (await listCurrent(a, { type: 'fact' })).filter((i) => !i.restricted && i.entity_key?.startsWith('kb/'));
+  const kb = (await listCurrent(a, { type: 'fact' })).filter((i) => !hiddenByPrivacy(i) && i.entity_key?.startsWith('kb/'));
   const shortlist = kb
     .map((i) => ({ i, n: [...words(`${i.field} ${String(i.value)}`)].filter((w) => q.has(w)).length }))
     .filter((x) => x.n > 0).sort((x, y) => y.n - x.n).slice(0, MAX_CANDIDATES);
@@ -62,7 +63,7 @@ export async function draftReply(a: Actor, jev: Jev, writer: Writer, m: Message)
     const out = await emit(a, 'sales', {
       kind: 'reply_draft', v: NONE, content: { source: m.sourceRef, found: false, reply: null, citations: [], reason: down },
       card: {
-        step: 'reply_review', stepType: 'route', change: `A reply to ${m.from} could not be prepared. ${down}`, before: null, after: null, source: source(m),
+        step: 'reply_review', change: `A reply to ${m.from} could not be prepared. ${down}`, before: null, after: null, source: source(m),
         confidence: { score: 'pending', reason: down }, suggested_action: 'edit',
       },
     });
@@ -80,7 +81,7 @@ export async function draftReply(a: Actor, jev: Jev, writer: Writer, m: Message)
   const found = used.length > 0;
   const citations = used.map((h) => ({ item_id: h.id, topic: h.field, label: h.trust_label }));
   const card: Card = {
-    step: 'reply_review', stepType: 'draft', before: null, after: reply, source: source(m), suggested_action: found ? 'approve' : 'edit',
+    step: 'reply_review', before: null, after: reply, source: source(m), suggested_action: found ? 'approve' : 'edit',
     change: found
       ? `Reply to ${m.from}, based on: ${citations.map((c) => `${c.topic} (${c.label})`).join('; ')}.`
       : `Reply to ${m.from}. The answer is not in the knowledge base, so the draft says so.`,

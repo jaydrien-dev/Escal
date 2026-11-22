@@ -2,12 +2,13 @@ import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { listCurrent } from '../memory/memory.ts';
 import { emit, gate } from './core.ts';
 import type { Writer } from './writer.ts';
+import { hiddenByPrivacy } from '../memory/privacy.ts';
 
 // Marketing (spec 6): campaign briefs and content drafts. Drafts only: nothing is published or sent.
 // Brand and tone facts are current, unrestricted facts whose key starts with `brand/`; they are used and recorded.
 
 async function brand(a: Actor) {
-  return (await listCurrent(a, { type: 'fact' })).filter((i) => !i.restricted && i.entity_key?.startsWith('brand/'));
+  return (await listCurrent(a, { type: 'fact' })).filter((i) => !hiddenByPrivacy(i) && i.entity_key?.startsWith('brand/'));
 }
 const guide = (b: Awaited<ReturnType<typeof brand>>) => (b.length ? b.map((i) => `${i.field}: ${String(i.value)}`).join('\n') : 'None on file. Keep the tone neutral.');
 

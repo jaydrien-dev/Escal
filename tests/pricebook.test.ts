@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
 import { approve, reject } from '../approvals/approvals.ts';
 import { proposePricesAll, rowsOf } from '../extraction/priceproposal.ts';
@@ -9,6 +9,9 @@ import { createClient } from '../chat/clients.ts';
 import { messages } from '../chat/chat.ts';
 import { fixture, fixtureAssist, storage } from './fixtures.ts';
 import { addMember, appDb, org } from './helpers.ts';
+
+// The synthetic supplier mails give prices "valid 2026-11-02 to 2026-11-15": they are in force only while the clock says so, so the test fixes the date (15 Nov 2026 passed and the tests began to fail on the real clock). Only Date is faked.
+beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-10T12:00:00Z')); }); afterAll(() => { vi.useRealTimers(); });
 
 // Prices read from a document become one card for a person; approving it puts them in the price book, each with its source line; a quote can then find them.
 async function setup() {

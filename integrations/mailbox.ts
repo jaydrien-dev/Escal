@@ -7,14 +7,8 @@ import { appendAudit } from '../audit/audit.ts';
 import type { Assist, Storage } from '../extraction/extract.ts';
 import { receive, type Router } from '../ingestion/pipeline.ts';
 import type { Jev } from '../decisions/jev.ts';
-import type { Drafter } from '../workflows/builder.ts';
-import { autoDraft } from '../workflows/design.ts';
-import type { Executors } from '../workflows/engine.ts';
 import { FIRST_PULL_MESSAGES } from '../config/asks.ts';
 import type { Writer } from '../agents/writer.ts';
-import { dispatchRuns, productionExecutors } from '../workflows/dispatch.ts';
-import { watchTasks } from '../workflows/tasks.ts';
-import { scanShadow, triggerShadows } from '../workflows/shadow.ts';
 import { listTenantIds, TenantDal, type Queryable } from '../tenancy/dal.ts';
 import { allPaused } from '../agents/core.ts';
 import { fetchMessage, listFolders, login, openFolder, searchText, tlsTransport, uidsAfter, type Auth, type ImapTransport } from './imap.ts';
@@ -37,11 +31,9 @@ export interface MailDeps {
   // How far back the first pull goes, per folder. Default: FIRST_PULL_MESSAGES (founder, 6 Nov 2026).
   firstPull?: number;
   maxPerPull?: number;
-  drafter?: Drafter; // drafts a workflow from the evidence once enough mail has been read
-  writer?: Writer; // writes the drafts and working-out of the steps that run by themselves (with jev, it starts live workflows from new mail)
-  jev?: Jev; // compares what people did with what the workflow would have done (shadow mode); without it that step is skipped
+  writer?: Writer; // writes the first reply a new client's chat opens with
+  jev?: Jev; // decides whether a sender is a client and what a mail needs; without it nothing is opened
   quoter?: QuoteParser; // reads an enquiry into quote lines so a quote preview is waiting (chat/intake.ts); without it no quote is read from mail
-  executors?: Executors; // how a step does its work when a version runs beside the people (shadow mode, Session 13C)
 }
 type Env = Record<string, string | undefined>;
 interface Mailbox { connection_id: string; auth: 'password' | OAuthProvider; host: string; port: number; username: string; folders: string[]; sent_folders: string[]; cursors: Record<string, { uidValidity: number; lastUid: number }>; last_pull_at: Date | null; last_error: string | null }
@@ -183,11 +175,6 @@ async function ingestOne(dal: TenantDal, id: string, m: Mailbox, folder: string,
     // Mail from a client opens or joins that client's chat (chat/intake.ts). Whether it is from a client is Jev's decision; a problem here never stops mail from being read.
     try { await intakeClientMail(dal, d.jev, { sender, senderName, subject, text: parseEml(raw).text, documentId: r.ingested.id, own: [m.username] }, d.writer ? { writer: d.writer, quoter: d.quoter } : undefined); }
     catch (e) { await appendAudit(dal, { actor: 'system:mailbox', action: 'mailbox.intake_failed', entity: `connection:${id}`, after: { reason: e instanceof AccountError ? e.message : 'could not open a client chat' } }); }
-    const trigger = { type: 'new_email', thread_key: threadKey, document_id: r.ingested.id };
-    const dd = d.jev && d.writer ? { jev: d.jev, writer: d.writer, st: d.st } : null;
-    await triggerShadows(dal, trigger, d.executors ?? (dd ? productionExecutors(dal, dd) : undefined));
-    // New work starts the live workflow (Session 13G). A problem here never stops mail from being read.
-    if (dd) { try { await dispatchRuns(dal, trigger, dd); } catch (e) { await appendAudit(dal, { actor: 'system:dispatch', action: 'dispatch.failed', entity: `connection:${id}`, after: { reason: e instanceof AccountError ? e.message : 'could not start the workflow' } }); } }
   }
   return true;
 }
@@ -241,9 +228,6 @@ export async function pullMailbox(dal: TenantDal, id: string, d: MailDeps): Prom
   if (imported) { try { await proposePricesAll(dal); } catch { /* the next pull tries again */ } } // prices read from the mail become cards to approve
   if ((await dal.find<{ status: string }>('integration_connections', { id }))[0]?.status === 'connected') {
     await dal.update('mailboxes', { last_pull_at: new Date().toISOString(), last_error: error ?? null }, { connection_id: id });
-    // Then compare what people sent with what the workflow would have done. A problem there never makes the pull fail.
-    if (d.jev && !error) { try { await scanShadow(dal, d.st, d.jev); } catch { /* the next pull tries again */ } try { await watchTasks(dal, d.st, d.jev, new Date(), d.executors); } catch { /* the next pull tries again */ } }
-    if (d.drafter && !error) { try { await autoDraft(dal, d.drafter, new Date(), d.jev); } catch { /* the next pull tries again */ } }
   }
   return { imported, error };
 }

@@ -125,7 +125,7 @@ export async function draftQuote(a: Actor, q: { clientId: string; enquiryId?: st
     id: quoteId, kind: 'quote_draft', outputType: 'quote', v: NONE,
     content: { client_id: q.clientId, enquiry_id: q.enquiryId ?? null, lines, margin: check, warnings },
     card: {
-      step: 'quote_review', stepType: 'request_approval',
+      step: 'quote_review',
       change: `Approve this quote for ${client.name}? Margin ${pct(margin)} over cost: ${verdict}${warnings.length ? ` ${warnings.join(' ')}` : ''}`,
       before: null, after: { lines, margin },
       source: { type: 'quote', ref: `quote:${quoteId}`, link: `/quotes/${quoteId}` },
@@ -155,20 +155,23 @@ export async function draftClientMessage(a: Actor, m: { clientId: string; kind: 
   const [client] = await a.dal.find<{ name: string; type: string }>('counterparties', { id: m.clientId });
   if (client?.type !== 'client') throw new AccountError('no such client');
   const id = randomUUID();
-  const what = m.kind === 'confirmation' ? 'order confirmation' : m.kind === 'update' ? 'status update' : m.kind === 'followup' ? 'follow-up on the quote' : m.kind === 'meeting' ? 'follow-up after the meeting' : m.kind === 'reply' ? 'reply to their email' : m.kind === 'payment_request' ? 'payment request' : m.kind === 'checkin' ? 'friendly check-in' : m.kind === 'renewal' ? 'note about renewing' : 'payment reminder';
+  const what = m.kind === 'confirmation' ? 'order confirmation' : m.kind === 'update' ? 'status update' : m.kind === 'followup' ? 'follow-up on the quote' : m.kind === 'meeting' ? 'follow-up after the meeting' : m.kind === 'reply' ? 'reply to their email' : m.kind === 'payment_request' ? 'invoice' : m.kind === 'checkin' ? 'friendly check-in' : m.kind === 'renewal' ? 'note about renewing' : 'payment reminder';
+  // An invoice carries its own filing code as its number, so it is filed before the card is made and "{code}" in its text is filled in. Without a code the line is left out, never made up.
+  let code: string | undefined;
+  if (m.text.includes('{code}')) { code = await fileOutput(a, { kind: m.kind, ref: `message:${id}`, title: `${KINDS[m.kind].one} for ${client.name}`, folder: folderFor(m.kind, { client: client.name }) }).catch(() => undefined); m = { ...m, text: m.text.split('\n').filter((l) => code || !l.includes('{code}')).join('\n').replaceAll('{code}', code ?? '') }; }
   const out = await emit(a, 'sales', {
     id, kind: 'message_draft', outputType: 'message', v: NONE,
     content: { client_id: m.clientId, kind: m.kind, quote_id: m.quoteId, text: m.text },
     card: {
-      step: 'message_review', stepType: 'request_approval',
+      step: 'message_review',
       change: `Approve this ${what} for ${client.name}?${m.note ? ` ${m.note}` : ''}`, before: null, after: { text: m.text },
       source: { type: 'message', ref: `message:${id}`, link: `/messages/${id}` },
       confidence: { score: 'pending', reason: m.kind === 'update' || m.kind === 'reply' || m.kind === 'meeting' ? 'Written by a model from what the business has on record; a person must read it.' : m.quoteId ? `Written from the approved quote with a fixed template (quote:${m.quoteId}); no model wrote it.` : 'Written with fixed wording from what the business has on record; no model wrote it.' },
       suggested_action: 'approve',
     },
   });
-  const code = await fileOutput(a, { kind: m.kind, ref: `message:${id}`, title: `${KINDS[m.kind].one} for ${client.name}`, folder: folderFor(m.kind, { client: client.name }) }).catch(() => undefined);
-  return { messageId: id, approvalId: out.approvalId!, code };
+  code ??= await fileOutput(a, { kind: m.kind, ref: `message:${id}`, title: `${KINDS[m.kind].one} for ${client.name}`, folder: folderFor(m.kind, { client: client.name }) }).catch(() => undefined);
+  return { messageId: id, approvalId: out.approvalId!, code, text: m.text };
 }
 
 // A message to a supplier about a client's order: the order itself, or a request for their price. Fixed wording from the approved quote (or the request the person
@@ -185,7 +188,7 @@ export async function draftSupplierMessage(a: Actor, m: { clientId: string; supp
     id, kind: 'message_draft', outputType: 'message', v: NONE,
     content: { client_id: m.clientId, supplier_ids: m.supplierIds, order_id: m.orderId ?? null, kind: m.kind, quote_id: m.quoteId, text: m.text },
     card: {
-      step: 'message_review', stepType: 'request_approval',
+      step: 'message_review',
       change: m.kind === 'rfq' ? `Approve asking ${suppliers.length === 1 ? names : `${suppliers.length} suppliers (${names})`} for a price, for ${client.name}?` : m.kind === 'supplier_chase' ? `Approve this reminder to ${names} about the order for ${client.name}?` : `Approve this order to ${names} for ${client.name}'s order?`,
       before: null, after: { text: m.text },
       source: { type: 'message', ref: `message:${id}`, link: `/messages/${id}` },

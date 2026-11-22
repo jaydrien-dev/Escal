@@ -8,7 +8,7 @@ import type { Writer } from '../agents/writer.ts';
 import { messages, newThread, send, type ChatDeps } from '../chat/chat.ts';
 import type { Jev } from '../decisions/jev.ts';
 import { addItem, approveItem } from '../memory/memory.ts';
-import { usageToday } from '../workflows/usage.ts';
+import { usageToday } from '../config/usage.ts';
 import { storage } from './fixtures.ts';
 import { addMember, allowPrivacy, appDb, disciplinedBrain, org } from './helpers.ts';
 
@@ -93,7 +93,7 @@ test('/compact in the chat compacts it, on request and with a focus, and a helpe
   const s = await setup(); await s.say(14);
   const log: { instructions: string; input: string }[] = [];
   const w = writer(log);
-  const deps = { jev: jevRoute, writer: w, drafter: undefined as never } as ChatDeps;
+  const deps = { jev: jevRoute, writer: w } as ChatDeps;
   const r = await send(s.employee, deps, '/compact the quote', s.threadId);
   expect(r).toMatchObject({ status: 'handled', routedBy: 'person' });
   expect(log[0].instructions).toContain('focus on: the quote');

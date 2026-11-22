@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
-import { createApproval, createWorkflow } from '../approvals/approvals.ts';
+import { createApproval } from '../approvals/approvals.ts';
 import { askForm, answerForm, checkAnswers, chatForJob, chatsWaiting, openForms, RANGE_WORDS } from '../chat/forms.ts';
 import { runTask, startTask, type TeamDeps } from '../agents/team.ts';
 import type { Brain, ChatMsg, ModelTurn } from '../agents/llm.ts';
@@ -72,7 +72,7 @@ test('helpers ask with cards: ask_choice, ask_dates and compare_options wait for
   expect((await done2).result?.summary).toContain('2026-11-01..2026-11-07');
   // 3. a comparison, built from the helper's facts; and it has no chat, so one is made and the Inbox points to it
   const b3 = brain([() => call('plan', { steps: ['compare'] }), () => call('compare_options', { question: 'Which supplier?', options: [{ name: 'Alpha', facts: { price: '4.20', 'lead time': '7 days' } }, { name: 'Beta', facts: { price: '4.50', 'lead time': '3 days' } }] }), (m) => call('report', { summary: lastTool(m), steps: [{ n: 1, outcome: 'found', refs: [formRef(m)] }], evidence: [{ ref: formRef(m), note: 'the person answered' }] })]);
-  const id3 = await startTask(s.a, 'builder', 'Compare the suppliers');
+  const id3 = await startTask(s.a, 'admin', 'Compare the suppliers');
   const done3 = runTask(s.a, deps(b3), id3);
   let waiting: Awaited<ReturnType<typeof chatsWaiting>> = [];
   for (let i = 0; i < 100 && !waiting.length; i++) { waiting = await chatsWaiting(s.a); await new Promise((ok) => setTimeout(ok, 50)); }
@@ -118,7 +118,7 @@ test.skipIf(!findBrowser())('before a job on a site: a "Do it" preview (declined
   // declined
   const no = runPortal(s.a, deps, { portal: p.name, goal: 'Download the price list', requestedBy: 'agent:admin', threadId: thread });
   const prev = await (async () => { for (let i = 0; i < 100; i++) { const [f] = await openForms(s.a, thread); if (f) return f; await new Promise((ok) => setTimeout(ok, 50)); } throw new Error('no preview'); })();
-  expect(prev.spec.title).toBe('Open Supplier site?'); expect(prev.spec.fields).toEqual([]); expect(prev.spec.preview?.lines.join(' ')).toMatch(/read-only/);
+  expect(prev.spec.title).toBe('Open Supplier site?'); expect(prev.spec.fields).toEqual([]); expect(prev.spec.preview?.lines.join(' ')).toMatch(/ask(ed)? again/);
   const { declineForm } = await import('../chat/forms.ts');
   await declineForm(s.a, prev.id);
   const out = await no;
@@ -158,8 +158,7 @@ test.skipIf(!findBrowser())('Stop: a person ends a running job, it stops at its 
 
 test('snooze: a card put off disappears until the time and then comes back; chips offer tomorrow, Monday and next week; only real items; every snooze is audited', async () => {
   const s = await setup();
-  const wf = await createWorkflow(s.a, 'Follow-up');
-  const id = await createApproval(s.a.dal, { workflowId: wf, step: 's1', stepType: 'update_record', createdBy: 'agent:builder', modelVersion: 'm', promptVersion: 'p', deadline: new Date(Date.now() + 86_400_000),
+  const id = await createApproval(s.a.dal, { step: 's1', createdBy: 'agent:admin', modelVersion: 'm', promptVersion: 'p', deadline: new Date(Date.now() + 86_400_000),
     proposal: { change: 'x', before: {}, after: {}, source: { type: 'email', ref: 'source_document:a#1', link: '/s' }, confidence: { score: 'pending', reason: 'r' }, suggested_action: 'approve' } });
   const fri = new Date(Date.UTC(2026, 10, 13, 15)); // Friday 13 Nov 2026, afternoon
   expect(snoozeUntil('tomorrow', fri).toISOString()).toBe('2026-11-14T08:00:00.000Z');

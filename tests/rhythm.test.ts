@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { expect, test } from 'vitest';
-import { assign, authenticate } from '../accounts/accounts.ts';
+import { authenticate } from '../accounts/accounts.ts';
 import { totpNow } from '../accounts/crypto.ts';
-import { approve, canDecide, createApproval, createWorkflow, delegate, revokeDelegation } from '../approvals/approvals.ts';
+import { approve, canDecide, createApproval, delegate, revokeDelegation } from '../approvals/approvals.ts';
 import { createClient } from '../chat/clients.ts';
-import { digestFor, sendDigests, useLink, type Mail, type Sender } from '../web/digest.ts';
+import { sendDigests, type Mail, type Sender } from '../web/digest.ts';
 import { listen } from '../web/server.ts';
 import { storage } from './fixtures.ts';
 import { addMember, allowPrivacy, appDb, org, PW } from './helpers.ts';
@@ -21,7 +21,7 @@ async function boot() {
   const db = await appDb();
   const o = await org(db);
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const session = () => {
     const jar: Record<string, string> = {};
@@ -39,8 +39,7 @@ async function boot() {
 test('an empty Inbox says you are done and how much was handled in the last day; with items, one line says whether anything is urgent', async () => {
   const s = await boot();
   try {
-    const wf = await createWorkflow(s.o.actor, 'Check');
-    const id = await createApproval(s.o.actor.dal, { workflowId: wf, step: 's1', stepType: 'update_record', createdBy: 'agent:sales', proposal: proposal('Change one.') });
+    const id = await createApproval(s.o.actor.dal, { step: 's1', createdBy: 'agent:sales', proposal: proposal('Change one.') });
     let page = (await s.go('/inbox')).text;
     expect(page).toContain('Nothing urgent.');
     expect(page).not.toContain("You&#39;re done for today");
@@ -65,8 +64,7 @@ test('away: a person hands their approvals to someone until a day; the delegate 
     const c = await createClient(emp1, 'Acme', { email: 'a@acme.test' });
     const qid = randomUUID();
     await s.o.actor.dal.insert('quotes', { id: qid, client_id: c.clientId, items: [], margin: 0.2, status: 'pending_approval' });
-    const wf = await createWorkflow(s.o.actor, 'Quotes');
-    const apId = await createApproval(s.o.actor.dal, { workflowId: wf, step: 'quote', stepType: 'draft', createdBy: 'agent:sales', proposal: proposal('Quote Acme.', { source: { type: 'quote', ref: `quote:${qid}`, link: '/inbox' } }) });
+    const apId = await createApproval(s.o.actor.dal, { step: 'quote', createdBy: 'agent:sales', proposal: proposal('Quote Acme.', { source: { type: 'quote', ref: `quote:${qid}`, link: '/inbox' } }) });
     const ap = (await s.o.actor.dal.find<never>('approvals', { id: apId }))[0];
     expect(await canDecide(emp1, ap)).toBe(true);  // the person who handles the client
     expect(await canDecide(emp2, ap)).toBe(false); // someone else cannot
@@ -90,32 +88,10 @@ test('away: a person hands their approvals to someone until a day; the delegate 
   } finally { s.server.close(); }
 });
 
-test('one tap from the email approves the plain changes an employee may decide (no money, nothing sent, Jev sure); money stays in the app; an admin always opens the app', async () => {
-  const s = await boot();
-  try {
-    const e = await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
-    const emp = await authenticate(s.db, e.token);
-    const wf = await createWorkflow(s.o.actor, 'Check');
-    await assign(s.o.actor, emp.profileId, 'workflow', wf); await assign(s.o.actor, emp.profileId, 'step_type', 'update_record');
-    const plain = await createApproval(s.o.actor.dal, { workflowId: wf, step: 's1', stepType: 'update_record', createdBy: 'agent:sales', proposal: proposal('Plain change.') });
-    const money = await createApproval(s.o.actor.dal, { workflowId: wf, step: 's2', stepType: 'update_record', createdBy: 'agent:sales', proposal: proposal('Price change.', { after: { value: 5, currency: 'USD' } }) });
-    const lines = await digestFor(emp, 'https://app.example.test');
-    const line = lines.find((l) => /1 routine change to approve/.test(l.text))!;
-    expect(line).toMatchObject({ tap: true });
-    expect(line.url).toMatch(/\/t\/[0-9a-f-]{36}\./);
-    expect((await digestFor(s.o.actor, 'https://app.example.test')).filter((l) => l.url.includes('/t/'))).toEqual([]);
-    expect(await useLink(s.db, line.url.split('/t/')[1])).toContain('routine changes');
-    expect((await s.o.actor.dal.find<{ status: string }>('approvals', { id: plain }))[0].status).toBe('approved');
-    expect((await s.o.actor.dal.find<{ status: string }>('approvals', { id: money }))[0].status).toBe('pending'); // money was never offered
-    await expect(useLink(s.db, line.url.split('/t/')[1])).rejects.toThrow('not valid'); // once
-  } finally { s.server.close(); }
-});
-
 test('Friday: the email carries the week in a line (counts only), even when nothing is waiting; other days send nothing', async () => {
   const s = await boot();
   try {
-    const wf = await createWorkflow(s.o.actor, 'Check');
-    await approve(s.o.actor, await createApproval(s.o.actor.dal, { workflowId: wf, step: 's1', stepType: 'update_record', createdBy: 'agent:sales', proposal: proposal('Plain change.') }));
+    await approve(s.o.actor, await createApproval(s.o.actor.dal, { step: 's1', createdBy: 'agent:sales', proposal: proposal('Plain change.') }));
     const fri = fridayFromNow(), thu = new Date(fri.getTime() - 86_400_000);
     const r = recorder();
     expect(await sendDigests(s.db, s.o.tenantId, r.sender, 'https://app.example.test', thu)).toBe(0);
@@ -138,8 +114,7 @@ test('in the first days of mail an admin sees what has already been done for the
     expect((await s.go('/inbox')).text).not.toContain('Here is what I found');
     for (let i = 0; i < 3; i++) await appendAudit(s.o.actor.dal, { actor: 'system:mailbox', action: 'mailbox.message_ingested', entity: `mail:${i}`, after: {} });
     await appendAudit(s.o.actor.dal, { actor: 'system:mailbox', action: 'client.opened_from_email', entity: `counterparty:${randomUUID()}`, after: {} });
-    const wf = await createWorkflow(s.o.actor, 'Price book agent');
-    await createApproval(s.o.actor.dal, { workflowId: wf, step: 'price_book_update', stepType: 'update_record', createdBy: 'agent:admin', proposal: proposal('Add 2 prices from "x" to the price book?') });
+    await createApproval(s.o.actor.dal, { step: 'price_book_update', createdBy: 'agent:admin', proposal: proposal('Add 2 prices from "x" to the price book?') });
     const page = (await s.go('/inbox')).text;
     expect(page).toContain('Here is what I found in your mail');
     expect(page).toContain('3 emails read, 1 clients opened, 1 price lists waiting for you.');
@@ -161,8 +136,7 @@ test('an employee\'s Inbox is called My day, an admin\'s stays Inbox; with sever
     await mine('/login', { email: 'e@x.test', password: PW });
     expect((await mine('/inbox')).text).toContain('<h1>My day</h1>');
     expect((await s.go('/inbox')).text).toContain('<h1>Inbox</h1>');
-    const wf = await createWorkflow(s.o.actor, 'Check');
-    for (const n of [1, 2]) await createApproval(s.o.actor.dal, { workflowId: wf, step: `s${n}`, stepType: 'compare', createdBy: 'agent:sales', proposal: proposal(`Change ${n}.`, { confidence: { score: 0.5, reason: 'r' } }) });
+    for (const n of [1, 2]) await createApproval(s.o.actor.dal, { step: `s${n}`, createdBy: 'agent:sales', proposal: proposal(`Change ${n}.`, { confidence: { score: 0.5, reason: 'r' } }) });
     expect((await s.go('/inbox')).text).toContain('press J and K to move between cards');
   } finally { s.server.close(); }
 });

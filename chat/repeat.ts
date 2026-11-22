@@ -62,7 +62,7 @@ export async function stopRepeat(a: Actor, threadId: string): Promise<void> {
 async function prepareFor(a: Actor, clientId: string, now: Date): Promise<{ thread: string; approval: string | null } | null> {
   const th = (await a.dal.find<{ id: string }>('chat_threads', { client_id: clientId }))[0];
   if (!th) return null;
-  const last = async () => (await a.dal.find<{ seq: number | string; approval_id: string | null }>('chat_messages', { thread_id: th.id })).sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
+  const last = async () => (await a.dal.find<{ seq: number | string; approval_id: string | null; label?: string | null }>('chat_messages', { thread_id: th.id })).filter((m) => m.label !== 'state').sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
   const before = await last();
   await prepareRepeat(a, th.id, now);
   const after = await last();

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { expect, test } from 'vitest';
 import { totpNow } from '../accounts/crypto.ts';
+import { raiseBriefing } from '../chat/briefing.ts';
 import { createClient } from '../chat/clients.ts';
 import { onWrite, TenantDal } from '../tenancy/dal.ts';
 import { listen } from '../web/server.ts';
@@ -35,7 +36,7 @@ async function boot() {
   const o = await org(db);
   const other = await org(db, 'other@x.test');
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const jar: Record<string, string> = {};
   const cookie = () => Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
@@ -89,7 +90,7 @@ test('the live channel needs a signed-in person, and the pages carry the zones a
   try {
     const anon = await fetch(`http://127.0.0.1:${(s.server.address() as AddressInfo).port}/events`, { redirect: 'manual' });
     expect(anon.status).toBe(303);
-    expect(anon.headers.get('location')).toBe('/login');
+    expect(anon.headers.get('location')).toBe('/signup');
     const inbox = await s.go('/inbox');
     expect(inbox.text).toContain('data-live-zone="inbox"');
     expect(inbox.text).toContain(PUSH_SCRIPT);
@@ -98,8 +99,7 @@ test('the live channel needs a signed-in person, and the pages carry the zones a
     expect(home.text).toContain('data-live-zone="side"');
     const th = await createClient(s.o.actor, 'Acme', { email: 'a@acme.test' });
     const chat = await s.go(`/chat/t/${th.threadId}`);
-    for (const z of ['data-live-zone="chat"', 'data-live-zone="side"', 'data-live-zone="ctx"', 'data-typing=', 'data-offline=']) expect(chat.text).toContain(z);
-    expect(chat.res.headers.get('content-security-policy')).toContain(PUSH_CSP_HASH);
+    for (const z of ['data-live-zone="chat"', 'data-live-zone="side"', 'data-live-zone="ctx"', `data-base="/chat/t/${th.threadId}"`]) expect(chat.text).toContain(z); // a client's workspace has the briefing room, not a typing box    expect(chat.res.headers.get('content-security-policy')).toContain(PUSH_CSP_HASH);
     expect(chat.res.headers.get('content-security-policy')).toContain("connect-src 'self'");
     expect(chat.text).not.toMatch(/\{"|undefined|\[object/);
   } finally { s.server.close(); }
@@ -142,7 +142,7 @@ test('coming back from Google with no session sends the person to sign in and th
       expect(r.headers.get('location'), bad).toBe('/inbox');
     }
     // a post, or a page outside Settings, goes to plain sign-in
-    expect((await fetch(`${base}/inbox`, { redirect: 'manual' })).headers.get('location')).toBe('/login');
+    expect((await fetch(`${base}/inbox`, { redirect: 'manual' })).headers.get('location')).toBe('/signup');
   } finally { s.server.close(); }
 });
 
@@ -173,5 +173,50 @@ test('a job opened for a client has a page: the link on the client page opens it
     const client = await s.go(`/chat/t/${c.threadId}/client`);
     expect(client.text).toContain(`href="/jobs/${job.id}"`); // the link the person clicks goes to a page that exists
     expect((await s.go(`/jobs/${randomUUID()}`)).res.status).toBe(303); // an unknown job goes back to the chat, it does not break
+  } finally { s.server.close(); }
+});
+
+test('a client workspace is steered by briefings: the room opens from one button, there is no typing box, typed messages are refused, Stop closes it, the tab pulses for a waiting briefing, and the helper cards show a state', async () => {
+  const s = await boot();
+  try {
+    const th = await createClient(s.o.actor, 'Acme', { email: 'a@acme.test' }), me = `/chat/t/${th.threadId}`;
+    const page = (await s.go(me)).text;
+    expect(page).toContain('data-room="open"'); expect(page).toContain('class="room"'); expect(page).toContain(`${me}/endbrief`);
+    expect(page).not.toContain('class="composer"'); // no chat box in a client's workspace
+    expect(page).toContain('class="card-state"'); // each of the six helper cards says what that helper is doing
+    const before = (await s.o.actor.dal.find('chat_messages', { thread_id: th.threadId })).length;
+    await s.go(`${me}/send`, { text: 'quote him 500 of item-one' });
+    expect((await s.o.actor.dal.find('chat_messages', { thread_id: th.threadId })).length).toBe(before); // typed messages are refused
+    expect(JSON.parse((await s.go(`${me}/room/state`)).text)).toMatchObject({ open: false }); // the room is closed until it is called
+    expect(JSON.parse((await s.go(`${me}/room/start`, { text: 'Win the order' })).text).error).toContain('no model'); // no model set up: said plainly, nothing pretended
+    const id = (await raiseBriefing(s.o.actor.dal, th.threadId, { scope: 'goal', goal: 'x', questions: [{ key: 'a', ask: 'A?' }] }))!;
+    expect((await s.go('/inbox')).text).toMatch(/<a href="\/chat" class="pulse"/); // the Workspace tab pulses while a briefing card waits
+    await s.go(`${me}/endbrief`, {});
+    expect((await s.o.actor.dal.find<{ status: string }>('approvals', { id }))[0].status).toBe('rejected'); // Stop closes it
+    expect((await s.go('/inbox')).text).not.toContain('class="pulse"');
+  } finally { s.server.close(); }
+});
+
+test('the workspace home: pull clients from email, start a briefing from a big box, and delete a session (hidden, never erased)', async () => {
+  const s = await boot();
+  try {
+    const home = (await s.go('/chat')).text;
+    expect(home).toMatch(/Your team(&#39;|')s workspace/); expect(home).toContain('action="/chat/pull"'); expect(home).toContain('action="/chat/briefing"'); expect(home).toContain('class="bigbox"');
+    expect(home).not.toContain('action="/chat/client"'); expect(home).not.toContain('name="email"'); expect(home).not.toContain('What would you like to do?');
+    const none = await s.go('/chat/pull', {});
+    expect(none.res.status).toBe(400); expect(none.text).toContain('No mailbox is connected'); // said plainly, nothing pretended
+    expect((await s.go('/chat/briefing', { text: '  ' })).res.status).toBe(400);
+    expect((await s.go('/chat/briefing', { text: 'Win the yearly order' })).text).toContain('no model'); // no model set up: said plainly
+    // delete
+    const th = await createClient(s.o.actor, 'Zed Co', { email: 'zed@client.example.test' }), me = `/chat/t/${th.threadId}`;
+    expect((await s.go('/chat')).text).toContain(`href="${me}/delete"`); // a bin on its row in the lists
+    const ask = (await s.go(`${me}/delete`)).text; // one plain question first
+    expect(ask).toContain(`action="${me}/delete"`); expect(ask).toContain('Nothing is erased');
+    const gone = await s.go(`${me}/delete`, {});
+    expect(gone.res.status).toBe(303); expect(gone.res.headers.get('location')).toBe('/chat');
+    expect((await s.go('/chat')).text).not.toContain('Zed Co'); // off the lists
+    expect((await s.go(me)).res.status).toBe(303); // and its page is gone
+    expect(await s.o.actor.dal.find('chat_threads', { id: th.threadId })).toHaveLength(1); // nothing erased
+    expect(await s.o.actor.dal.find('audit_log', { action: 'chat.session_deleted' })).toHaveLength(1);
   } finally { s.server.close(); }
 });

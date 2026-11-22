@@ -1,136 +1,138 @@
 import { randomUUID } from 'node:crypto';
-import type { AddressInfo } from 'node:net';
 import { expect, test } from 'vitest';
-import { authenticate } from '../accounts/accounts.ts';
-import { totpNow } from '../accounts/crypto.ts';
-import { canDecide, createApproval, createWorkflow } from '../approvals/approvals.ts';
-import { sessions } from '../chat/chat.ts';
-import { createClient } from '../chat/clients.ts';
-import { listen } from '../web/server.ts';
+import { addPortal } from '../portals/portals.ts';
+import { heldCount, poolLimits, releaseHeld } from '../portals/pool.ts';
+import { runPortal, type Machine, type MachineSession } from '../portals/runner.ts';
+import { currentRun, frameOf, screensFor } from '../portals/screens.ts';
 import { storage } from './fixtures.ts';
-import { addMember, allowPrivacy, appDb, org, PW } from './helpers.ts';
+import { appDb, org } from './helpers.ts';
 
-// Clients brought in by other people are in the chat too, with who brought each one; anyone can work on them, and doing so makes the client theirs as well,
-// with everything a person can do on their own clients (including deciding its quotes). An easy way to pass work around.
-
-async function boot() {
-  const db = await appDb();
-  const o = await org(db);
-  const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const login = async (email: string, code?: string) => {
-    const jar: Record<string, string> = {};
-    const go = async (path: string, body?: Record<string, string>) => {
-      const res = await fetch(base + path, { method: body ? 'POST' : 'GET', redirect: 'manual', body: body && new URLSearchParams(body), headers: { cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ') } });
-      for (const c of res.headers.getSetCookie()) { const [kv] = c.split(';'); const i = kv.indexOf('='); jar[kv.slice(0, i)] = kv.slice(i + 1); }
-      return { res, text: await res.text() };
-    };
-    await go('/login', { email, password: PW, ...(code && { code }) });
-    return go;
+// One browser machine and one screen for all of a helper task's site jobs (founder, 15 Nov 2026: "keep it under one screen, for one agent"). The machine here is a script that records what it was
+// asked, and the "model" finishes at once: nothing is spent. What is tested is what the platform does: when a machine is started, kept, reused, counted and let go.
+process.env.CREDENTIAL_KEY = Buffer.alloc(32, 7).toString('base64');
+const JPEG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
+const done = async () => JSON.stringify({ action: 'done', answer: 'Read it.' });
+function fake(o: { canNavigate?: boolean } = {}) {
+  const log: string[] = []; let started = 0;
+  const machine: Machine = {
+    async start(site) {
+      const n = ++started; log.push(`start#${n}:${site.url}`);
+      const s: MachineSession = {
+        snapshot: async () => ({ url: '/', title: 't', text: 'a page', elements: [] }), act: async () => 'ok', files: async () => [], blocked: async () => [], seconds: () => 10 * n,
+        stop: async () => { log.push(`stop#${n}`); },
+        view: { screenshot: async () => ({ jpeg: JPEG, width: 1280, height: 800, url: '/' }), input: async () => undefined, takeover: async () => undefined, size: { width: 1280, height: 800 } },
+        ...(o.canNavigate === false ? {} : { navigate: async (x: { url: string }) => { log.push(`navigate#${n}:${x.url}`); } }),
+      };
+      return s;
+    },
   };
-  const alice = await addMember(db, o.actor, 'alice@x.test', 'employee'), bob = await addMember(db, o.actor, 'bob@x.test', 'employee');
-  const A = await authenticate(db, alice.token), B = await authenticate(db, bob.token);
-  return { db, o, server, login, A, B };
+  return { machine, log };
 }
-const accessOf = (a: Awaited<ReturnType<typeof boot>>['A'], clientId: string) => a.dal.find<{ profile_id: string; revoked_at: unknown }>('client_access', { counterparty_id: clientId }).then((r) => r.filter((x) => !x.revoked_at).map((x) => x.profile_id));
+async function setup() {
+  const db = await appDb(), o = await org(db), a = o.actor;
+  const site = (name: string, url: string) => addPortal(a, { name, url, username: 'u', password: 'p', understood: true });
+  return { a, st: storage(), one: await site('Alpha site', 'https://alpha.example.test/login'), two: await site('Beta site', 'https://beta.example.test/login') };
+}
+const job = (s: Awaited<ReturnType<typeof setup>>, f: ReturnType<typeof fake>, portal: string, taskId: string) =>
+  runPortal(s.a, { machine: f.machine, st: s.st, decide: done }, { portal, goal: 'Read the page', requestedBy: 'agent:research', taskId, threadId: randomUUID() });
 
-test('the session list says whose each client is: mine (handled by me), brought in by others (with the name), and ones that came in by email (everyone handles them)', async () => {
-  const s = await boot();
-  try {
-    const mineC = await createClient(s.B, 'Bob Client', { email: 'bc@client.example.test' });
-    const hers = await createClient(s.A, 'Alice Client', { email: 'ac@client.example.test' });
-    const mail = await createClient(s.A, 'Mail Client', { email: 'mc@client.example.test', everyone: true });
-    await s.o.actor.dal.insert('audit_log', { id: randomUUID(), actor: 'system:mailbox', action: 'client.opened_from_email', entity: `counterparty:${mail.clientId}`, after: {} }).catch(() => undefined);
-    const list = await sessions(s.B);
-    const by = (id: string) => list.find((x) => x.client?.id === id)!.client!;
-    expect(by(mineC.clientId)).toMatchObject({ mine: true, by: 'bob@x.test' });
-    expect(by(hers.clientId)).toMatchObject({ mine: false, by: 'alice@x.test' });
-    expect(by(mail.clientId).mine).toBe(true); // everyone handles a client who came in by email
-  } finally { s.server.close(); }
+test('a helper task keeps one machine and one screen for its site jobs: the second job goes to the new site on the same machine, and the screen follows it', async () => {
+  const s = await setup(), f = fake(), task = randomUUID();
+  const first = await job(s, f, 'Alpha site', task);
+  expect(f.log).toEqual(['start#1:https://alpha.example.test/login']); // kept, not stopped
+  const base = heldCount() - 1; // machines other tests left kept
+  expect(heldCount()).toBe(base + 1);
+  const [screen] = screensFor(s.a);
+  expect(screen).toMatchObject({ title: 'Alpha site', agent: 'research' }); expect(currentRun(s.a, screen.runId)).toBe(first.runId);
+  const second = await job(s, f, 'Beta site', task);
+  expect(f.log, 'no second machine: the kept one navigates').toEqual(['start#1:https://alpha.example.test/login', 'navigate#1:https://beta.example.test/login']);
+  const after = screensFor(s.a);
+  expect(after, 'still ONE screen for the helper').toHaveLength(1); expect(after[0].runId).toBe(screen.runId); expect(after[0].title).toBe('Beta site');
+  expect(currentRun(s.a, screen.runId), 'Stop reaches the job running now').toBe(second.runId);
+  // the machine's seconds are counted once across the jobs, not again for each
+  const runs = await s.a.dal.find<{ id: string; sandbox_seconds: number }>('portal_runs');
+  expect(Number(runs.find((r) => r.id === first.runId)!.sandbox_seconds)).toBe(10); expect(Number(runs.find((r) => r.id === second.runId)!.sandbox_seconds)).toBe(0);
+  await releaseHeld(s.a, task); // the task ended
+  expect(f.log.at(-1)).toBe('stop#1'); expect(screensFor(s.a)).toEqual([]); expect(heldCount()).toBe(base);
+  expect(await frameOf(s.a, screen.runId), 'the screen leaves its last picture').toMatchObject({ gone: true, last: JPEG.toString('base64') });
 });
 
-test('the chat page has a part "Brought in by others" with who brought each client; your own are under Clients; nobody sees a part with nothing in it', async () => {
-  const s = await boot();
-  try {
-    await createClient(s.B, 'Bob Client', { email: 'bc@client.example.test' });
-    await createClient(s.A, 'Alice Client', { email: 'ac@client.example.test' });
-    const bob = await s.login('bob@x.test');
-    const page = (await bob('/chat')).text;
-    expect(page).toContain('Brought in by others');
-    expect(page).toMatch(/Alice Client<\/a>[\s\S]*?brought in by alice@x.test/);
-    const section = page.slice(page.indexOf('Brought in by others'));
-    expect(section).toContain('Alice Client');
-    expect(page.slice(0, page.indexOf('Brought in by others'))).toContain('Bob Client');
-    expect(page.slice(0, page.indexOf('Brought in by others'))).not.toContain('Alice Client');
-    const lone = await boot();
-    try { await createClient(lone.B, 'Only Mine', { email: 'om@client.example.test' }); expect((await (await lone.login('bob@x.test'))('/chat')).text).not.toContain('Brought in by others'); } finally { lone.server.close(); }
-  } finally { s.server.close(); }
+test('another task gets its own machine; a job with no task, or on a machine that cannot switch sites, is not kept; a job that fails lets its machine go', async () => {
+  const s = await setup(), f = fake();
+  await job(s, f, 'Alpha site', randomUUID()); await job(s, f, 'Alpha site', randomUUID());
+  expect(f.log.filter((x) => x.startsWith('start'))).toHaveLength(2); expect(screensFor(s.a)).toHaveLength(2); // two tasks, two screens
+  await releaseHeld(s.a, 'nope'); // letting go of nothing does nothing
+  const g = fake({ canNavigate: false }), t = randomUUID();
+  await job(s, g, 'Alpha site', t);
+  expect(g.log).toEqual(['start#1:https://alpha.example.test/login', 'stop#1']); // cannot be reused: destroyed at the end of the job
+  const bad = fake();
+  await expect(runPortal(s.a, { machine: bad.machine, st: s.st, decide: async () => { throw new Error('the model broke'); } }, { portal: 'Alpha site', goal: 'x', requestedBy: 'agent:research', taskId: randomUUID() })).resolves.toMatchObject({ status: 'failed' });
+  expect(bad.log.at(-1)).toBe('stop#1');
 });
 
-test('working on someone else\'s client makes it yours too: viewing does not, acting does, it is audited with who brought it in, and the client moves to your own part and its quotes become yours to decide', async () => {
-  const s = await boot();
+test('a kept machine nobody asks for is let go after a while, and the end of the helper task lets it go too', async () => {
+  const s = await setup(), f = fake(), keepIdle = poolLimits.idleMs;
+  poolLimits.idleMs = 60;
   try {
-    const c = await createClient(s.A, 'Alice Client', { email: 'ac@client.example.test' });
-    const qid = randomUUID();
-    await s.o.actor.dal.insert('quotes', { id: qid, client_id: c.clientId, items: [], margin: 0.2, status: 'pending_approval' });
-    const wf = await createWorkflow(s.o.actor, 'Quotes');
-    const apId = await createApproval(s.o.actor.dal, { workflowId: wf, step: 'quote', stepType: 'draft', createdBy: 'agent:sales', proposal: { change: 'Quote Alice Client.', before: null, after: { n: 1 }, source: { type: 'quote', ref: `quote:${qid}`, link: '/inbox' }, confidence: { score: 0.9, reason: 'r' }, suggested_action: 'approve' } });
-    const ap = (await s.o.actor.dal.find<never>('approvals', { id: apId }))[0];
-    const bob = await s.login('bob@x.test');
-    expect(await canDecide(s.B, ap)).toBe(false);
-    await bob(`/chat/t/${c.threadId}`); await bob(`/chat/t/${c.threadId}/client`); // looking is not working
-    expect(await accessOf(s.A, c.clientId)).toEqual([s.A.profileId]);
-    expect((await bob(`/chat/t/${c.threadId}/note`, { text: 'Called, wants a price by Friday.' })).res.status).toBe(303); // doing something is
-    expect((await accessOf(s.A, c.clientId)).sort()).toEqual([s.A.profileId, s.B.profileId].sort());
-    const [audit] = await s.o.actor.dal.find<{ after: { brought_in_by: string | null } }>('audit_log', { action: 'client.picked_up' });
-    expect(audit.after.brought_in_by).toBe('alice@x.test');
-    expect(await canDecide(s.B, ap)).toBe(true); // the quote is now Bob's to decide as well
-    const page = (await bob('/chat')).text;
-    expect(page).not.toContain('Brought in by others'); // it moved to his own clients
-    expect(page).toContain('Alice Client');
-    // Alice still handles it: nobody lost anything
-    expect(await canDecide(s.A, ap)).toBe(true);
-    // doing it again changes nothing
-    await bob(`/chat/t/${c.threadId}/note`, { text: 'Another note.' });
-    expect(await s.o.actor.dal.find('audit_log', { action: 'client.picked_up' })).toHaveLength(1);
-  } finally { s.server.close(); }
+    const base = heldCount();
+    await job(s, f, 'Alpha site', randomUUID());
+    expect(heldCount()).toBe(base + 1);
+    for (let i = 0; i < 50 && heldCount() > base; i++) await new Promise((ok) => setTimeout(ok, 20));
+    expect(heldCount()).toBe(base); expect(f.log.at(-1)).toBe('stop#1'); expect(screensFor(s.a)).toEqual([]);
+  } finally { poolLimits.idleMs = keepIdle; }
 });
 
-test('an ordinary chat is not a client, so nothing is picked up there; an admin sharing a client is not taking it on', async () => {
-  const s = await boot();
-  try {
-    const c = await createClient(s.A, 'Alice Client', { email: 'ac@client.example.test' });
-    const admin = await s.login('a@x.test', totpNow(s.o.secret));
-    await admin(`/chat/t/${c.threadId}/share`, { person: s.B.profileId });
-    expect(await s.o.actor.dal.find('audit_log', { action: 'client.picked_up' })).toHaveLength(0);
-    expect(await accessOf(s.A, c.clientId)).toContain(s.B.profileId); // shared, not picked up
-    const bob = await s.login('bob@x.test');
-    const start = await bob('/chat/start', { text: 'What is the weather like for shipping?' });
-    expect([200, 303]).toContain(start.res.status);
-    expect(await s.o.actor.dal.find('audit_log', { action: 'client.picked_up' })).toHaveLength(0);
-  } finally { s.server.close(); }
+test('several site jobs asked for at the SAME moment (a helper does that) run one after another on the one machine: one machine, one screen, never two at once', async () => {
+  const s = await setup(), task = randomUUID();
+  const log: string[] = []; let live = 0, most = 0, started = 0;
+  const machine: Machine = {
+    async start(site) {
+      started++; log.push(`start:${site.url}`);
+      const m: MachineSession = {
+        snapshot: async () => { live++; most = Math.max(most, live); await new Promise((ok) => setTimeout(ok, 30)); live--; return { url: '/', title: 't', text: 'a page', elements: [] }; },
+        act: async () => 'ok', files: async () => [], blocked: async () => [], seconds: () => 5, stop: async () => { log.push('stop'); },
+        view: { screenshot: async () => ({ jpeg: JPEG, width: 1280, height: 800, url: '/' }), input: async () => undefined, takeover: async () => undefined, size: { width: 1280, height: 800 } },
+        navigate: async (x: { url: string }) => { log.push(`navigate:${x.url}`); },
+      };
+      return m;
+    },
+  };
+  const go = (portal: string) => runPortal(s.a, { machine, st: s.st, decide: done }, { portal, goal: 'Read it', requestedBy: 'agent:research', taskId: task, threadId: randomUUID() });
+  const { oneAtATime } = await import('../portals/pool.ts');
+  const runs = await Promise.all(['Alpha site', 'Beta site', 'Alpha site', 'Beta site', 'Alpha site'].map((p) => oneAtATime(s.a, task, () => go(p))));
+  expect(runs.every((r) => r.status === 'done')).toBe(true);
+  expect(started, 'one machine for all five').toBe(1); expect(most, 'never two jobs on it at once').toBe(1);
+  expect(log.filter((x) => x.startsWith('navigate'))).toHaveLength(4);
+  expect(screensFor(s.a)).toHaveLength(1);
+  await releaseHeld(s.a, task); expect(log.at(-1)).toBe('stop');
 });
 
-test('what another person wrote in a client\'s chat shows like a group chat: on the left with their name, no notice; your own stay on the right; the sessions stay separate', async () => {
-  const s = await boot();
-  try {
-    const c = await createClient(s.A, 'Alice Client', { email: 'ac@client.example.test' });
-    const own = await createClient(s.B, 'Bob Client', { email: 'bc@client.example.test' });
-    const say = (client: typeof c, who: typeof s.A, text: string) => s.o.actor.dal.insert('chat_messages', { id: randomUUID(), role: 'user', author: who.profileId, content: text, thread_id: client.threadId, agent: null });
-    await say(c, s.A, 'Alice here: quote him 300 please.');
-    await say(c, s.B, 'Bob here: I will take the delivery date.');
-    await say(own, s.B, 'A private note in my own client.');
-    const alice = await s.login('alice@x.test');
-    const page = (await alice(`/chat/t/${c.threadId}`)).text;
-    expect(page).toMatch(/class="b user"[^>]*><div class="bubble"><p class="msg-text">Alice here: quote him 300 please\./); // her own words: the usual right-hand bubble
-    expect(page).toMatch(/class="b agent person"[\s\S]*?<p class="msg-meta">bob@x\.test<\/p><p class="msg-text">Bob here: I will take the delivery date\./); // Bob's: left, with his name
-    expect(page).not.toContain('A private note in my own client.'); // another client's chat is another session
-    // Bob sees his own words on the right and Alice's on the left
-    const bob = await s.login('bob@x.test');
-    const bobPage = (await bob(`/chat/t/${c.threadId}`)).text;
-    expect(bobPage).toMatch(/class="b user"[^>]*><div class="bubble"><p class="msg-text">Bob here:/);
-    expect(bobPage).toMatch(/class="b agent person"[\s\S]*?alice@x\.test<\/p>/);
-    expect(bobPage).not.toMatch(/notif|toast|alert\(/i);
-  } finally { s.server.close(); }
+test('a blank browser is made ready while the helper is still deciding: the first site job takes it (no second machine) and the screen opens then; one nobody uses is let go and its minutes are recorded', async () => {
+  const { prewarm } = await import('../portals/pool.ts');
+  const s = await setup(), log: string[] = []; let made = 0;
+  const blank = (): MachineSession => {
+    const n = ++made;
+    return {
+      snapshot: async () => ({ url: '/', title: 't', text: 'a page', elements: [] }), act: async () => 'ok', files: async () => [], blocked: async () => [], seconds: () => 7,
+      stop: async () => { log.push(`stop#${n}`); }, navigate: async (x: { url: string }) => { log.push(`navigate#${n}:${x.url}`); },
+      view: { screenshot: async () => ({ jpeg: JPEG, width: 1280, height: 800, url: '/' }), input: async () => undefined, takeover: async () => undefined, size: { width: 1280, height: 800 } },
+    };
+  };
+  const machine: Machine = { start: async () => { throw new Error('a new machine must not be started: the blank one is there'); }, warm: async () => { log.push('warm'); await new Promise((ok) => setTimeout(ok, 40)); return blank(); } };
+  const task = randomUUID();
+  prewarm(s.a, task, () => machine.warm!());
+  prewarm(s.a, task, () => machine.warm!()); // asking twice makes one
+  expect(screensFor(s.a), 'a browser made ready has no screen yet').toEqual([]);
+  const r = await runPortal(s.a, { machine, st: s.st, decide: done }, { portal: 'Alpha site', goal: 'Read it', requestedBy: 'agent:research', taskId: task, threadId: randomUUID() }); // asked while it is still warming: waits for it
+  expect(r.status).toBe('done'); expect(log).toEqual(['warm', 'navigate#1:https://alpha.example.test/login']);
+  const [screen] = screensFor(s.a); expect(screen).toMatchObject({ title: 'Alpha site' }); expect(screen.runId, 'the first job\'s id is the screen\'s').toBe(r.runId);
+  const [run] = await s.a.dal.find<{ sandbox_seconds: number }>('portal_runs', { id: r.runId }); expect(Number(run.sandbox_seconds), 'the time since it was made ready is counted').toBe(7);
+  await releaseHeld(s.a, task);
+  // unused
+  const lonely = randomUUID(); prewarm(s.a, lonely, () => machine.warm!());
+  await new Promise((ok) => setTimeout(ok, 120));
+  await releaseHeld(s.a, lonely);
+  expect(log.at(-1)).toBe('stop#2');
+  const rows = await s.a.dal.find<{ goal: string; sandbox_seconds: number; status: string }>('portal_runs');
+  expect(rows.some((x) => x.goal === 'A browser was made ready but not needed' && Number(x.sandbox_seconds) === 7 && x.status === 'stopped')).toBe(true); // its minutes are not hidden
 });

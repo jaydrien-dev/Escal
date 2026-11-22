@@ -3,7 +3,7 @@ import { agentChat } from '../agents/chat.ts';
 import { writeClientReply } from '../agents/chat.ts';
 import { brief } from '../agents/brief.ts';
 import { changes, lessonsBrief, proposeLessons, recentLessons } from '../agents/lessons.ts';
-import { approve, createApproval, createWorkflow, edit, reject, type NewApproval } from '../approvals/approvals.ts';
+import { approve, createApproval, edit, reject, type NewApproval } from '../approvals/approvals.ts';
 import type { Jev } from '../decisions/jev.ts';
 import { listItems } from '../memory/memory.ts';
 import { allowPrivacy, appDb, org } from './helpers.ts';
@@ -13,9 +13,8 @@ const jevGeneral: Jev = allowPrivacy({ threshold: 0.7, client: { async call() { 
 async function setup() {
   const db = await appDb();
   const { actor: admin } = await org(db);
-  const wf = await createWorkflow(admin, 'Replies');
   const make = (step: string, after: unknown, change = 'Approve this reply?'): NewApproval => ({
-    workflowId: wf, step, stepType: 'update_record', createdBy: 'agent:sales', modelVersion: 'm', promptVersion: 'p', deadline: new Date(Date.now() + 86_400_000),
+    step, createdBy: 'agent:sales', modelVersion: 'm', promptVersion: 'p', deadline: new Date(Date.now() + 86_400_000),
     proposal: { change, before: null, after, source: { type: 'message', ref: 'message:x', link: '/messages/x' }, confidence: { score: 'pending', reason: 'r' }, suggested_action: 'approve' },
   });
   const decided = async (step: string, after: unknown, how: 'edit' | 'approve' | 'reject', edited?: unknown, reason?: string) => {

@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { createWorkflow, getApproval } from '../approvals/approvals.ts';
+import { getApproval } from '../approvals/approvals.ts';
 import { listAudit } from '../audit/audit.ts';
 import { extractDocument, validateRecord, type Extraction, type RawRecord } from '../extraction/extract.ts';
 import { checkOrderConfirmation } from '../extraction/confirmation.ts';
@@ -221,9 +221,8 @@ async function confirm(quotePrice: number, priceOnFile: number, o: QuoteOpts = {
   const s = await setup();
   const assist = fixtureAssist(s.a, over);
   await seedQuote(s.a, quotePrice, priceOnFile, o);
-  const wf = await createWorkflow(s.a, 'Order confirmation check');
   const r = await ingest(s.a, s.st, { filename: 'order-confirmation.eml', bytes: fixture('order-confirmation.eml') });
-  return { ...s, wf, ...(await checkOrderConfirmation(s.a, s.st, assist, r.id, wf)), docId: r.id };
+  return { ...s, ...(await checkOrderConfirmation(s.a, s.st, assist, r.id)), docId: r.id };
 }
 
 test('an order confirmation mismatch creates an approval request', async () => {
@@ -233,7 +232,7 @@ test('an order confirmation mismatch creates an approval request', async () => {
   expect(b.status).toBe('mismatch');
   expect(b.reasons).toHaveLength(2);
   const ap = await getApproval(a.dal, b.approvalId!);
-  expect(ap).toMatchObject({ status: 'pending', step_type: 'compare', kind: 'change' });
+  expect(ap).toMatchObject({ status: 'pending', step: 'confirmation_compare', kind: 'change' });
   expect(ap.proposal.change).toContain('OR-77120');
   expect(ap.proposal.before).toEqual({ quote_price: 4.2, price_on_file: 4.2, sell_price: 5, margin: 0.8 });
   expect(ap.proposal.after).toMatchObject({ confirmed_price: 4.35, margin: 0.65 }); // the supplier raised the price, our margin shrinks
@@ -296,11 +295,10 @@ test('a date that is not YYYY-MM-DD is refused', () => {
 
 test('an order confirmation with no quote on file is a mismatch, and re-checking does not duplicate it', async () => {
   const s = await setup();
-  const wf = await createWorkflow(s.a, 'Order confirmation check');
   const r = await ingest(s.a, s.st, { filename: 'order-confirmation.eml', bytes: fixture('order-confirmation.eml') });
-  const first = await checkOrderConfirmation(s.a, s.st, s.assist, r.id, wf);
+  const first = await checkOrderConfirmation(s.a, s.st, s.assist, r.id);
   expect(first.orders[0]).toMatchObject({ status: 'mismatch', reasons: ['No quote 11111111-1111-4111-8111-111111111111 on file.'] });
-  const again = await checkOrderConfirmation(s.a, s.st, s.assist, r.id, wf);
+  const again = await checkOrderConfirmation(s.a, s.st, s.assist, r.id);
   expect(again.orders).toEqual([]);
   expect(await s.a.dal.find('approvals')).toHaveLength(1);
 });

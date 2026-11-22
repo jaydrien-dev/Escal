@@ -11,8 +11,9 @@ import { onWrite } from '../tenancy/dal.ts';
 // Without the script every page still works as it always did, with plain forms and reloads.
 
 const TOPICS: Record<string, string[]> = {
-  chat_messages: ['chat'], chat_threads: ['chat'], chat_summaries: ['chat'], agent_tasks: ['chat'], quotes: ['chat'], session_jobs: ['chat'], client_payments: ['chat'],
-  counterparties: ['chat', 'inbox'], approvals: ['inbox', 'chat'], inbox_items: ['inbox'], meeting_actions: ['inbox'], loop_alerts: ['inbox'], supplier_orders: ['inbox', 'chat'], repeat_rules: ['chat'], form_requests: ['inbox', 'chat'], snoozes: ['inbox'], portal_runs: ['inbox', 'chat'], workflow_tasks: ['inbox'], memory_items: ['inbox', 'memory'],
+  agent_outputs: ['mybusiness'],
+  chat_messages: ['chat'], chat_threads: ['chat'], chat_summaries: ['chat'], agent_tasks: ['chat', 'helpers'], quotes: ['chat'], session_jobs: ['chat'], client_payments: ['chat'],
+  counterparties: ['chat', 'inbox'], approvals: ['inbox', 'chat'], inbox_items: ['inbox'], meeting_actions: ['inbox'], loop_alerts: ['inbox'], supplier_orders: ['inbox', 'chat'], repeat_rules: ['chat'], form_requests: ['inbox', 'chat'], briefing_items: ['chat'], snoozes: ['inbox'], portal_runs: ['inbox', 'chat'], workflow_tasks: ['inbox'], memory_items: ['inbox', 'memory'],
 };
 
 interface Sub { res: ServerResponse; tenant: string; profile: string }

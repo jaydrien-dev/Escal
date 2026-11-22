@@ -79,7 +79,6 @@ async function checkEvidence(a: Actor, clientId: string, e: Evidence): Promise<v
 export async function whatBlocksClosing(a: Actor, jobId: string): Promise<string[]> {
   const out: string[] = [];
   for (const l of await a.dal.find<JobLink>('job_links', { job_id: jobId })) {
-    if (l.kind === 'task') { const [t] = await a.dal.find<{ status: string; label: string }>('workflow_tasks', { id: l.ref }); if (t?.status === 'open') out.push(`A task is still open: ${t.label}.`); }
     if (l.kind === 'quote') { const [q] = await a.dal.find<{ status: string }>('quotes', { id: l.ref }); if (q && (q.status === 'draft' || q.status === 'pending_approval')) out.push('A quote is waiting for approval.'); }
   }
   return out;
@@ -153,7 +152,6 @@ export async function jobFacts(a: Actor, jobId: string): Promise<string[]> {
   for (const l of await a.dal.find<JobLink>('job_links', { job_id: jobId })) {
     if (l.kind === 'quote') { const [q] = await a.dal.find<{ status: string; items: { item: string; quantity: number; sell: number; currency: string }[] }>('quotes', { id: l.ref }); if (q) facts.push(`Quote (${q.status}): ${q.items.map((i) => `${i.quantity} x ${i.item} at ${i.sell} ${i.currency}`).join('; ')}`); }
     else if (l.kind === 'order_check') { const [o] = await a.dal.find<{ status: string; order_reference: string }>('order_confirmations', { id: l.ref }); if (o) facts.push(`Order check ${o.order_reference}: ${o.status}`); }
-    else if (l.kind === 'task') { const [t] = await a.dal.find<{ status: string; label: string }>('workflow_tasks', { id: l.ref }); if (t) facts.push(`Task (${t.status}): ${t.label}`); }
   }
   return facts;
 }

@@ -82,3 +82,49 @@ Not possible / said plainly: no stock levels exist, so "running low" is read fro
 - [x] Mail out from the connected mailbox (integrations/send.ts, wired in chat/session.ts deliver); tests/send.test.ts
 - [ ] Not tried against a real Gmail account yet (needs the founder's Google sign-in)
 - [x] Daily cap on the helpers' computer in minutes (workflows/usage.ts, Settings, Helpers line); business time zone for Inbox snoozes (Settings); tests/limits.test.ts. Before-launch item 9 removed, 4 and 19 narrowed.
+
+## Terrarium: start-a-business path (17 Nov 2026) — founder's direction, see docs/direction.md
+Plan (three bullets): (1) Marketing helper gets everything it needs, for any business; (2) Ideation: Admin leads a founder interview and market research, YC-style, no "surprise me"; an existing idea skips to Plan; (3) Plan: a new "My business" tab the Admin keeps up to date from every chat, and a change of direction is never applied until the whole team has evaluated it and a person says Do it.
+Decisions (founder, 17 Nov 2026): Malaysia first, then US. The product never promises income. Show costs plainly. Everything for the first path is below; later steps (launch, first customer, money) are discussed later.
+Open (asked): which channels first for marketing; whether the YC and other materials will be supplied or written from what I know.
+
+A. Marketing (all businesses)
+- [ ] A1 What it reads: audience, offer, brand notes, price list, past messages and their outcomes; no invented facts (partly: it reads all memory; the blueprint in C1 will be its main source)
+- [x] A2 What it makes: single posts (save_post_draft, channel limits checked), positioning, calendar, site text, outreach list (save_marketing_doc; list rows need a page the helper opened), result of a post (record_post_result: only numbers a person gave). tests/marketing-post.test.ts, tests/marketing-publish.test.ts
+- [x] A3 How it goes out: key placeholders in .env.example, Connection status rows, Facebook adapter after "Do it" with sending on (marketing/connections.ts, publish.ts); every other channel says a person posts it. NOT tested against live services; no ads money is ever spent
+- [x] A4 What it learns: scoreboard on the Marketing card in Helpers, counted from recorded events (marketing/scoreboard.ts)
+- [x] A5 Standing check unconfirmed_posts (agents/standing.ts), tests
+B. Ideation (Admin)
+- [x] B1 business_stage in organisation settings; entry choice on My business ("Help me find an idea" or "I already have an idea"); the Admin speaks first in its own chat
+- [x] B2 Founder profile: kept in the owner part of the plan from the person's own quoted words; no idea is written until MIN_OWNER_FACTS (4) are on record (platform rule)
+- [x] B3 Playbook in strategy/playbook.ts (written from public YC and related material; founder will add more); every idea Unverified until a non-chat source backs it (tag on the page)
+- [x] B4 start_research from the chat: Research reports back in the same chat
+C. Plan and "My business" tab
+- [x] C1 Blueprint: plan/plan.ts, versions in agent_outputs (append-only), each part keeps its sources (quotes are checked against the chat by the platform)
+- [x] C2 Tab "My business" (/mybusiness, fifth tab, live zone, phone and desktop checked in a browser)
+- [x] C3 Jev question "is this message a change of direction?" (plan/direction.ts, suite direction_change: 93% overall and 100% when sure); the hard gate in code stays the safety
+- [x] C4 Direction change: propose_direction_change; chat starts an Admin job, the job needs Research, Marketing and Sales to have really reported (platform reads their finished jobs), card in Inbox, plan changes only on Do it (edit works), audited. tests/plan.test.ts
+
+## Accounting helper (17 Nov 2026) - Session 18 first slice
+- [x] Seventh role, flag, tables, tools, Stripe read-only reader, standing check deadlines_due, Money page block, Connection status row, tests/accounting.test.ts
+- [x] Per-business Stripe key  [x] deadlines in the daily brief and at the top of the Inbox  [x] deadlines first in the daily email  [ ] which taxes and deadlines first (ask the founder)  [ ] a same-day email when one is missed
+- [x] Session 19 first slice: compliance flag, requirements + flags tables, 4 tools, "What the law asks" on My business, tests/compliance.test.ts
+- [ ] Session 19 not built: requirements to deadlines; automatic check of prepared items against the list (needs a Jev suite)
+- [x] Builder helper removed (17 Nov 2026): role, chat, Jev route, strings, migration, tests; workflow engine kept
+- [ ] Run `npm run evals:jev` again (ROUTE_QUESTION lost an option); the builder_kind suite was deleted
+
+## Removing the workflow engine (founder, 17 Nov 2026: "just clean it entirely. only keep the minimal approvals")
+Plan: (1) keep what is not the engine: the spend ceiling (workflows/usage.ts moves to config/usage.ts); approvals become plain cards with no workflow, no approval mode, no trust meter, no activation, no auto-approval rules; (2) delete workflows/*, the Business/Operations workflow pages and routes, shadow mode, workflow tasks, the dispatcher, the strategy workflow nodes and the Jev "execution" question; (3) drop the workflow columns from SCHEMA and a migration (old tables are left in existing databases, nothing is dropped that holds history), fix or delete the tests, update CLAUDE.md, master.md and the handoff.
+- [ ] A: move usage.ts
+- [ ] B: approvals without workflows (approvals.ts, core.ts gate/emit, jev.ts, extraction, csvimport, integrations, memory, standing)
+- [ ] C: delete engine files, pages, routes, mailbox wiring, strategy nodes, Jev execution suite
+- [ ] D: schema + migration + dal + export
+- [ ] E: tests fixed or deleted
+- [ ] F: docs
+- [x] Workflow engine removed (see docs/handoff/S-workflows-removed.md); A to F above done except the items listed there as not done
+- [x] master.md: Sessions 20 to 29 written (the ten gaps to many self-running businesses)
+- [x] Session 25 first slice: stop/allow a kind, list of what runs by itself, daily limit (docs/handoff/S25.md)
+- [x] Session 26 first slice: retries with backoff, dead-letter list, fairness between businesses (docs/handoff/S26.md)
+- [x] Session 27 first slice: outside mail fenced and flagged, spend caps on supplier orders, unusual-order note, model gate (MODEL_GATE=1, evals:approve) (docs/handoff/S27.md)
+- [x] Session 29 first slice: bill from recorded use (no prices set), restore an export into a new business, hand a business to another admin (docs/handoff/S29.md)
+- [x] Session 30: unverified items cleared (4 test fixes, Jev evals, phone and handover pages looked at); Stripe money-in (webhook, reference match, auto-mark, refunds); operator reads replies, learns, proposes calls; seed carries standing-check switches (docs/handoff/S30.md)

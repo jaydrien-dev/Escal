@@ -7,7 +7,7 @@ import { appendAudit } from '../audit/audit.ts';
 import { classifyRisk, type Jev } from '../decisions/jev.ts';
 import { sourceOf, type Storage } from '../extraction/extract.ts';
 import { ingest } from '../ingestion/ingest.ts';
-import { logWithheld, screen } from './privacy.ts';
+import { logWithheld, privacyOn, screen } from './privacy.ts';
 
 // Shared memory (spec 11A). Rules that hold everywhere in this file:
 // - only a 'current', unexpired item is used; proposed, conflicting, rejected, superseded and retired items never are;
@@ -43,7 +43,7 @@ const isAgent = (author: string) => author.startsWith('agent:');
 const load = async (a: Actor, id: string): Promise<Item> => (await a.dal.find<Item>('memory_items', { id }))[0] ?? fail('no such memory item');
 
 // Restricted items (pricing, HR) are seen by admins and by whoever added them. A hidden item looks like a missing one.
-const canSee = (a: Actor, i: Pick<Item, 'restricted' | 'author'>) => !i.restricted || a.role === 'admin' || i.author === a.profileId;
+const canSee = (a: Actor, i: Pick<Item, 'restricted' | 'author'>) => !privacyOn() || !i.restricted || a.role === 'admin' || i.author === a.profileId;
 const seen = async (a: Actor, id: string): Promise<Item> => {
   const i = await load(a, id);
   return canSee(a, i) && i.status !== 'withheld' ? i : fail('no such memory item');
@@ -97,8 +97,8 @@ async function raise(a: Actor, kind: string, item: string, other: string | null,
 // A new item. Jev gives it a risk tier; then one of:
 //  - same key as the current fact, different employee or earlier start date: conflict (both held back, Inbox);
 //  - otherwise: proposed, waiting for a person (a supersession proposal when the key already has a current fact);
-//  - general tier, exception-only workflow, not from an agent, and Jev sure: accepted at once (reversible).
-export async function addItem(a: Actor, jev: Jev, n: NewItem, opts: { workflowId?: string; sessionId?: string } = {}) {
+//  - a general-tier note typed into a client session, not from an agent, and Jev sure: usable in that session at once (reversible).
+export async function addItem(a: Actor, jev: Jev, n: NewItem, opts: { sessionId?: string } = {}) {
   const author = n.author ?? a.profileId;
   if (!n.sourceReference?.trim()) fail('every memory item needs a source reference');
   if (n.type === 'fact' && (!n.entityKey || !n.field)) fail('a fact needs an entity key and a field');
@@ -126,10 +126,6 @@ export async function addItem(a: Actor, jev: Jev, n: NewItem, opts: { workflowId
   const earlier = !!(cur && n.validFrom && cur.valid_from && n.validFrom < day(cur.valid_from)!);
   const conflict = !!cur && (cur.author !== author || earlier);
   let auto = false;
-  if (!conflict && tier === 'general' && trust !== 'agent_observed' && p.verdict === 'allowed' && opts.workflowId) {
-    const [wf] = await a.dal.find<{ approval_mode: string }>('workflows', { id: opts.workflowId });
-    auto = wf?.approval_mode === 'exception_only';
-  }
   // A fact taken from a verified document is verified with it, but only when Jev rates it general:
   // money, commitments and identity always need a person (CLAUDE.md). A conflict is never settled silently.
   // A general-tier note typed into a client session is usable in that session at once (nothing leaves it without the usual approval to

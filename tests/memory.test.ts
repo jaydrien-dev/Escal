@@ -1,17 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
-import { createWorkflow } from '../approvals/approvals.ts';
 import { listAudit } from '../audit/audit.ts';
 import type { Jev } from '../decisions/jev.ts';
 import {
   addItem, approveItem, archiveDocument, correct, setMemoryApprovalAccess, getFact, isExpired, listCurrent, listDocuments, listItems, markOutputSent, proposeTidyUp, recordUsage,
-  resolveAffected, resolveConflict, restoreItem, reverseAutoAcceptance, setTidyAfterDays, tidyAll, tidyDecide, uploadDocument, verifyDocument, type Item,
+  resolveAffected, resolveConflict, restoreItem, setTidyAfterDays, tidyAll, tidyDecide, uploadDocument, verifyDocument, type Item,
 } from '../memory/memory.ts';
 import { fixture, storage } from './fixtures.ts';
 import { allowPrivacy, addMember, appDb, asApp, asOwner, org } from './helpers.ts';
+
+// These tests cover the privacy layer, which is OFF by default (founder, 15 Nov 2026); they run with it switched on (PRIVACY_RULES=1).
+beforeAll(() => { process.env.PRIVACY_RULES = '1'; }); afterAll(() => { delete process.env.PRIVACY_RULES; });
 
 // Stands in for Jev: the field name decides the tier.
 const TIER: Record<string, string> = { price: 'money', payment_terms: 'commitments', contact: 'identity' };
@@ -143,33 +145,8 @@ test('the memory_usage link is recorded with the trust label', async () => {
   expect((await listAudit(s.admin.dal)).some((e) => e.action === 'memory.used')).toBe(true);
 });
 
-test('employee-provided items that were accepted automatically carry the unverified label', async () => {
+test('general items are not accepted automatically outside a client session', async () => {
   const s = await setup();
-  const wf = await createWorkflow(s.admin, 'Notes');
-  // No approval path to exception-only mode yet in this test: flip it as the table owner.
-  await asOwner(s.db);
-  await s.db.exec('ALTER TABLE workflows DISABLE TRIGGER workflows_mode');
-  await s.db.exec(`UPDATE workflows SET approval_mode = 'exception_only' WHERE id = '${wf}'`);
-  await asApp(s.db);
-
-  const r = await addItem(s.emp, jev, fact('note', 'prefers email', { entityKey: 'client-a' }), { workflowId: wf });
-  expect(r.status).toBe('current');
-  const f = (await listItems(s.admin, { id: r.id }))[0];
-  expect(f).toMatchObject({ auto_accepted: true, trust_level: 'employee_provided' });
-  expect(f.trust_label).toMatch(/Unverified/);
-  // Money is never automatic, even in exception-only mode.
-  expect((await addItem(s.emp, jev, fact('price', 10), { workflowId: wf })).status).toBe('proposed');
-  // The acceptance can be reversed.
-  const r2 = await addItem(s.emp, jev, fact('note', 'prefers phone', { entityKey: 'client-a' }), { workflowId: wf });
-  expect(r2.status).toBe('current'); // same person, same key: replaces the first
-  await reverseAutoAcceptance(s.admin, r2.id);
-  expect((await getFact(s.admin, 'client-a', 'note'))!.id).toBe(r.id);
-});
-
-test('general items are not accepted automatically in approval mode or without a workflow', async () => {
-  const s = await setup();
-  const wf = await createWorkflow(s.admin, 'Notes');
-  expect((await addItem(s.emp, jev, fact('note', 'a', { entityKey: 'client-a' }), { workflowId: wf })).status).toBe('proposed');
   expect((await addItem(s.emp, jev, fact('note', 'b', { entityKey: 'client-b' }))).status).toBe('proposed');
 });
 

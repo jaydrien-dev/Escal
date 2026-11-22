@@ -7,7 +7,6 @@ import { onboardingSteps } from '../accounts/onboarding.ts';
 import { updateOrganisation } from '../accounts/organisation.ts';
 import { listAudit } from '../audit/audit.ts';
 import { ingest } from '../ingestion/ingest.ts';
-import { drill } from '../ops/rollback-drill.ts';
 import { openSupportSession } from '../support/access.ts';
 import { listen } from '../web/server.ts';
 import { fixture, storage } from './fixtures.ts';
@@ -82,7 +81,3 @@ test('a 500 for a signed-in user shows the reference and writes error.reported w
   } finally { server.close(); }
 });
 
-test('the rollback drill passes', async () => {
-  const { failed } = await drill();
-  expect(failed).toEqual([]);
-});

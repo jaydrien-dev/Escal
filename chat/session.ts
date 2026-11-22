@@ -1,7 +1,10 @@
+import type { TenantDal } from '../tenancy/dal.ts';
 import { mailboxOutbox } from '../integrations/send.ts';
+import '../marketing/publish.ts'; // registers what happens when a post is approved
+import '../plan/plan.ts'; // registers what happens when a change of direction is approved
 import { randomUUID } from 'node:crypto';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
-import { approve, edit, getApproval, reject } from '../approvals/approvals.ts';
+import { approve, createApproval, edit, getApproval, onApproved, reject } from '../approvals/approvals.ts';
 import { draftClientMessage, draftQuote, draftSupplierMessage, releaseQuote, type QuoteLine } from '../agents/sales.ts';
 import { appendAudit } from '../audit/audit.ts';
 import type { Jev } from '../decisions/jev.ts';
@@ -315,6 +318,36 @@ export async function prepareRenewal(a: Actor, threadId: string, o: { itemId: st
   return r;
 }
 
+// A payment seen in the payment service that equals this client's quote (Session 28): a card in their chat, "Do it" marks it received in the approver's name. A pointer, not proof it is theirs.
+const PAID_STEP = 'payment_received';
+export async function preparePaymentReceived(a: Actor, threadId: string, o: { moneyRecordId: string; amount: number; currency: string; source: string; on: string }): Promise<string> {
+  const th = await sessionThread(a, threadId);
+  const client = await getClient(a, th.client_id), amt = `${money(o.amount)} ${o.currency}`;
+  const approvalId = await createApproval(a.dal, {
+    step: PAID_STEP, createdBy: 'agent:accounting', modelVersion: 'none', promptVersion: 'payment-match-v1',
+    proposal: { change: `Mark ${amt} as received from ${client.name}?`, before: null, after: { amount: o.amount, currency: o.currency }, source: { type: 'client', ref: `counterparty:${th.client_id}`, link: `/chat/t/${threadId}` },
+      confidence: { score: 'pending', reason: `A payment of exactly ${amt} reached your payment account on ${o.on} (${o.source}), and ${client.name}'s quote is the only one with that total. The platform cannot see who paid: you decide.` }, suggested_action: 'approve' },
+    data: { threadId, amount: o.amount, currency: o.currency, seen: o.source },
+  });
+  await post(a, threadId, 'agent', `A payment of ${amt} reached your payment account on ${o.on} (${o.source}), the same as ${client.name}'s quote. Is it theirs? Not done yet: "Do it" marks it received${(await needCheck(a)) ? ' (an admin then confirms it)' : ` and moves ${client.name} to Paid`}.`, approvalId);
+  return approvalId;
+}
+onApproved(PAID_STEP, async (a, ap) => {
+  const d = (ap.payload ?? {}) as { threadId?: string; amount?: number; currency?: string; seen?: string };
+  if (d.threadId && d.amount) await markPayment(a, d.threadId, { received: true, amount: d.amount, currency: d.currency, seen: d.seen });
+});
+
+// A meeting that has ended (Session 28): a short thank-you with fixed wording, for one tap. It promises nothing, because the minutes are not known here.
+export async function prepareMeetingFollowup(a: Actor, threadId: string, o: { itemId: string; title: string }): Promise<{ approvalId: string }> {
+  const th = await sessionThread(a, threadId);
+  const client = await getClient(a, th.client_id);
+  const text = `Dear ${client.name},\n\nThank you for taking the time to meet with us. If anything we discussed should be changed or added, please tell us.\n\nKind regards`;
+  const r = await draftClientMessage(a, { clientId: th.client_id, kind: 'meeting', quoteId: '', text, note: 'It only thanks them; add what was agreed before you approve it.' });
+  await appendAudit(a.dal, { actor: 'agent:secretary', action: 'meeting.followup_offered', entity: `memory_item:${o.itemId}`, source: `counterparty:${th.client_id}`, after: { approval: r.approvalId } });
+  await post(a, threadId, 'agent', `"${o.title}" with ${client.name} has ended. Here is a short thank-you, not done yet:\n\n${text}\n\n"Do it" approves this text. ${await sendNote(a)}`, r.approvalId);
+  return r;
+}
+
 // A reply to an email from the client (Phase 2): written by the Sales helper from what the business has on record and this session's notes,
 // shown as a draft with one button. The model only writes text; it sends nothing.
 export async function prepareReply(a: Actor, threadId: string, mail: string, w: Writer): Promise<void> {
@@ -383,7 +416,7 @@ export async function doIt(a: Actor, threadId: string, approvalId: string, sende
   if (kind === 'supplier_order' || kind === 'rfq' || kind === 'supplier_chase') return finishSupplierMessage(a, threadId, p, approvalId, text, sender);
   const stages = await stageList(a);
   const toStage = kind === 'quote' ? 'Quoted' : kind === 'confirmation' ? 'Confirmed' : null;
-  let body = text, subject = kind === 'confirmation' ? 'Your order confirmation' : kind === 'update' ? 'An update on your order' : kind === 'payment_request' ? 'Payment for your order' : kind === 'followup' ? 'Following up on your quote' : kind === 'reply' ? 'Re: your message' : kind === 'meeting' ? 'Following up on our meeting' : kind === 'checkin' ? 'Checking in' : kind === 'renewal' ? 'Renewing our arrangement' : 'A reminder about your payment';
+  let body = text, subject = kind === 'confirmation' ? 'Your order confirmation' : kind === 'update' ? 'An update on your order' : kind === 'payment_request' ? 'Invoice for your order' : kind === 'followup' ? 'Following up on your quote' : kind === 'reply' ? 'Re: your message' : kind === 'meeting' ? 'Following up on our meeting' : kind === 'checkin' ? 'Checking in' : kind === 'renewal' ? 'Renewing our arrangement' : 'A reminder about your payment';
   if (kind === 'quote') {
     await releaseQuote(a, quoteId);
     const [q] = await a.dal.find<Parameters<typeof describe>[0]>('quotes', { id: quoteId });
@@ -439,17 +472,17 @@ async function moveToPaid(a: Actor, clientId: string): Promise<string> {
   return ` ${c.name} is now at Paid.`;
 }
 
-export async function markPayment(a: Actor, threadId: string, o: { received: boolean; amount?: number; currency?: string; note?: string }): Promise<void> {
+export async function markPayment(a: Actor, threadId: string, o: { received: boolean; amount?: number; currency?: string; note?: string; seen?: string; via?: string; exact?: boolean }): Promise<void> {
   const th = await sessionThread(a, threadId);
   const amount = o.amount !== undefined && Number.isFinite(o.amount) && o.amount > 0 ? o.amount : null;
   const status = !o.received ? 'not_received' as const : (await needCheck(a)) ? 'awaiting_check' as const : 'received' as const;
   const id = randomUUID();
   await a.dal.insert('client_payments', { id, counterparty_id: th.client_id, amount, currency: o.currency?.trim().toUpperCase().slice(0, 3) || null, note: o.note?.trim().slice(0, 300) || null, status, marked_by: a.profileId });
   await appendAudit(a.dal, { actor: a.profileId, action: 'payment.marked', entity: `counterparty:${th.client_id}`, after: { payment: id, status, amount } });
-  const who = await nameOf(a, a.profileId);
+  const who = o.via ?? await nameOf(a, a.profileId);
   const how = amount === null ? '' : ` of ${money(amount)}${o.currency ? ` ${o.currency.trim().toUpperCase().slice(0, 3)}` : ''}`;
   const tail = status === 'not_received' ? ' Nothing was changed.' : status === 'awaiting_check' ? ' It waits for an admin to confirm before the client moves to Paid.' : await moveToPaid(a, th.client_id);
-  await post(a, threadId, 'agent', status === 'not_received' ? `${who} marked that payment${how} has not come yet.${tail}` : `${who} marked payment${how} as received. This is the team's word: no payment service is connected, so the platform did not see it.${tail}`);
+  await post(a, threadId, 'agent', status === 'not_received' ? `${who} marked that payment${how} has not come yet.${tail}` : `${who} marked payment${how} as received. ${o.via && o.seen && o.exact ? `The payment service shows a payment of exactly that amount (${o.seen}), and no other unpaid client has a quote for it. It carried no reference, so it is matched by amount alone.` : o.via && o.seen ? `The payment service shows it (${o.seen}), with the reference the invoice asked the client to quote.` : o.seen ? `The payment service shows a payment of that amount (${o.seen}); that it is this client's is ${who}'s word.` : "This is the team's word: no payment service is connected, so the platform did not see it."}${tail}`);
 }
 
 // An admin confirms or does not confirm a payment that waits for a check.
@@ -478,7 +511,7 @@ export async function postTaskResult(a: Actor, threadId: string, agent: string, 
 // preview in its own chat, by the same rules as one quote (a price on record for every line, otherwise skipped with the reason). Nothing is
 // approved until a person presses the button: one for all of them here, or "Do it" in a client's own chat.
 const MAX_BULK = 50;
-const lastIn = async (a: Actor, threadId: string) => (await a.dal.find<{ seq: number | string; content: string; approval_id: string | null; thread_id: string | null }>('chat_messages', { thread_id: threadId })).sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
+const lastIn = async (a: Actor, threadId: string) => (await a.dal.find<{ seq: number | string; content: string; approval_id: string | null; thread_id: string | null; label?: string | null }>('chat_messages', { thread_id: threadId })).filter((m) => m.label !== 'state').sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
 
 export async function prepareBulkQuote(a: Actor, parse: QuoteParser, originId: string, text: string, now = new Date()): Promise<void> {
   const first = (await stageList(a))[0];
@@ -536,6 +569,16 @@ export interface SupplierOrderRow { id: string; client_id: string; quote_id: str
 
 const orderLines = (items: SupplierOrderRow['items']) => items.map((l) => `- ${l.quantity} × ${l.item} at ${money(l.cost)} ${l.currency}${l.unit ? ` per ${l.unit}` : ''}`).join('\n');
 
+// Session 27: an order unlike the business's history is said so on its card. Needs 3 earlier orders to have a history at all.
+// ponytail: two crude tests (a supplier never ordered from, an amount over 3 times the biggest so far); model-free, flag only, nothing is blocked.
+export async function unusualOrder(dal: TenantDal, supplierId: string, total: number, currency: string): Promise<string | null> {
+  const past = (await dal.find<{ supplier_id: string; total: number | string; currency: string; status: string }>('supplier_orders')).filter((o) => o.status !== 'cancelled' && o.status !== 'proposed');
+  if (past.length < 3) return null;
+  if (!past.some((o) => o.supplier_id === supplierId)) return 'this supplier has not been ordered from before';
+  const big = Math.max(0, ...past.filter((o) => o.currency === currency).map((o) => Number(o.total)));
+  return big && total > 3 * big ? `it is more than 3 times your biggest order so far (${big} ${currency})` : null;
+}
+
 // One order per supplier from the client's latest approved quote, for suppliers that have none yet for that quote. Returns how many were proposed.
 export async function proposeSupplierOrders(a: Actor, threadId: string, quiet = false): Promise<number> {
   const th = await sessionThread(a, threadId);
@@ -561,7 +604,9 @@ export async function proposeSupplierOrders(a: Actor, threadId: string, quiet = 
     const r = await draftSupplierMessage(a, { clientId: th.client_id, supplierIds: [supplierId], kind: 'supplier_order', quoteId: q.id, orderId, text });
     await a.dal.insert('supplier_orders', { id: orderId, client_id: th.client_id, quote_id: q.id, supplier_id: supplierId, items, total, currency: cur, approval_id: r.approvalId });
     await appendAudit(a.dal, { actor: 'agent:sales', action: 'supplier_order.proposed', entity: `counterparty:${th.client_id}`, source: `quote:${q.id}`, after: { order: orderId, supplier: supplierId, approval: r.approvalId } });
-    await post(a, threadId, 'agent', `Here is the order to ${name} for ${client.name}'s order, not done yet:\n\n${text}\n\n"Do it" approves this text. ${await sendNote(a, 'the supplier')}`, r.approvalId);
+    const odd = await unusualOrder(a.dal, supplierId, total, cur);
+    if (odd) await appendAudit(a.dal, { actor: 'system:safety', action: 'safety.unusual_order', entity: `supplier_order:${orderId}`, after: { reason: odd } });
+    await post(a, threadId, 'agent', `Here is the order to ${name} for ${client.name}'s order, not done yet:\n\n${text}${odd ? `\n\nLook twice: ${odd}.` : ''}\n\n"Do it" approves this text. ${await sendNote(a, 'the supplier')}`, r.approvalId);
     n++;
   }
   return n;
@@ -644,15 +689,17 @@ export async function preparePaymentRequest(a: Actor, threadId: string): Promise
   if (!q) return false;
   const text = `Dear ${client.name},
 
-Your order has been delivered. Payment of ${totalOf(q)} is now due:
+Invoice {code}
+When you pay, please put the reference {code} in the payment so we can match it.
+Your order has been delivered. Amount due: ${totalOf(q)}
 ${describe(q)}
 
 Please tell us the date you pay so we can update our records, and tell us if anything about the delivery is not right.`;
   const r = await draftClientMessage(a, { clientId: th.client_id, kind: 'payment_request', quoteId: q.id, text });
   await appendAudit(a.dal, { actor: 'agent:sales', action: 'chain.payment_request_prepared', entity: `counterparty:${th.client_id}`, source: `quote:${q.id}`, after: { approval: r.approvalId } });
-  await post(a, threadId, 'agent', `${client.name}'s order has been delivered. Here is the payment request, not done yet:
+  await post(a, threadId, 'agent', `${client.name}'s order has been delivered. Here is the invoice, not done yet:
 
-${text}
+${r.text}
 
 "Do it" approves this text. ${await sendNote(a)}`, r.approvalId);
   return true;

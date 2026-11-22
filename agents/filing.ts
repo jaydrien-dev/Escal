@@ -3,6 +3,7 @@ import type { Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { listCurrent } from '../memory/memory.ts';
 import { raiseAlert } from './loops.ts';
+import { privacyOn } from '../memory/privacy.ts';
 
 // The filing system, kept by the Admin helper (founder, 13 Nov 2026): EVERYTHING the business makes or keeps has one unique code and one place, whatever kind of
 // business it is: quotes, messages, orders, documents, memory, jobs. A code is given once and never changes or repeats; it is not edited, reused or deleted. The
@@ -12,7 +13,7 @@ export const KINDS: Record<string, { prefix: string; label: string; one: string 
   quote: { prefix: 'QUO', label: 'Quotes', one: 'Quote' },
   confirmation: { prefix: 'CNF', label: 'Order confirmations', one: 'Order confirmation' },
   reminder: { prefix: 'REM', label: 'Payment reminders', one: 'Payment reminder' },
-  payment_request: { prefix: 'PAY', label: 'Payment requests', one: 'Payment request' },
+  payment_request: { prefix: 'PAY', label: 'Invoices', one: 'Invoice' }, // the code stays PAY-: a code is never changed once given
   update: { prefix: 'UPD', label: 'Status updates', one: 'Status update' },
   followup: { prefix: 'FUP', label: 'Follow-ups', one: 'Follow-up' },
   reply: { prefix: 'RPL', label: 'Replies', one: 'Reply' },
@@ -27,6 +28,7 @@ export const KINDS: Record<string, { prefix: string; label: string; one: string 
   memory: { prefix: 'MEM', label: 'Memory', one: 'Memory item' },
   brief: { prefix: 'BRF', label: 'Marketing briefs', one: 'Marketing brief' },
   content: { prefix: 'CNT', label: 'Marketing content', one: 'Marketing content' },
+  artifact: { prefix: 'ART', label: 'Artifacts', one: 'Artifact' },
   job: { prefix: 'J', label: 'Jobs', one: 'Job' }, // a job keeps the reference it was opened with (chat/jobs.ts)
 };
 export interface Filed { id: string; kind: string; year: number; seq: number; code: string; ref: string; title: string; folder: string; filed_by: string; created_at: Date | string }
@@ -67,6 +69,7 @@ export const folderFor = (kind: string, who: { client?: string; supplier?: strin
   : kind === 'supplier_order' || kind === 'rfq' || kind === 'supplier_chase' || kind === 'price' ? `Suppliers/${clean(who.supplier ?? 'Several suppliers')}/${KINDS[kind].label}`
   : kind === 'document' ? `Documents/${clean(who.extra ?? 'Other')}`
   : kind === 'memory' ? `Memory/${clean(who.extra ?? 'General')}`
+  : kind === 'artifact' ? 'Artifacts'
   : `Marketing/${KINDS[kind].label}`;
 
 // Files whatever has no code yet. Run when the filing page opens and in the background, so a code is there before anyone looks for it. Memory items are
@@ -86,7 +89,8 @@ export async function fileNew(a: Actor): Promise<number> {
     if (o.kind === 'message_draft' && c.kind && c.kind !== 'supplier_order' && KINDS[c.kind]) {
       const supplier = c.kind === 'rfq' || c.kind === 'supplier_chase' ? (c.supplier_ids?.length === 1 ? names.get(c.supplier_ids[0]) : undefined) : undefined;
       await file(c.kind, `message:${o.id}`, `${KINDS[c.kind].one}${c.client_id ? ` for ${names.get(c.client_id) ?? 'a client'}` : ''}`, { client: c.client_id ? names.get(c.client_id) : undefined, supplier });
-    } else if (o.kind === 'campaign_brief') await file('brief', `agent_output:${o.id}`, 'Marketing brief', {});
+    } else if (o.kind === 'post_draft') await file('content', `agent_output:${o.id}`, `Post for ${(c as { channel?: string }).channel ?? 'a channel'}`, {});
+    else if (o.kind === 'campaign_brief') await file('brief', `agent_output:${o.id}`, 'Marketing brief', {});
     else if (o.kind === 'content_draft') await file('content', `agent_output:${o.id}`, 'Marketing content', {});
   }
   for (const s of await a.dal.find<{ id: string; supplier_id: string; client_id: string; created_at: Date | string }>('supplier_orders')) await file('supplier_order', `supplier_order:${s.id}`, `Order to ${names.get(s.supplier_id) ?? 'a supplier'} for ${names.get(s.client_id) ?? 'a client'}`, { supplier: names.get(s.supplier_id) });
@@ -96,6 +100,7 @@ export async function fileNew(a: Actor): Promise<number> {
     const m = j.reference.match(/^J-(\d+)$/);
     if (m) await file('job', `job:${j.id}`, j.title || j.reference, { client: names.get(j.counterparty_id) }, { year: new Date(j.opened_at).getUTCFullYear(), seq: Number(m[1]) });
   }
+  for (const x of byTime(await a.dal.find<{ id: string; title: string; created_at: Date | string }>('artifacts'))) await file('artifact', `artifact:${x.id}`, x.title, {});
   for (const i of await listCurrent(a, { type: 'fact' })) await file('memory', `memory_item:${i.id}`, `${i.entity_key ?? ''} ${i.field ?? ''}`.trim() || 'Memory item', { extra: i.entity_key ?? 'General' });
   return n;
 }
@@ -109,7 +114,7 @@ export async function filingView(a: Actor, q = ''): Promise<FilingView> {
   await fileNew(a);
   const all = await a.dal.find<Filed>('filing_codes');
   const seeMemory = new Set((await listCurrent(a, { type: 'fact' })).map((i) => `memory_item:${i.id}`));
-  const shown = all.filter((e) => (e.kind !== 'memory' || seeMemory.has(e.ref)) && ((e.kind !== 'document' && e.kind !== 'price') || a.role === 'admin'));
+  const shown = all.filter((e) => (e.kind !== 'memory' || seeMemory.has(e.ref)) && ((e.kind !== 'document' && e.kind !== 'price') || a.role === 'admin' || !privacyOn()));
   const needle = q.trim().toLowerCase();
   const entries = shown.filter((e) => !needle || e.code.toLowerCase().includes(needle) || e.title.toLowerCase().includes(needle) || e.folder.toLowerCase().includes(needle))
     .sort((x, y) => x.folder.localeCompare(y.folder) || x.year - y.year || x.seq - y.seq);

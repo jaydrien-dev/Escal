@@ -1,7 +1,8 @@
 import type { Actor } from '../accounts/accounts.ts';
+import { capLabel } from '../config/usage.ts';
 import { listWorkplace } from '../integrations/files.ts';
 import { listMailboxes } from '../integrations/mailbox.ts';
-import { usageToday } from '../workflows/usage.ts';
+import { usageToday } from '../config/usage.ts';
 import { t } from './i18n.ts';
 import { esc, type Ctx } from './pages.ts';
 
@@ -42,7 +43,7 @@ export function briefHtml(c: Ctx, b: Brief): string {
     + (b.files.folders ? line('brief.files', b.files.read) : '') + (b.events ? line('brief.events', b.events) : '')
     + line('brief.clients', b.clientsFromMail) + line('brief.memory', b.memory.current)
     + (b.memory.waiting ? `<li><strong>${esc(t(c.lang, 'brief.waiting', { n: String(b.memory.waiting) }))}</strong></li>` : '')
-    + `<li>${esc(t(c.lang, 'brief.spend', { calls: String(b.spend.calls), limit: String(b.spend.limit) }))}</li></ul>`
+    + `<li>${esc(t(c.lang, 'brief.spend', { calls: String(b.spend.calls), limit: capLabel(b.spend.limit) }))}</li></ul>`
     + (b.mail.error ? `<p role="alert">${esc(t(c.lang, 'mail.error'))}: ${esc(b.mail.error)}</p>` : '')
     + `<p class="muted">${esc(t(c.lang, 'brief.note'))}</p></details>`;
 }

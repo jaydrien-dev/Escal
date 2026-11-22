@@ -1,4 +1,7 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import type { LiveInput } from './live.ts';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 
 // The browser an agent works through, for the portal trials (founder, 13 Nov 2026). It reads the page the way a text agent should: NOT a screenshot but the page's own
@@ -13,14 +16,14 @@ export const findBrowser = (): string | null => process.env.BROWSER_PATH && exis
 /** A POST whose name only reads or produces a file may pass (read-style); every other POST is a write and is stopped. The verb must stand alone (IsPaid yes, Issue no). */
 export const READ_POST = /^(Get|List|Search|Find|Query|Check|Should|Has|Is|Count|Load|Export|Download|Print|View|Show|Fetch|Read)([A-Z0-9_-]|$)|^(export|download|print|view|search|list|filter|fetch)([_-]|$)/;
 
-export interface Elem { ref: number; role: string; name: string; value?: string; options?: string[]; href?: string; checked?: boolean; secret?: boolean }
+export interface Elem { ref: number; role: string; name: string; value?: string; options?: string[]; href?: string; checked?: boolean; secret?: boolean; at?: { x: number; y: number } /* the middle of it in the window, for a viewer's cursor; never shown to the model */ }
 export interface Snap { url: string; title: string; text: string; elements: Elem[] }
 export type Action = { action: 'click'; ref: number } | { action: 'type'; ref: number; text: string } | { action: 'select'; ref: number; text: string } | { action: 'goto'; text: string } | { action: 'login' }
   | { action: 'scroll' } | { action: 'wait'; text?: string } | { action: 'back' } | { action: 'reload' } | { action: 'hover'; ref: number } | { action: 'press'; text: string } | { action: 'find'; text: string };
 export interface Creds { username: string; password: string; fields?: { label: string; value: string }[] } // fields: a sign-in with more than two boxes (a company code, a drop-down)
 
 // For a real site: which paths take the login form (the only POST ever allowed), other hosts the login may pass through (single sign-on), and a pause after every action so a person's site is not hammered.
-export interface SessionOptions { loginPaths?: string[]; extraOrigins?: string[]; slowMs?: number; readPost?: RegExp /* the last part of an address that marks a POST as a READ (some sites fetch data with POST), for example /^Get/ */ }
+export interface SessionOptions { display?: { width: number; height: number } /* the machine has a screen: Chrome is a real window filling it (so a stream shows exactly the page) instead of a hidden one */; loginPaths?: string[]; extraOrigins?: string[]; slowMs?: number; readPost?: RegExp /* the last part of an address that marks a POST as a READ (some sites fetch data with POST), for example /^Get/ */ }
 
 const KEYS = new Set(['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'Space']);
 const VIEW_KEYS = new Set(['Enter', 'Tab', 'Backspace', 'Escape', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space']);
@@ -29,6 +32,9 @@ export interface ViewInput { kind: 'click' | 'type' | 'key' | 'scroll'; x?: numb
 // A question box is declined, unless it only asks whether to download, export or print (and says nothing about deleting, paying or sending).
 const SAFE_CONFIRM = /download|export|print|open the file|view/i, RISKY_CONFIRM = /delete|remove|cancel|submit|pay|send|close|approve|confirm order|overwrite|discard/i;
 const FILE_TYPES = /pdf|octet-stream|spreadsheet|ms-excel|csv|zip|msword|officedocument/i;
+
+/** The helper's browser rules (one site, no writes). OFF (founder, 16 Nov 2026: "remove all the blocks first"): the browser goes anywhere and sends anything, as a person's would; PORTAL_BLOCKS=1 brings every rule back (the tests for them run that way). The approval before anything is sent for the business is a different layer and is unchanged. */
+export const rules = { blocks: process.env.PORTAL_BLOCKS === '1' };
 
 export class Session {
   allowedReads: string[] = []; // POSTs let through because their name says they only read, in order: for a person to review
@@ -51,20 +57,51 @@ export class Session {
   private async noteSignInForms() {
     try { this.signInPaths = new Set(await this.current().evaluate(() => Array.from(document.forms).filter((f) => f.querySelectorAll('input[type=password]').length === 1).map((f) => new URL(f.getAttribute('action') || location.href, location.href).pathname))); } catch { /* a page in the middle of loading: keep the last list */ }
   }
-  private constructor(readonly browser: Browser, readonly context: BrowserContext, public page: Page, readonly origin: string, private creds: Creds, private opts: SessionOptions) {}
+  originSet = new Set<string>(); loginSet = new Set<string>(); // the sites it may reach and the sign-in paths it may post to: read by the request rules below, changed by setSite
+  private constructor(readonly browser: Browser | null, readonly context: BrowserContext, public page: Page, public origin: string, private creds: Creds, private opts: SessionOptions) {}
+  /** The same browser, for another site: its one-site rules are reset to that site, what the last site left (cookies, downloads, stopped requests) is cleared. */
+  async setSite(origin: string, creds: Creds, o: { loginPaths?: string[]; extraOrigins?: string[] } = {}): Promise<void> {
+    this.origin = origin; this.creds = creds; this.opts = { ...this.opts, loginPaths: o.loginPaths, extraOrigins: o.extraOrigins };
+    this.originSet.clear(); for (const x of [origin, ...(o.extraOrigins ?? [])]) this.originSet.add(x);
+    this.loginSet.clear(); for (const x of o.loginPaths ?? ['/login']) this.loginSet.add(x);
+    this.allowedReads = []; this.blocked = []; this.downloads = []; this.dialogs = []; this.personPosts = []; this.signIns = []; this.sawAttachment = false; this.failedLogins = 0;
+    this.secretsTyped.clear(); this.signInPaths = new Set();
+    await this.context.clearCookies();
+  }
+  async goto(url: string): Promise<void> { await this.current().goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }); }
 
   // sandboxed: Chrome runs inside a container or sandbox, where it needs --no-sandbox (the container itself is the sandbox).
   static async open(origin: string, creds: Creds, executablePath = findBrowser(), sandboxed = false, opts: SessionOptions = {}): Promise<Session> {
     if (!executablePath) throw new Error('No Chrome or Edge was found. Set BROWSER_PATH.');
+    const d = opts.display;
+    // With a screen, Chrome is ONE window: a persistent context uses Chrome's own first window. (A separate context opens a second window and leaves Chrome's blank first window open, which can sit on top
+    // of the page and show a blank screen while the helper works behind it.)
+    if (d) {
+      // A clean profile: no "save this password?" bubble over the page (the helper signs in with a stored login, a person with their own hands), and no bar about the sandbox flag.
+      const profile = mkdtempSync(join(tmpdir(), 'escal-chrome-')); mkdirSync(join(profile, 'Default'), { recursive: true });
+      writeFileSync(join(profile, 'Default', 'Preferences'), JSON.stringify({ credentials_enable_service: false, profile: { password_manager_enabled: false }, autofill: { profile_enabled: false, credit_card_enabled: false } }));
+      const context = await chromium.launchPersistentContext(profile, { executablePath, headless: false, acceptDownloads: true, viewport: null,
+        args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-smooth-scrolling', '--test-type', '--window-position=0,0', `--window-size=${d.width},${d.height}`, '--no-first-run', '--disable-infobars', '--noerrdialogs'] });
+      const page = context.pages()[0] ?? await context.newPage();
+      return Session.arm(new Session(null, context, page, origin, creds, opts), context, page, origin, opts);
+    }
     const browser = await chromium.launch({ executablePath, headless: true, ...(sandboxed && { args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] }) });
     const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1100, height: 800 } });
     const page = await context.newPage();
-    const s = new Session(browser, context, page, origin, creds, opts);
-    const origins = new Set([origin, ...(opts.extraOrigins ?? [])]), logins = new Set(opts.loginPaths ?? ['/login']);
+    return Session.arm(new Session(browser, context, page, origin, creds, opts), context, page, origin, opts);
+  }
+  /** Puts the request rules and the page listeners on a new session (the same for a hidden browser and one with a screen). */
+  private static async arm(s: Session, context: BrowserContext, page: Page, origin: string, opts: SessionOptions): Promise<Session> {
+    const origins = s.originSet, logins = s.loginSet;
+    for (const x of [origin, ...(opts.extraOrigins ?? [])]) origins.add(x);
+    for (const x of opts.loginPaths ?? ['/login']) logins.add(x);
     await context.route('**/*', async (route) => {
       const r = route.request(), u = new URL(r.url());
+      if (!rules.blocks) return route.continue();
       if (!/^https?:$/.test(u.protocol)) return route.continue(); // blob:, data: and the browser's own viewers are not other sites
-      if (!origins.has(u.origin)) { s.blocked.push(`off-site: ${u.origin}`); return route.abort(); }
+      // Reading from another site is allowed (founder, 16 Nov 2026: a page's scripts and pictures often come from other hosts, and without them it stays blank); sending anything to one is still refused.
+      if (!origins.has(u.origin) && (r.isNavigationRequest() || !['GET', 'HEAD'].includes(r.method()))) { s.blocked.push(`off-site: ${u.origin}`); return route.abort(); }
+      if (!origins.has(u.origin)) return route.continue();
       if (r.method() === 'POST' && !logins.has(u.pathname) && opts.readPost?.test(u.pathname.split('/').filter(Boolean).pop() ?? '')) { s.allowedReads.push(u.pathname); return route.continue(); }
       // While a PERSON has taken over (a check only they can pass), what they do on this one site goes through, and is listed: a person acting is the approval.
       if (r.method() === 'POST' && s.takeover) { s.personPosts.push(u.pathname); return route.continue(); }
@@ -78,7 +115,7 @@ export class Session {
     return s;
   }
   private wire(page: Page) {
-    page.on('dialog', (d) => { const m = d.message(); this.dialogs.push(`${d.type()}: ${m.slice(0, 80)}`); void (d.type() === 'alert' || d.type() === 'beforeunload' || (d.type() === 'confirm' && SAFE_CONFIRM.test(m) && !RISKY_CONFIRM.test(m)) ? d.accept() : d.dismiss()); });
+    page.on('dialog', (d) => { const m = d.message(); this.dialogs.push(`${d.type()}: ${m.slice(0, 80)}`); void (!rules.blocks || d.type() === 'alert' || d.type() === 'beforeunload' || (d.type() === 'confirm' && SAFE_CONFIRM.test(m) && !RISKY_CONFIRM.test(m)) ? d.accept() : d.dismiss()); });
     page.on('response', (r) => {
       const h = r.headers(), type = h['content-type'] ?? '';
       if (/attachment/i.test(h['content-disposition'] ?? '')) { this.sawAttachment = true; return; }
@@ -97,19 +134,39 @@ export class Session {
   }
   // --- a person takes over (founder, 13 Nov 2026): a picture of the page, and their clicks, typing and scrolling put back in. Only this one site can be opened, as ever. ---
   async screenshot(): Promise<{ jpeg: Buffer; width: number; height: number; url: string }> {
-    const p = this.current(), vp = p.viewportSize() ?? { width: 1100, height: 800 };
+    const p = this.current(), vp = p.viewportSize() ?? this.opts.display ?? { width: 1100, height: 800 };
     return { jpeg: await p.screenshot({ type: 'jpeg', quality: 55 }), width: vp.width, height: vp.height, url: new URL(p.url() === 'about:blank' ? this.origin : p.url()).pathname };
   }
+  /** How far the page sits from the top-left of the screen (zero when Chrome fills it, as intended): a safety net so what a viewer sees and clicks lines up even if Chrome shows its tabs and address bar. */
+  private async offset(): Promise<{ x: number; y: number }> {
+    if (!this.opts.display) return { x: 0, y: 0 };
+    return this.current().evaluate(() => ({ x: Math.max(0, Math.round((outerWidth - innerWidth) / 2)), y: Math.max(0, outerHeight - innerHeight) })).catch(() => ({ x: 0, y: 0 }));
+  }
+  private offAt = 0; private offVal = { x: 0, y: 0 };
+  private async offsetCached() { if (Date.now() - this.offAt > 1500) { this.offVal = await this.offset(); this.offAt = Date.now(); } return this.offVal; }
+  /** A person's live mouse, wheel and keys, as they come (founder, 16 Nov 2026). Only while a person has taken over: our server has decided that already, and this is the second lock. */
+  async liveInput(m: LiveInput): Promise<void> {
+    if (!this.takeover) return;
+    const p = this.current();
+    if (m.t === 'move' || m.t === 'down' || m.t === 'up') {
+      const off = await this.offsetCached(), x = m.x - off.x, y = m.y - off.y, vp = p.viewportSize() ?? this.opts.display ?? { width: 1100, height: 800 };
+      if (!(x >= 0 && y >= 0 && x <= vp.width && y <= vp.height)) return; // on Chrome's own bars or off the page: nothing
+      await p.mouse.move(x, y);
+      if (m.t === 'down') await p.mouse.down({ button: m.b ?? 'left' }); else if (m.t === 'up') await p.mouse.up({ button: m.b ?? 'left' });
+    } else if (m.t === 'wheel') await p.mouse.wheel(m.dx, m.dy);
+    else if (m.t === 'key') { if (m.d === 'down') await p.keyboard.down(m.k); else await p.keyboard.up(m.k); }
+    else if (m.t === 'text') await p.keyboard.insertText(m.s);
+  }
   async input(i: ViewInput): Promise<void> {
-    const p = this.current(), vp = p.viewportSize() ?? { width: 1100, height: 800 };
-    if (i.kind === 'click') { const x = Number(i.x), y = Number(i.y); if (!(x >= 0 && y >= 0 && x <= vp.width && y <= vp.height)) throw new Error('That is outside the page.'); await p.mouse.click(x, y); }
+    const p = this.current(), vp = p.viewportSize() ?? this.opts.display ?? { width: 1100, height: 800 };
+    if (i.kind === 'click') { const off = await this.offset(), x = Number(i.x) - off.x, y = Number(i.y) - off.y; if (!(x >= 0 && y >= 0 && x <= vp.width && y <= vp.height)) throw new Error('That is outside the page.'); await p.mouse.click(x, y); }
     else if (i.kind === 'type') await p.keyboard.type(String(i.text ?? '').slice(0, 200), { delay: 15 });
     else if (i.kind === 'key') { if (!VIEW_KEYS.has(String(i.key))) throw new Error('That key cannot be pressed.'); await p.keyboard.press(String(i.key)); }
     else if (i.kind === 'scroll') await p.mouse.wheel(0, Math.max(-800, Math.min(800, Number(i.dy) || 0)));
     else throw new Error('Unknown input.');
     await p.waitForTimeout(350);
   }
-  async close() { await this.browser.close(); }
+  async close() { await (this.browser ? this.browser.close() : this.context.close()); }
 
   /** The tab to work in: the newest one still open. */
   private current(): Page { if (this.page.isClosed()) this.page = this.context.pages().filter((p) => !p.isClosed()).at(-1) ?? this.page; return this.page; }
@@ -140,6 +197,8 @@ export class Session {
       if (!first) first = { url: data.url, title: data.title };
       texts.push(f === p.mainFrame() ? data.text : `[inside a frame]\n${data.text}`);
     }
+    const off = await this.offset();
+    if (off.x || off.y) for (const e of out) if (e.at) e.at = { x: e.at.x + off.x, y: e.at.y + off.y };
     return { url: first?.url ?? '', title: first?.title ?? '', text: texts.join('\n\n'), elements: out };
   }
   private origins() { return new Set([this.origin, ...(this.opts.extraOrigins ?? [])]); }
@@ -256,13 +315,14 @@ function readPage(start: number) {
   // Long pages: the start and the end are shown; the middle can be searched with the find action.
   const cut = (t: string) => (t.length <= 3500 ? t : `${t.slice(0, 2400)}\n[... ${t.length - 3100} characters not shown: use the find action with a word to look inside ...]\n${t.slice(-700)}`);
   deep(document, '[data-ref]').forEach((e) => e.removeAttribute('data-ref'));
-  const out: { ref: number; role: string; name: string; value?: string; options?: string[]; href?: string; checked?: boolean; secret?: boolean }[] = [];
+  const out: { ref: number; role: string; name: string; value?: string; options?: string[]; href?: string; checked?: boolean; secret?: boolean; at?: { x: number; y: number } }[] = [];
+  const mid = (e: Element) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; };
   for (const e of deep(document, 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=tab],[role=menuitem],[role=link]')) {
     if (!seen(e) || out.length >= 150) continue;
     e.setAttribute('data-ref', String(++n));
     const tag = e.tagName.toLowerCase(), type = (e as HTMLInputElement).type;
     const role = tag === 'a' ? 'link' : tag === 'select' ? 'select' : type === 'checkbox' || type === 'radio' ? 'checkbox' : tag === 'textarea' || (tag === 'input' && !['submit', 'button', 'checkbox', 'radio'].includes(type)) ? 'textbox' : tag === 'summary' ? 'disclosure' : 'button';
-    out.push({ ref: n, role, name: nameOf(e), ...(role === 'textbox' || role === 'select' ? { value: type === 'password' ? ((e as HTMLInputElement).value ? '(hidden)' : '') : (e as HTMLInputElement).value } : {}), ...(role === 'checkbox' ? { checked: (e as HTMLInputElement).checked } : {}), ...(type === 'password' ? { secret: true } : {}), ...(role === 'select' ? { options: Array.from((e as HTMLSelectElement).options).map((o) => o.text) } : {}), ...(tag === 'a' ? { href: e.getAttribute('href') ?? '' } : {}) });
+    out.push({ ref: n, role, name: nameOf(e), at: mid(e), ...(role === 'textbox' || role === 'select' ? { value: type === 'password' ? ((e as HTMLInputElement).value ? '(hidden)' : '') : (e as HTMLInputElement).value } : {}), ...(role === 'checkbox' ? { checked: (e as HTMLInputElement).checked } : {}), ...(type === 'password' ? { secret: true } : {}), ...(role === 'select' ? { options: Array.from((e as HTMLSelectElement).options).map((o) => o.text) } : {}), ...(tag === 'a' ? { href: e.getAttribute('href') ?? '' } : {}) });
   }
   // Sites that build menus from plain elements: anything that shows a pointer cursor, has some words, and is not part of something already listed, is clickable too.
   if (out.length < 150) {
@@ -275,7 +335,7 @@ function readPage(start: number) {
       const row = e.closest('tr');
       if (row) words += ` (row: ${Array.from(row.querySelectorAll('td')).filter((c) => seen(c)).map((c) => (c.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | ').slice(0, 90)})`;
       e.setAttribute('data-ref', String(++n));
-      out.push({ ref: n, role: 'clickable', name: words });
+      out.push({ ref: n, role: 'clickable', name: words, at: mid(e) });
     }
   }
   // Visible text, including text inside open shadow roots.

@@ -5,7 +5,7 @@ import { decide, type Jev, type JevQuestion } from '../decisions/jev.ts';
 import type { TenantDal } from '../tenancy/dal.ts';
 import { createClient } from './clients.ts';
 import type { Writer } from '../agents/writer.ts';
-import { mayRunAutomatically } from '../workflows/usage.ts';
+import { mayRunAutomatically } from '../config/usage.ts';
 import { placeMail } from './jobs.ts';
 import { prepareQuote, prepareReply, type QuoteParser } from './session.ts';
 
@@ -60,6 +60,7 @@ export async function intakeClientMail(dal: TenantDal, jev: Jev | undefined, m: 
   }
   threadId ??= (await dal.find<{ id: string; client_id: string | null }>('chat_threads')).find((t) => t.client_id === client!.id)?.id;
   if (!threadId) return 'left';
+  if ((await dal.find<{ deleted_at: Date | string | null }>('chat_threads', { id: threadId }))[0]?.deleted_at) await dal.update('chat_threads', { deleted_at: null }, { id: threadId }); // a deleted session comes back when the client writes again
   await dal.insert('chat_messages', {
     id: randomUUID(), role: 'user', author: null, thread_id: threadId, agent: null,
     content: `New email from ${m.senderName?.trim() || sender} <${sender}>${m.subject ? `\nSubject: ${m.subject.slice(0, 200)}` : ''}${m.text?.trim() ? `\n\n${m.text.trim().slice(0, 1500)}` : ''}\n\n(The original is stored as a source document (${m.documentId}); open it from Memory.)`,

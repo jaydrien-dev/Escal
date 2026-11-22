@@ -19,7 +19,7 @@ async function boot() {
   const db = await appDb();
   const o = await org(db);
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const login = async (email: string, code?: string) => {
     const jar: Record<string, string> = {};
@@ -81,7 +81,7 @@ test('a banner on every page says everything is paused, with a Resume button for
     const e = await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
     const emp = await s.login('e@x.test');
     expect((await admin('/inbox')).text).not.toContain('Everything automatic is paused');
-    expect((await admin('/settings')).text).toContain('Pause everything');
+    expect((await admin('/organisation/settings')).text).toContain('Pause everything');
     expect((await admin('/settings/pause/on', {})).res.status).toBe(303);
     const a1 = (await admin('/inbox')).text;
     expect(a1).toContain('Everything automatic is paused. Chat and approvals still work.');

@@ -1,6 +1,7 @@
 import { proposePricesAll } from '../extraction/priceproposal.ts';
 import { randomUUID } from 'node:crypto';
 import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts';
+import { onApproved } from '../approvals/approvals.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { CALENDAR_WINDOW_DAYS, WORKPLACE_CURSOR_KEEP_DAYS, WORKPLACE_LOOKBACK_DAYS, WORKPLACE_MAX_FILE_BYTES } from '../config/asks.ts';
 import { decide, type Jev, type JevQuestion } from '../decisions/jev.ts';
@@ -405,6 +406,10 @@ const describe = (w: WorkplaceWrite) =>
 
 export async function requestWorkplaceWrite(a: Actor, id: string, w: WorkplaceWrite, sourceRef: string): Promise<string> {
   await requireAdmin(a);
+  return proposeWorkplaceWrite(a, id, w, sourceRef);
+}
+// What a helper may do by itself: put the card in front of a person. Nothing is sent until someone decides it.
+async function proposeWorkplaceWrite(a: Actor, id: string, w: WorkplaceWrite, sourceRef: string): Promise<string> {
   checkWrite(w);
   const { acct, scopes } = await accountOf(a.dal, id);
   if (!scopes.includes(writeScopeOf(acct.auth, w))) fail('Saving to this account was not allowed when it was connected.');
@@ -427,3 +432,20 @@ export function applyWorkplaceWrite(a: Actor, net: Net, approvalId: string, d: P
     return out;
   });
 }
+
+// A helper adds an event to the business's connected, write-allowed Google calendar: only the card. "Do it" (approved by a person) is what puts it in the calendar.
+export async function proposeCalendarEvent(a: Actor, e: { title: string; start: string; end: string; location?: string }, sourceRef: string): Promise<string> {
+  const acct = (await listWorkplace(a.dal)).find((w) => w.auth === 'google' && w.status === 'connected' && w.canWrite && w.calendars.length);
+  if (!acct) return fail('No Google calendar is connected with permission to add events, so I cannot add this. An admin can allow it in Settings.');
+  return proposeWorkplaceWrite(a, acct.connection_id, { kind: 'create_event', calendarId: acct.calendars[0].id, ...e }, sourceRef);
+}
+
+// After "Do it" on an event card the platform puts it in the calendar itself, once, only with sending on. The server gives it a real network; tests do not, so they send nothing.
+let workplaceNet: Net | null = null, workplaceDeps: Pick<FilesDeps, 'net'> = {};
+export const setWorkplaceNet = (n: Net | null, d: Pick<FilesDeps, 'net'> = {}) => { workplaceNet = n; workplaceDeps = d; };
+onApproved('export', async (a, ap) => {
+  const w = (ap.proposal.after as { write?: WorkplaceWrite } | null)?.write;
+  if (!workplaceNet || w?.kind !== 'create_event') return;
+  const done = await applyWorkplaceWrite(a, workplaceNet, ap.id, workplaceDeps).then(() => true, async (e) => { await appendAudit(a.dal, { actor: a.profileId, action: 'workplace.write_failed', entity: `approval:${ap.id}`, after: { error: String(e instanceof Error ? e.message : e).slice(0, 200) } }); return false; });
+  void done;
+});

@@ -1,6 +1,9 @@
 import type { PortalService } from '../agents/team.ts';
-import { ensureSitePortal, getPortal, listPortals, listRecipes } from './portals.ts';
+import { ensureSitePortal, getPortal, listPortals, listRecipes, portalsOn } from './portals.ts';
 import { runComputer } from './computer.ts';
+import { allPaused } from '../agents/core.ts';
+import { mayRunAutomatically, mayUseComputer } from '../config/usage.ts';
+import { oneAtATime, prewarm, releaseHeld } from './pool.ts';
 import { runPortal, type PortalDeps } from './runner.ts';
 import type { WorkspaceMaker } from './workspace.ts';
 
@@ -20,12 +23,18 @@ export function portalService(d: PortalDeps & { workspace?: WorkspaceMaker }): P
       const recipes = await listRecipes(a);
       return (await listPortals(a)).filter((p) => p.status === 'approved').map((p) => ({ name: p.name, url: new URL(p.url).origin, recipes: recipes.filter((r) => r.portal_id === p.id && r.status === 'approved').map((r) => r.name) }));
     },
+    async release(a, taskId) { await releaseHeld(a, taskId); },
+    async warm(a, taskId) {
+      // Only when a site job could really run now: sites on, not paused, under the daily limits.
+      if (!d.machine.warm || !(await portalsOn(a)) || (await allPaused(a.dal)) || !(await mayRunAutomatically(a.dal)) || !(await mayUseComputer(a.dal))) return;
+      prewarm(a, taskId, () => d.machine.warm!());
+    },
     async runSite(a, req) {
       const portal = await ensureSitePortal(a, req.url);
       return this.run(a, { portal: portal.id, goal: req.goal, threadId: req.threadId, taskId: req.taskId, requestedBy: req.requestedBy });
     },
     async run(a, req) {
-      const r = await runPortal(a, d, req);
+      const r = await oneAtATime(a, req.taskId, () => runPortal(a, d, req)); // one at a time per helper task: one machine, one screen
       req = { ...req, portal: (await getPortal(a, req.portal)).name }; // words, not an id, in what the helper reads
       const refs = [{ ref: `portal_run:${r.runId}`, note: `job on portal "${req.portal}"` }, ...r.files.map((f) => ({ ref: `source_document:${f.id}`, note: `${f.name}, downloaded from "${req.portal}"` }))];
       const head = r.status === 'done' ? `The job on "${req.portal}" is done (${r.how === 'recipe' ? 'a recorded recipe ran, no model needed' : 'the model drove the browser'}). [portal_run:${r.runId}]`

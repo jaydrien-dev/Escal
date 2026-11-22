@@ -1,0 +1,113 @@
+import { randomUUID } from 'node:crypto';
+import { approve, createApproval } from '../approvals/approvals.ts';
+import { appendAudit } from '../audit/audit.ts';
+import { AUTOPILOT_MAX_PER_DAY } from '../config/asks.ts';
+import { expect, test } from 'vitest';
+import { messages } from '../chat/chat.ts';
+import { autopilotList, setAutopilot, setKindRevoked, sweepAutopilot, trustRecord } from '../chat/autopilot.ts';
+import { createClient } from '../chat/clients.ts';
+import { doIt, prepareMessage, prepareQuote, type QuoteParser } from '../chat/session.ts';
+import { setAllPaused } from '../agents/core.ts';
+import { setFlag } from '../config/flags.ts';
+import { appDb, org } from './helpers.ts';
+
+// A routine kind of message that people keep approving unchanged goes by itself; nothing else does.
+const parse: QuoteParser = async () => ({ lines: [{ item: 'WIDGET-A', quantity: 100, markup: 0.2 }] });
+const later = new Date(Date.now() + 86_400_000);
+
+async function setup() {
+  const db = await appDb(); const a = (await org(db)).actor;
+  const sup = randomUUID();
+  await a.dal.insert('counterparties', { id: sup, type: 'supplier', name: 'Supplier Alpha', email: 'sales@alpha.example.test', terms: {} });
+  await a.dal.insert('prices', { id: randomUUID(), counterparty_id: sup, item: 'WIDGET-A', value: 4, currency: 'USD', unit: 'unit', valid_from: null, valid_to: null, source_reference: 'source_document:x#line-1' });
+  await setFlag(a.dal, 'third_party_send', true, a.profileId);
+  await setAutopilot(a, true);
+  return a;
+}
+type A = Awaited<ReturnType<typeof setup>>;
+const lastApproval = async (a: A, t: string) => [...(await messages(a, t))].reverse().find((m) => m.approval_id)!.approval_id!;
+async function client(a: A, name: string) {
+  const c = await createClient(a, name, { email: `${name.toLowerCase()}@client.example.test` });
+  await prepareQuote(a, parse, c.threadId, 'quote 100 WIDGET-A at 20%');
+  await doIt(a, c.threadId, await lastApproval(a, c.threadId)); // the quote itself is always a person's call
+  return c;
+}
+const status = async (a: A, id: string) => (await a.dal.find<{ status: string }>('approvals', { id }))[0].status;
+
+test('a routine kind goes by itself only after people approved it unchanged enough times; a quote never does', async () => {
+  const a = await setup();
+  const first = await client(a, 'First');
+  await prepareMessage(a, first.threadId, 'reminder');
+  const early = await lastApproval(a, first.threadId);
+  expect(await sweepAutopilot(a.dal, later)).toBe(0); // no history yet
+  expect(await status(a, early)).toBe('pending');
+  await doIt(a, first.threadId, early);
+  for (const n of ['Two', 'Three', 'Four', 'Five']) { const c = await client(a, n); await prepareMessage(a, c.threadId, 'reminder'); await doIt(a, c.threadId, await lastApproval(a, c.threadId)); }
+  expect((await trustRecord(a.dal)).get('reminder')).toEqual({ decided: 5, clean: 5 });
+
+  const sixth = await client(a, 'Sixth'); // its quote waits for a person even now
+  const quote = await lastApproval(a, sixth.threadId);
+  await prepareMessage(a, first.threadId, 'reminder');
+  const next = await lastApproval(a, first.threadId);
+  expect(await sweepAutopilot(a.dal, new Date())).toBe(0); // held for a few minutes first
+  expect(await sweepAutopilot(a.dal, later)).toBe(1);
+  expect(await status(a, next)).toBe('approved');
+  expect((await a.dal.find('audit_log', { action: 'autopilot.done' })).length).toBe(1);
+  expect(sixth.threadId).toBeTruthy();
+  expect(quote).toBeTruthy();
+});
+
+test('it stays still when sending is off or everything is paused', async () => {
+  const a = await setup();
+  await setFlag(a.dal, 'third_party_send', false, a.profileId);
+  expect(await sweepAutopilot(a.dal, later)).toBe(0);
+  await setFlag(a.dal, 'third_party_send', true, a.profileId);
+  await setAutopilot(a, false);
+  expect(await sweepAutopilot(a.dal, later)).toBe(0); // the owner's yes is needed
+  await setAutopilot(a, true);
+  await setAllPaused(a, true);
+  expect(await sweepAutopilot(a.dal, later)).toBe(0);
+});
+
+test('the owner can stop a kind at once, a daily limit holds, and money kinds can never earn trust', async () => {
+  const { AUTOPILOT_KINDS } = await import('../config/asks.ts');
+  for (const k of ['quote', 'payment', 'order', 'supplier_order', 'renewal', 'reply']) expect(AUTOPILOT_KINDS as readonly string[]).not.toContain(k);
+  const a = await setup();
+  const first = await client(a, 'First');
+  for (const n of ['One', 'Two', 'Three', 'Four', 'Five']) { const c = await client(a, n); await prepareMessage(a, c.threadId, 'reminder'); await doIt(a, c.threadId, await lastApproval(a, c.threadId)); }
+  await prepareMessage(a, first.threadId, 'reminder');
+  const next = await lastApproval(a, first.threadId);
+  expect((await autopilotList(a.dal)).find((k) => k.kind === 'reminder')!.state).toBe('earned');
+  await setKindRevoked(a, 'reminder', true);
+  expect((await autopilotList(a.dal)).find((k) => k.kind === 'reminder')!.state).toBe('stopped');
+  expect(await sweepAutopilot(a.dal, later)).toBe(0); // stopped: waits for a person
+  expect(await status(a, next)).toBe('pending');
+  await setKindRevoked(a, 'reminder', false);
+  await expect(setKindRevoked(a, 'quote', true)).rejects.toThrow();
+  expect(await sweepAutopilot(a.dal, later)).toBe(1);
+});
+
+const card = (a: A, step: string, after: unknown) => createApproval(a.dal, { step, createdBy: 'agent:admin', proposal: { change: 'File it', before: null, after, source: { type: 'document', ref: 'source_document:x', link: '/x' }, confidence: { score: 0.9, reason: 'test' }, suggested_action: 'approve' } });
+
+test('a plain record card (filing) earns trust the same way, and needs no sending switch', async () => {
+  const a = await setup();
+  await setFlag(a.dal, 'third_party_send', false, a.profileId);
+  for (let i = 0; i < 5; i++) await approve(a, await card(a, 'file_document', 'Invoices'));
+  const pending = await card(a, 'file_document', 'Invoices');
+  const empty = await card(a, 'file_document', null); // no answer to confirm: always a person
+  expect(await sweepAutopilot(a.dal, later)).toBe(1);
+  expect(await status(a, pending)).toBe('approved');
+  expect(await status(a, empty)).toBe('pending');
+  const money = await card(a, 'price_book_update', 'x'); // money never
+  expect(await sweepAutopilot(a.dal, later)).toBe(0);
+  expect(await status(a, money)).toBe('pending');
+});
+
+test('the daily limit holds: nothing over it goes by itself', async () => {
+  const a = await setup();
+  for (let i = 0; i < 5; i++) await approve(a, await card(a, 'file_document', 'Invoices'));
+  for (let i = 0; i < AUTOPILOT_MAX_PER_DAY; i++) await appendAudit(a.dal, { actor: 'system:autopilot', action: 'autopilot.done', entity: `approval:${i}`, after: { kind: 'file_document' } });
+  const waiting = await card(a, 'file_document', 'Invoices');
+  expect(await sweepAutopilot(a.dal, new Date(Date.now() + 3_600_000))).toBe(0);
+  expect(await status(a, waiting)).toBe('pending');
+});

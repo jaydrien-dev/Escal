@@ -30,11 +30,6 @@ export const FIRST_PULL_MESSAGES = 200;
 // Overdue tasks (Session 13D): the owner is reminded once; the admin once, this long after (a placeholder, open decision in master.md).
 export const REMIND_ADMIN_AFTER_HOURS = 24;
 
-// A long message to the Builder (a pasted procedure) is read in parts so no part is too much for one go (placeholders, open decision in
-// master.md). Each part is built on what the earlier ones added, and the reply says exactly what was and was not added.
-export const MAX_PART_CHARS = 1500;
-export const MAX_PARTS = 8;
-
 // The page reader (Session 13E). Placeholders to tune with real use (open decisions in master.md): the shortest gap between two reads of
 // one site, the largest page it will take, and how many redirects it will follow.
 export const WEB_MIN_INTERVAL_MS = 2000;
@@ -58,7 +53,8 @@ export const MIN_EVIDENCE_COVERAGE = 0.5;
 export const TARGET_EVIDENCE_COVERAGE = 0.8;
 // The most model calls automatic work (new mail starting workflows, and shadow runs) may make in one UTC day, until an admin sets another
 // number (a placeholder, open decision in master.md). When it is reached, automatic work pauses until tomorrow and says so; mail is still read.
-export const DAILY_AUTOMATIC_MODEL_CALLS = 300;
+// Founder, 20 Nov 2026: no cap for now. 0 means no limit; an admin can set a number in Settings.
+export const DAILY_AUTOMATIC_MODEL_CALLS = 0;
 
 // The owner view (Session 13I). How many finished clients before a time figure is shown (placeholder), and how old an open client is called old.
 export const MIN_CLOSED_FOR_FIGURES = 10;
@@ -121,7 +117,7 @@ export const PRICE_ENDS_WITHIN_DAYS = 7;
 export const FAILED_JOB_FLAG_DAYS = 3;
 // How many learned rules a helper reads at the start of a job or chat answer (Loop Engineering rule 5), and how long a job may run before a restart is assumed. Placeholders.
 export const MAX_LESSONS_IN_PROMPT = 5;
-export const STALE_JOB_MINUTES = 30;
+export const STALE_JOB_MINUTES = 5; // a running job beats every 30 seconds (session 26)
 export const MAX_FAILURE_STREAK = 4;
 // The order-to-cash chain (13 Nov 2026), placeholders: days after a payment request before a reminder is prepared, and how many reminders at most.
 export const PAYMENT_REMIND_AFTER_DAYS = 14;
@@ -141,8 +137,24 @@ export const REGULAR_QUIET_BUSINESS_DAYS = 15;
 export const CHECKIN_REPEAT_DAYS = 60;
 export const MAX_CHASES_PER_RUN = 10;
 export const RENEW_WITHIN_DAYS = 30;
+// The operator (16 Nov 2026): once an hour it decides the next few jobs for the helpers and starts them. Placeholders.
+export const OPERATOR_EVERY_MINUTES = 60;
+export const OPERATOR_MAX_JOBS = 3;
+export const OPERATOR_RETRY_ONCE_DAYS = 2;
+export const MOVE_WINDOW_DAYS = 7; // Session 23: how long a move may wait for a person's word before it is shown as unknown
+export const CASE_FRESH_HOURS = 24; // a client added by hand gets its first case within a day of being added; older chats wait for new mail
+export const MAX_CASES_PER_RUN = 3; // new client mail the team starts on in one pass
+// Trust-earned sending (16 Nov 2026), placeholders until the founder sets them. Only these routine kinds can ever earn it; money, commitments and identity never do.
+export const AUTOPILOT_KINDS = ['confirmation', 'reminder', 'followup', 'checkin', 'update', 'supplier_chase', 'meeting'] as const;
+// Plain record cards (no money, commitment or identity) that may also earn trust, keyed by card kind (Session 25). They change an internal record only and need no sending switch.
+export const AUTOPILOT_STEPS = ['file_document', 'triage'] as const;
+export const AUTOPILOT_MIN_SEEN = 5;
+export const AUTOPILOT_MIN_RATE = 0.95;
+export const AUTOPILOT_DELAY_MINUTES = 10;
+export const AUTOPILOT_MAX_PER_RUN = 10;
+export const AUTOPILOT_MAX_PER_DAY = 20; // per kind, a placeholder limit; over it, items wait for a person
 // A cap on the helpers' computer in time rather than model calls (14 Nov 2026): a job can use little model and a lot of machine. Placeholder; an admin changes it in Settings.
-export const DAILY_COMPUTER_MINUTES = 60;
+export const DAILY_COMPUTER_MINUTES = 0; // 0 = no limit (founder, 20 Nov 2026); // raised from 60 while the founder tests (15 Nov 2026); an admin can change it in Settings
 
 // The helpers' numbered workers (founder, 14 Nov 2026): each helper can have several workers (Research 1, Research 2, ...), each doing one job at a time, so a helper can work
 // on that many jobs side by side. An admin sets how many per helper in the Helpers tab. Across all helpers at most MAX_PARALLEL_JOBS run at once, so cost and load stay bounded;
@@ -150,3 +162,24 @@ export const DAILY_COMPUTER_MINUTES = 60;
 export const DEFAULT_WORKERS = 2;
 export const MAX_WORKERS = 5;
 export const MAX_PARALLEL_JOBS = 8;
+export const DEADLINE_WARN_DAYS = 7; // a deadline is raised in the Inbox this many days before it is due (placeholder), and urgent within DEADLINE_URGENT_DAYS
+export const DEADLINE_URGENT_DAYS = 2;
+export const DEADLINES_IN_EMAIL = 6; // at most this many deadlines in one person's daily email (placeholder)
+export const STALE_EXPIRE_DAYS = 7; // an escalated card nobody answers becomes "not done" after this many days (placeholder; never "done")
+export const POST_UNCONFIRMED_AFTER_DAYS = 2; // an approved post that a person was to put up, with no word on how it went (placeholder)
+export const MIN_OWNER_FACTS = 4; // in ideation, no idea goes into the plan until this many things the person said are on record about them (placeholder)
+
+// Session 26 (placeholders to tune): a helper job that fails because of the server or the model (not because it decided to stop) is tried again up to this many times in all,
+// waiting RETRY_BACKOFF_MINUTES[n-1] minutes before try n+1; after the last it sits in the dead-letter list and the platform team is told. One business starts at most
+// PER_BUSINESS_JOBS jobs per pass, so a big backlog in one business cannot keep another's jobs waiting.
+export const MAX_JOB_ATTEMPTS = 3;
+export const RETRY_BACKOFF_MINUTES = [1, 5];
+export const PER_BUSINESS_JOBS = 3;
+
+// Session 27: the least a model must score, when Jev is sure, on every labelled suite before MODEL_GATE=1 lets the helpers work on their own with it. PLACEHOLDER: the bar is the founder's to set.
+export const MODEL_GATE_MIN_SURE = 0.9;
+
+// The operator's own habits (Session 30). Placeholders, said so: how long a sent quote waits before a call is proposed, how often per client, and how many it starts a pass.
+export const OPERATOR_QUOTE_QUIET_DAYS = 3;
+export const OPERATOR_MEETING_EVERY_DAYS = 14;
+export const OPERATOR_MEETING_MAX = 2;

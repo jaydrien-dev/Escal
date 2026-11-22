@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
-import { agentChat } from '../agents/chat.ts';
-import { startFromChat, type TeamDeps } from '../agents/team.ts';
+import { agentChat, talk } from '../agents/chat.ts';
+import type { TeamDeps } from '../agents/team.ts';
+import { coordinate } from './case.ts';
 import { AGENTS, type Agent } from '../agents/core.ts';
 import { canonicalAgent } from '../agents/capabilities.ts';
 import type { Writer } from '../agents/writer.ts';
@@ -9,14 +10,11 @@ import { appendAudit } from '../audit/audit.ts';
 import { decide, type Jev, type JevQuestion } from '../decisions/jev.ts';
 import type { Assist } from '../extraction/extract.ts';
 import { chat as strategyChat } from '../strategy/strategy.ts';
-import { buildWorkflow, reviseWorkflow, type Drafter } from '../workflows/builder.ts';
-import { CutOffError } from '../agents/llm.ts';
-import { MAX_PARTS, MAX_PART_CHARS } from '../config/asks.ts';
 import { compactThread, contextFor } from '../agents/context.ts';
 import { createClient, stageList, visibleClientIds } from './clients.ts';
 import { decideFromChat } from './approve.ts';
+import { directionNote } from '../plan/direction.ts';
 import { compareSuppliers, jobFromChat, listNotes, prepareBulkQuote, prepareMessage, prepareQuote, prepareRepeat, prepareRfq, proposeSupplierOrders, type QuoteParser, type RfqReader } from './session.ts';
-import { changeSummary, type Definition } from '../workflows/definition.ts';
 
 // The Chat (spec 6.4, 7). Every agent can be reached here, but nobody picks one: Jev routes each message (a typed
 // routing decision, CLAUDE.md), so one session can involve several agents. When Jev is unsure or unavailable nothing is
@@ -28,26 +26,21 @@ export type ChatAgent = Agent;
 // assist: reads uploaded documents in the background. Left out, uploads are only stored (until processPending runs).
 // sender: sends an email when a mail server is set (the invitation link; the daily digest has its own). Left out, nothing is emailed.
 export type ClientReader = (text: string) => Promise<{ name?: string } | null>;
-export interface ChatDeps { rfqReader?: RfqReader; ask?: (prompt: string) => Promise<string>; contextWindow?: number; jev: Jev; drafter: Drafter; writer: Writer; quoter?: QuoteParser; clientReader?: ClientReader; team?: TeamDeps; assist?: Assist; sender?: { send(m: { to: string; subject: string; text: string }): Promise<void> } }
+export interface ChatDeps { rfqReader?: RfqReader; ask?: (prompt: string) => Promise<string>; contextWindow?: number; jev: Jev; writer: Writer; quoter?: QuoteParser; clientReader?: ClientReader; team?: TeamDeps; assist?: Assist; sender?: { send(m: { to: string; subject: string; text: string }): Promise<void> } }
 export type ChatResult = { status: 'handled'; agent: ChatAgent; routedBy: 'jev' | 'person' } | { status: 'unsure'; reason: string };
 
 export const ROUTE_QUESTION: JevQuestion = {
   type: 'choice',
-  instructions: 'Which helper should take this request?',
+  instructions: 'Which helper should take this request? Choose a helper other than admin ONLY when the person names that helper in the message (for example "research agent, find ..." or "ask sales to ..."). Every other request goes to admin, who brings in the others and lets the team discuss it.',
   criteria: {
-    builder: 'Create or change an automatic workflow, check or run one, or the day-to-day work of orders, order confirmations and order status',
-    plan: 'Look at, plan or brainstorm the business, or ask about prices, margins, ideas or the business diagram (the Admin helper plans)',
-    research: 'Look into a topic on the internet or in other data and report back with sources',
-    sales: 'Client enquiries, quotes, messages from clients and replies to them, and deliveries',
-    admin: 'Day-to-day back office: documents and filing, keeping track of what expires (a licence, a contract or an insurance renewal, and its reminder), expenses, or a question from the team about how things work here',
-    secretary: 'Meetings and time with people: minutes, action items or a follow-up email after a meeting or call, who is free when and finding a time, a reminder about a person or a meeting, or what is on today',
-    marketing: 'Marketing briefs and content drafts',
+    admin: 'The default for everything: any request, question, job, quote, message, document, meeting, plan or idea where the person does not name another helper',
+    plan: 'The person asks to look at, plan or brainstorm the business, prices, margins, ideas or the business diagram (the Admin helper plans), but NOT when they ask the team, the helpers or everyone to plan, discuss or figure something out together (that is admin)',
+    research: 'The person names the research helper or research agent ("research agent, ...")',
+    sales: 'The person names the sales helper or sales agent ("sales agent, ...")',
+    secretary: 'The person names the secretary ("secretary, ...")',
+    marketing: 'The person names the marketing helper or marketing agent ("marketing agent, ...")',
+    accounting: 'The person names the accounting helper or accounting agent ("accounting agent, ...")',
   },
-};
-// The Builder both builds workflows and does the day-to-day work (the old Ops agent). Which one a message is, is a typed decision, so Jev makes it.
-export const BUILDER_KIND: JevQuestion = {
-  type: 'choice', instructions: 'Is this a request about building a workflow, or about the day-to-day work?',
-  criteria: { build: 'Create, change, check or run an automatic workflow', work: 'Day-to-day work: orders, order confirmations, order status, or a question about what the business has on record' },
 };
 // In a client's chat: what is the person asking for? A typed decision, so Jev makes it. Unsure means the message is routed as usual.
 export const ACTION_QUESTION: JevQuestion = {
@@ -69,8 +62,16 @@ export const ACTION_QUESTION: JevQuestion = {
 export const JOB_QUESTION: JevQuestion = {
   type: 'choice', instructions: 'Is the person asking the helper to go and do a piece of work on its own and come back with a result?',
   criteria: {
-    job: 'They ask the helper to go and do something and report back: find, gather, prepare, draft, check, compare, work out',
-    chat: 'A question, a short request for an answer now, or conversation',
+    job: 'They ask the helper to go and do something and report back: find, gather, prepare, draft, check, compare, work out; or they ask the team to plan, discuss or figure out what to do',
+    chat: 'Not work to go and do: a greeting, small talk, a thought, a question, or a request for an answer now',
+  },
+};
+// A piece of work to go and do: can the one helper do it alone, or does it need several kinds of work together (founder, 16 Nov 2026: not every message to the Admin is a team discussion; the Admin is a helper too)? Unsure means alone.
+export const TEAM_QUESTION: JevQuestion = {
+  type: 'choice', instructions: 'Can one helper do this piece of work on its own, or does it need several helpers with different skills working together?',
+  criteria: {
+    solo: 'One helper can do it by itself: a single lookup, check, comparison, calculation, draft, search or piece of research, even if it takes several steps',
+    team: 'It needs different kinds of work together (for example research, then a quote, then a message to the client; or a whole process with documents, people, money and messages), OR the person asks the team to plan, discuss or figure it out together, OR it is open-ended ("what should we do about X", "figure out what to do")',
   },
 };
 // In a chat that is not about one client: is the person asking for quotes for several clients at once? Jev decides; unsure means the message is routed as usual.
@@ -91,30 +92,38 @@ export const NEW_CLIENT_QUESTION: JevQuestion = {
   },
 };
 const EMAIL = /[^\s@<>,;()"']+@[^\s@<>,;()"']+\.[^\s@<>,;()"'.]+/;
-const JOBBERS: ChatAgent[] = ['sales', 'marketing', 'admin', 'secretary'];
+const JOBBERS: ChatAgent[] = ['sales', 'marketing', 'admin', 'secretary', 'research', 'accounting'];
 export const UNSURE_TEXT = 'I am not sure who should take this yet. Could you tell me a little more about what you need?';
 
 interface Msg { id: string; seq: number | string; created_at: Date | string; role: 'user' | 'agent'; content: string; label: string | null; agent: ChatAgent | null; thread_id: string | null; approval_id: string | null; author: string | null }
-export interface Thread { id: string; title: string; agent: ChatAgent | null; client_id: string | null; workflow_id: string | null; created_by: string; created_at: Date | string }
+export interface Thread { id: string; title: string; agent: ChatAgent | null; client_id: string | null; created_by: string; created_at: Date | string; deleted_at?: Date | string | null }
 const fail = (m: string): never => { throw new AccountError(m); };
 const isAgent = (x: string): x is ChatAgent => (AGENTS as readonly string[]).includes(x);
 
 // threadId null is the main conversation.
 // A chat's own messages are asked for by chat (indexed), not by loading every message of every chat.
-export const messages = async (a: Actor, threadId: string | null = null) =>
-  (threadId ? await a.dal.find<Msg>('chat_messages', { thread_id: threadId }) : (await a.dal.find<Msg>('chat_messages')).filter((m) => !m.thread_id)).sort((x, y) => Number(x.seq) - Number(y.seq)).map((m) => (m.agent ? { ...m, agent: canonicalAgent(m.agent) as ChatAgent } : m)); // earlier Strategy rows read as Admin
+export const messages = async (a: Actor, threadId: string | null = null, withStates = false) =>
+  (threadId ? await a.dal.find<Msg>('chat_messages', { thread_id: threadId }) : (await a.dal.find<Msg>('chat_messages')).filter((m) => !m.thread_id)).filter((m) => withStates || m.label !== 'state').sort((x, y) => Number(x.seq) - Number(y.seq)).map((m) => (m.agent ? { ...m, agent: canonicalAgent(m.agent) as ChatAgent } : m)); // earlier Strategy rows read as Admin
 const say = (a: Actor, threadId: string | null, role: Msg['role'], content: string, agent: ChatAgent | null, label: 'question' | 'complete' | null = null) =>
   a.dal.insert('chat_messages', { id: randomUUID(), role, author: role === 'user' ? a.profileId : null, content, label, agent, thread_id: threadId });
 
 // A client's chat is seen only by those who may see that client (admins see all; see clients.ts).
 export const threads = async (a: Actor) => {
   const seen = await visibleClientIds(a);
-  return (await a.dal.find<Thread>('chat_threads')).filter((x) => (!x.client_id || seen.has(x.client_id))).sort((x, y) => x.title.localeCompare(y.title) || x.id.localeCompare(y.id));
+  return (await a.dal.find<Thread>('chat_threads')).filter((x) => !x.deleted_at && (!x.client_id || seen.has(x.client_id))).sort((x, y) => x.title.localeCompare(y.title) || x.id.localeCompare(y.id));
 };
 export async function thread(a: Actor, id: string): Promise<Thread> {
   const t = (await a.dal.find<Thread>('chat_threads', { id }))[0];
-  if (!t || (t.client_id && !(await visibleClientIds(a)).has(t.client_id))) fail('That conversation does not exist.');
+  if (!t || t.deleted_at || (t.client_id && !(await visibleClientIds(a)).has(t.client_id))) fail('That conversation does not exist.');
   return t;
+}
+/** Delete a session (founder, 22 Nov 2026): it disappears from the lists and its team stops, but nothing is erased: the thread, its messages and the client stay, and the audit log keeps who did it. An admin, the person who started it or the person who handles the client may delete it. New mail from the client brings it back. */
+export async function deleteSession(a: Actor, id: string): Promise<void> {
+  const t = await thread(a, id);
+  const handles = !!t.client_id && (await a.dal.find<{ counterparty_id: string; profile_id: string; revoked_at: Date | null }>('client_access')).some((x) => x.counterparty_id === t.client_id && x.profile_id === a.profileId && !x.revoked_at);
+  if (a.role !== 'admin' && t.created_by !== a.profileId && !handles) fail('Only an admin, the person who started this session or the person who handles the client can delete it.');
+  await a.dal.update('chat_threads', { deleted_at: new Date().toISOString() }, { id });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'chat.session_deleted', entity: `chat_thread:${id}`, after: { client: t.client_id } });
 }
 // agent null means Auto. A conversation pinned to a paused agent can still be created; the agent answers once it is turned back on.
 export async function newThread(a: Actor, o: { title: string; agent: string | null }): Promise<string> {
@@ -127,12 +136,15 @@ export async function newThread(a: Actor, o: { title: string; agent: string | nu
   return id;
 }
 
-async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, recorded: boolean, threadId: string | null, work = false, plan = false) {
+async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, recorded: boolean, threadId: string | null, plan = false) {
   // Earlier turns of this conversation, without the message being answered. Every agent gets them.
   // Strategy saves the message itself; the others are saved just below.
   // What the helper reads of this chat is managed like a context window: everything so far, or the latest summary plus what came after (agents/context.ts).
   const turns = async (saved: boolean) => { const all = threadId ? await contextFor(a, threadId, d.writer, d.contextWindow) : []; return all.slice(0, saved ? (recorded ? -2 : -1) : undefined); };
-  if (agent === 'admin' && plan) {
+  // A request to go and make something (a diagram, a document) is a job, not a planning chat: the planning chat has no tools and could only describe it. Jev decides which; a job goes on below, to the team
+  // or to the helper with its tools, so the file is really made (founder, 16 Nov 2026).
+  const asJob = agent === 'admin' && plan && d.team && threadId ? await decide(a, d.jev, 'routing', JOB_QUESTION, { request: text }) : null;
+  if (agent === 'admin' && plan && !(asJob?.ok && asJob.label === 'job')) {
     const history = await turns(recorded);
     try { await strategyChat(a, text, d.writer, recorded, threadId, history); } catch (e) { if (e instanceof AccountError) throw e; throw new AccountError('The Admin agent could not be reached. Nothing was changed. Try again in a moment.'); }
     return;
@@ -141,19 +153,19 @@ async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, r
   const history = await turns(true);
   if (d.team && threadId && JOBBERS.includes(agent)) {
     const k = await decide(a, d.jev, 'routing', JOB_QUESTION, { request: text });
-    if (k.ok && k.label === 'job') {
+    const together = k.ok && k.label === 'job' ? await decide(a, d.jev, 'routing', TEAM_QUESTION, { request: text }) : null;
+    if (together?.ok && together.label === 'team') { // only work that needs several helpers starts a team discussion; anything else, the helper (the Admin included) does itself below
       const th = await thread(a, threadId);
       const notes = th.client_id ? (await listNotes(a, threadId)).map((n) => `- ${String(n.value)}`).join('\n') : '';
       const context = th.client_id ? `This is for the client "${th.title}".${notes ? `\nNotes in this client session:\n${notes}` : ''}` : undefined;
-      await startFromChat(a, d.team, agent, text, threadId, context);
-      return void await say(a, threadId, 'agent', `I have started on it. I will post what I find here when I am done, with the sources I really read.`, agent);
+      // The Admin is first contact and coordinator for every job (founder, 16 Nov 2026): it brings the others in, and the team talks it through in this chat.
+      await coordinate(a, d.team, threadId, text, { suggested: agent, context });
+      return void await say(a, threadId, 'agent', `On it. I'm pulling the team in, and you'll see us talk it through right here. I'll post what we find, with the sources we really read.`, 'admin');
     }
   }
-  if (agent !== 'builder' || work || !threadId) return void await say(a, threadId, 'agent', await agentChat(a, agent, text, d.writer, history, d.team, threadId ?? undefined), agent);
-  await buildInThread(a, d, threadId, text);
+  // On the My business path, a message that may change the direction of the business is flagged to the Admin by Jev (plan/direction.ts), so it slows down instead of going along.
+  return void await say(a, threadId, 'agent', await agentChat(a, agent, agent === 'admin' ? text + await directionNote(a, d.jev, text) : text, d.writer, history, d.team, threadId ?? undefined, !!(d.team && threadId)), agent);
 }
-
-export const CUT_OFF = 'That was too much for the Builder to read in one go, and it came back with nothing. Nothing was changed. Send it in smaller parts, one topic at a time.';
 
 const audit = (a: Actor, agent: ChatAgent, by: 'jev' | 'person', threadId: string | null, jevReason?: string) =>
   appendAudit(a.dal, { actor: by === 'person' ? a.profileId : 'system', action: 'chat.routed', entity: `profile:${a.profileId}`, after: { agent, by, ...(threadId ? { thread: threadId } : {}), ...(jevReason ? { jev: jevReason } : {}) } });
@@ -174,7 +186,7 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
   const last = all.at(-1);
   // In a client's chat, "quote him ..." or "write the confirmation" makes a preview with one button, not a reply (founder, 8 Nov 2026).
   // A card waiting in this chat can be answered by saying so (chat/approve.ts); Jev decides whether the message is a yes, a no or a change.
-  if ((open.client_id || !open.workflow_id) && await decideFromChat(a, d, { threadId, text, client: !!open.client_id, all, saveUser: () => say(a, threadId, 'user', text, 'sales'), audit: () => audit(a, 'sales', 'jev', threadId) })) return { status: 'handled', agent: 'sales', routedBy: 'jev' };
+  if (await decideFromChat(a, d, { threadId, text, client: !!open.client_id, all, saveUser: () => say(a, threadId, 'user', text, 'sales'), audit: () => audit(a, 'sales', 'jev', threadId) })) return { status: 'handled', agent: 'sales', routedBy: 'jev' };
   // Speed (founder, 13 Nov 2026: as close to instant as possible): the questions below do not depend on each other, so they are asked side by side. Routing is the one almost every
   // message needs, so it starts now; if another question turns out to act on the message, the routing answer is simply not used.
   const earlier = last?.role === 'agent' && last.label === 'question' && last.agent === null ? all.slice(0, -1).reverse().find((m) => m.role === 'user')?.content : undefined; // after "tell me more", Jev sees the earlier message too, so a short answer can still be routed
@@ -182,16 +194,21 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
   const before = earlier ?? (text.length < 60 ? all.slice(0, -1).reverse().find((m) => m.role === 'user')?.content.slice(0, 500) : undefined);
   const routed = decide(a, d.jev, 'routing', ROUTE_QUESTION, before ? { request: text, earlier: before } : { request: text });
   void routed.catch(() => undefined);
-  const generic = !open.client_id && !open.workflow_id && open.agent === null;
+  const generic = !open.client_id && open.agent === null;
   const asking = last?.role === 'agent' && last.label === 'question' && last.agent === 'sales';
   const bulkAsked = generic && d.quoter ? decide(a, d.jev, 'routing', BULK_QUESTION, { request: text }) : undefined;
   const newAsked = generic && d.clientReader && !asking ? decide(a, d.jev, 'routing', NEW_CLIENT_QUESTION, { request: text }) : undefined;
   void bulkAsked?.catch(() => undefined); void newAsked?.catch(() => undefined);
+  // The first choice (founder, 16 Nov 2026): is this a piece of work to go and do, or just a question or talk? Only work goes to a helper; the rest is answered in the chat, no job.
+  const taskAsked = d.team && open.agent === null && !(last?.role === 'agent' && last.label === 'question') ? decide(a, d.jev, 'routing', JOB_QUESTION, before ? { request: text, earlier: before } : { request: text }) : undefined;
+  void taskAsked?.catch(() => undefined);
   if (open.client_id) {
     const q = await decide(a, d.jev, 'routing', ACTION_QUESTION, before ? { request: text, earlier: before } : { request: text });
     // The helper just asked what it needs to make a quote ("which supplier?"). A reply that is not a new request of its own is the answer:
     // it is read together with what was asked before, so "alpha" is not lost. Jev unsure or down: nothing is assumed.
-    if (d.quoter && q.ok && q.label === 'other' && last?.role === 'agent' && last.label === 'question' && last.agent === 'sales' && !last.approval_id) {
+    // ...unless it is plainly a request for another helper ("research agent, find bitcoin prices"): that is a new request of its own, and goes where Jev's routing sends it (15 Nov 2026).
+    const otherHelper = q.ok && q.label === 'other' && last?.role === 'agent' && last.label === 'question' && last.agent === 'sales' && !last.approval_id ? await routed.then((r) => r.ok && r.label !== 'sales', () => false) : false;
+    if (d.quoter && q.ok && q.label === 'other' && !otherHelper && last?.role === 'agent' && last.label === 'question' && last.agent === 'sales' && !last.approval_id) {
       const mine: string[] = [];
       for (const m of [...all].reverse()) { if (m.role === 'user') mine.unshift(m.content); else if (m.label !== 'question') break; }
       await say(a, threadId, 'user', text, 'sales');
@@ -226,9 +243,24 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
     const c = newAsked ? await newAsked : null;
     if (asking || (c?.ok && c.label === 'client')) {
       await say(a, threadId, 'user', text, 'sales');
-      await audit(a, 'sales', 'jev', threadId);
+      await audit(a, d.team && !asking ? 'admin' : 'sales', 'jev', threadId);
+      // The Admin is first contact for a new client too (founder, 16 Nov 2026): it starts the team straight away, and Sales only asks for the details the record needs.
+      if (d.team && !asking) {
+        await say(a, threadId, 'agent', "A new client, nice. I'm pulling the team in, and you'll see us talk it through right here. Sales will ask you for the details the record needs.", 'admin');
+        await coordinate(a, d.team, threadId, text, { context: 'This is a new client. No client record exists yet: this chat becomes their session once their name and an email address are known, and the Sales helper asks the person for those. Meanwhile find out what you can and plan the work.' });
+      }
       await openClientFromChat(a, d.clientReader, threadId);
-      return { status: 'handled', agent: 'sales', routedBy: 'jev' };
+      return { status: 'handled', agent: d.team && !asking ? 'admin' : 'sales', routedBy: 'jev' };
+    }
+  }
+  if (taskAsked) {
+    const k = await taskAsked.catch(() => undefined);
+    if (k?.ok && k.label === 'chat') {
+      await say(a, threadId, 'user', text, null);
+      const all2 = await contextFor(a, threadId, d.writer, d.contextWindow);
+      await audit(a, 'admin', 'jev', threadId, 'not a piece of work, so it was answered in the chat');
+      await say(a, threadId, 'agent', await talk(a, text, d.writer, all2.slice(0, -1), d.team, threadId), null);
+      return { status: 'handled', agent: 'admin', routedBy: 'jev' };
     }
   }
   const r = await routed; // already asked, above
@@ -242,15 +274,9 @@ export async function send(a: Actor, d: ChatDeps, text: string, threadId: string
   }
   const plan = r.ok && r.label === 'plan'; // planning is the Admin helper's work in its workspace
   const agent: ChatAgent = r.ok ? (plan ? 'admin' : r.label as ChatAgent) : 'admin';
+  // Unsure: the Admin helper takes it (founder, 16 Nov 2026: unless a helper is named, everything goes to the Admin, who brings the team in).
   if (!r.ok) { await audit(a, 'admin', 'jev', threadId, `unsure, so the Admin helper took it: ${r.reason}`); await dispatch(a, d, 'admin', text, false, threadId); return { status: 'handled', agent: 'admin', routedBy: 'jev' }; }
-  let work = false;
-  if (agent === 'builder') {
-    const k = await decide(a, d.jev, 'routing', BUILDER_KIND, { request: text });
-    if (!k.ok) { await say(a, threadId, 'user', text, null); await say(a, threadId, 'agent', UNSURE_TEXT, null, 'question'); return { status: 'unsure', reason: k.reason }; }
-    work = k.label === 'work';
-  }
-  await audit(a, agent, 'jev', threadId);
-  await dispatch(a, d, agent, text, false, threadId, work, plan);
+  await dispatch(a, d, agent, text, false, threadId, plan);
   return { status: 'handled', agent, routedBy: 'jev' };
 }
 
@@ -261,7 +287,7 @@ async function openClientFromChat(a: Actor, read: ClientReader, threadId: string
   let name: string | undefined;
   try { name = (await read(mine))?.name?.trim() || undefined; } catch { name = undefined; }
   const ask = (m: string) => say(a, threadId, 'agent', m, 'sales', 'question');
-  if (!name || !email) return void await ask(`This looks like a chat about a client. To open their session I need ${!name && !email ? 'their name and an email address' : !name ? 'their name' : 'an email address for them'}${name ? ` (I have the name ${name})` : email ? ` (I have the address ${email})` : ''}. ${!name && !email ? 'What are they?' : 'What is it?'}`);
+  if (!name || !email) return void await ask(`Happy to set them up. I just need ${!name && !email ? 'their name and an email address' : !name ? 'their name' : 'an email address for them'}${name ? ` (I have the name ${name})` : email ? ` (I have the address ${email})` : ''}. ${!name && !email ? 'Could you send those over?' : 'Could you send it over?'}`);
   const same = (await a.dal.find<{ name: string; email: string | null }>('counterparties', { type: 'client' })).find((c) => c.name.toLowerCase() === name.toLowerCase() || c.email?.toLowerCase() === email);
   if (same) return void await say(a, threadId, 'agent', `${same.name} is already a client, so I have not made a second one. Open their session from the client list.`, 'sales');
   try {
@@ -306,56 +332,3 @@ export async function startSession(a: Actor, d: ChatDeps, text: string): Promise
   return id;
 }
 
-// Splits at blank lines, packing paragraphs into parts of about MAX_PART_CHARS (a single huge paragraph is cut at a sentence). At most MAX_PARTS.
-export function splitParts(text: string): string[] {
-  if (text.length <= MAX_PART_CHARS) return [text];
-  const out: string[] = [];
-  for (const para of text.split(/\n\s*\n/).flatMap((p) => p.length <= MAX_PART_CHARS ? [p] : p.match(/[^.!?]+[.!?]*\s*/g) ?? [p])) {
-    if (out.length && (out.at(-1)! + '\n\n' + para).length <= MAX_PART_CHARS) out[out.length - 1] += '\n\n' + para.trim();
-    else out.push(para.trim());
-  }
-  if (out.length > MAX_PARTS) fail(`That message is too long to read in one go (it would need ${out.length} parts; the most is ${MAX_PARTS}). Please send it in two or three messages.`);
-  return out.filter(Boolean);
-}
-
-// A Builder chat builds a workflow one message at a time (founder, 4 Nov 2026, now per chat, 8 Nov 2026): the first message starts a
-// workflow, each later one in the same chat adds to it. Nothing ends it: it is a draft until someone asks for it to be turned on in
-// Business, and then the normal approval applies. A long message (a pasted procedure) is read in parts, each built on what the earlier
-// parts added. A part that fails stops the rest, and the reply says which parts are in and which are not: nothing is reported as built
-// that was not.
-export async function buildInThread(a: Actor, d: Pick<ChatDeps, 'drafter' | 'jev'>, threadId: string, text: string): Promise<void> {
-  const history = (await messages(a, threadId)).slice(0, -1);
-  let parts: string[];
-  try { parts = splitParts(text); } catch (e) { if (e instanceof AccountError) return void await say(a, threadId, 'agent', e.message, 'builder'); throw e; }
-  const added: string[] = []; let started = false, stop = '', stoppedAt = 0;
-  for (const [i, part] of parts.entries()) {
-    const wf = (await thread(a, threadId)).workflow_id;
-    const prior = wf ? (await a.dal.find<{ version: number; definition: Definition }>('workflow_versions', { workflow_id: wf })).sort((x, y) => y.version - x.version)[0]?.definition : undefined;
-    let r;
-    try {
-      const req = { request: part, history, jev: d.jev };
-      r = wf ? await reviseWorkflow(a, d.drafter, wf, req, true) : await buildWorkflow(a, d.drafter, req, true);
-    } catch (e) {
-      if (e instanceof AccountError) throw e;
-      stop = e instanceof CutOffError ? CUT_OFF : 'The Builder could not be reached. Nothing was changed. Try again in a moment.'; stoppedAt = i + 1; break;
-    }
-    if (r.status === 'unclear') stop = r.message;
-    else if (r.status === 'rejected') stop = `I could not add that as asked. ${r.problems.join(' ')}`;
-    else if (r.status !== 'drafted') stop = 'I could not add that. Please say it again in a little more detail.';
-    if (stop) { stoppedAt = i + 1; break; }
-    if (r.status === 'drafted' && !wf) await a.dal.update('chat_threads', { workflow_id: r.workflowId }, { id: threadId });
-    const [now] = await a.dal.find<{ definition: Definition }>('workflow_versions', { id: (r as { versionId: string }).versionId });
-    const known = new Set(prior?.steps.map((s) => s.id));
-    const fresh = now.definition.steps.filter((s) => !known.has(s.id)).map((s) => s.label);
-    if (!prior) started = true;
-    if (fresh.length) added.push(...fresh);
-    else if (prior) { const ch = changeSummary(prior, now.definition).slice(0, 3).join('; '); if (ch) added.push(ch); }
-  }
-  const said = (!added.length && !started ? '' : `${started ? 'Started the workflow. ' : ''}${added.length ? `Added: ${added.join('; ')}.` : ''}`.trim());
-  const next = 'Keep going in this chat, or open Business to read the plan and ask for it to be turned on. It runs once on made-up data first, which does not show it is right for your real work, and nothing is live until it is approved.';
-  if (parts.length === 1) return void await say(a, threadId, 'agent', stop ? stop : `${said || 'Changed: nothing new.'} ${next}`, 'builder');
-  const outcome = stop
-    ? `Your message was long, so I read it in ${parts.length} parts. ${stoppedAt === 1 ? 'Nothing from it is in yet' : stoppedAt === 2 ? 'Part 1 is in' : `Parts 1 to ${stoppedAt - 1} are in`}${said ? `. ${said}` : ''}. Part ${stoppedAt} was not added, and neither were the parts after it. ${stop} Send the rest again, in smaller pieces.`
-    : `Your message was long, so I read it in ${parts.length} parts. ${said || 'Nothing new was added.'} Check the plan in Business: anything in your message that is not there was not added. ${next}`;
-  await say(a, threadId, 'agent', outcome, 'builder');
-}

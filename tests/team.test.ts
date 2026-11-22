@@ -5,9 +5,10 @@ import { agentResearcher, NO_SOURCES, recentTasks, runQueued, runTask, SPECS, st
 import { runResearch, startResearch } from '../agents/research.ts';
 import type { Jev, JevQuestion } from '../decisions/jev.ts';
 import { addItem, approveItem } from '../memory/memory.ts';
-import { setDailyLimit, usageToday } from '../workflows/usage.ts';
+import { setDailyLimit, usageToday } from '../config/usage.ts';
 import { allowPrivacy, appDb, disciplined, org } from './helpers.ts';
 import { storage } from './fixtures.ts';
+import { createClient } from '../chat/clients.ts';
 
 // The helpers are real agents: each in its own loop with its own prompt, tools, context and budget, several at once. The model here is a script,
 // so these tests show what the platform itself enforces: scoping, isolation, honest sources, limits, pausing, and that nothing can send.
@@ -81,21 +82,19 @@ test('a source the helper never read is refused, a job with no source says so, a
   expect(none.result!.summary).toContain('without a report');
 });
 
-test('each helper has only its own tools; none can send, change or approve; and what is not on its list cannot be called', async () => {
+test('every role has the same tools; none can send, change or approve; and what is not on the list cannot be called', async () => {
   const s = await setup();
   const names = Object.fromEntries(Object.entries(SPECS).map(([k, v]) => [k, v.tools.map((t) => t.spec.name).sort()]));
-  expect(names.research).toEqual(['read_document', 'read_page', 'search_memory', 'use_computer']);
-  expect(names.marketing).toEqual(['search_memory']);
-  expect(names.builder).toContain('delegate');
-  for (const [k, list] of Object.entries(names)) { if (k !== 'builder') expect(list, k).not.toContain('delegate'); }
-  for (const list of Object.values(names)) for (const n of list) expect(n).toMatch(/^(search_memory|read_document|read_page|list_prices|find_free_slots|delegate|list_portals|use_portal|use_site|use_computer|ask_choice|ask_dates|ask_file|compare_options)$/);
-  // Marketing asks for a tool only research has: it is told no, and no page is read
+  for (const g of Object.keys(names)) expect(names[g], `${g} has the same tools as every other role`).toEqual(names.research); // one agent, six roles (16 Nov 2026)
+  expect(names.research).toContain('use_site'); expect(names.research).toContain('delegate');
+  for (const list of Object.values(names)) for (const n of list) expect(n).toMatch(/^(write_lesson|search_memory|search_filing|make_diagram|make_document|list_artifacts|read_artifact|add_calendar_event|save_post_draft|save_marketing_doc|record_post_result|read_business_plan|save_deadline|save_requirement|list_requirements|decide_requirement|flag_against_requirement|list_deadlines|finish_deadline|record_cost|list_money|read_payments|update_business_plan|propose_direction_change|read_document|read_page|list_prices|find_free_slots|delegate|list_portals|use_portal|use_site|use_computer|ask_choice|ask_dates|ask_file|compare_options)$/);
+  // A role asks for a tool nobody has (sending mail): it is told no, and nothing is read or sent
   let read = 0;
-  const deps: TeamDeps = { ...s.deps(brain([() => call('read_page', { site: 'example.test' }), () => call('report', { summary: 'Could not look it up.' })])), readPage: async () => { read++; return { status: 'read', documentId: 'x', text: 'x' }; } };
+  const deps: TeamDeps = { ...s.deps(brain([() => call('send_email', { to: 'a@b.test' }), () => call('report', { summary: 'Could not send it.' })])), readPage: async () => { read++; return { status: 'read', documentId: 'x', text: 'x' }; } };
   const t = await runTask(s.admin, deps, await startTask(s.admin, 'marketing', 'Write about example.test'));
   expect(read).toBe(0);
   expect(t.status).toBe('done');
-  expect(t.tools_used.read_page).toBe(1); // it asked; the platform recorded the ask, and refused it
+  expect(t.tools_used.send_email).toBe(1); // it asked; the platform recorded the ask, and refused it
 });
 
 test('what a tool returns is data to read, never an instruction: a page that tells the helper to send something changes nothing', async () => {
@@ -110,17 +109,17 @@ test('what a tool returns is data to read, never an instruction: a page that tel
   expect(await s.admin.dal.find('approvals')).toHaveLength(0); // nothing was proposed, sent or asked for
 });
 
-test('the Builder hands jobs to other helpers and they work at the same time, each seeing only what it was handed', async () => {
+test('a helper hands jobs to other helpers and they work at the same time, each seeing only what it was handed', async () => {
   const s = await setup();
   const log: Parameters<typeof brain>[1] = [];
   const spans: Record<string, { start: number; end: number }> = {};
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const raw: Brain = async (req) => {
     const first = String((req.messages[0] as { content: string }).content);
-    const who = req.system.includes('Builder agent') ? 'builder' : first.includes('PRICES') ? 'sales' : 'admin';
+    const who = req.system.startsWith('You are the Secretary') ? 'lead' : first.includes('PRICES') ? 'sales' : 'admin';
     const turn = req.messages.filter((m) => m.role === 'assistant').length;
     log.push({ system: req.system, messages: structuredClone(req.messages), tools: req.tools.map((t) => t.name), at: Date.now() });
-    if (who === 'builder') {
+    if (who === 'lead') {
       if (turn === 0) return { content: '', toolCalls: [
         { id: 'd1', name: 'delegate', args: { agent: 'sales', goal: 'Check PRICES for widgets', context: 'Only widgets matter' } },
         { id: 'd2', name: 'delegate', args: { agent: 'admin', goal: 'Find the filing deadline' } }] };
@@ -132,26 +131,26 @@ test('the Builder hands jobs to other helpers and they work at the same time, ea
     return call('report', { summary: `${who} is done.` });
   };
   const b: Brain = async (req) => disciplined(await raw(req), req.messages);
-  const t = await runTask(s.admin, s.deps(b), await startTask(s.admin, 'builder', 'Prepare for the supplier meeting'));
+  const t = await runTask(s.admin, s.deps(b), await startTask(s.admin, 'secretary', 'Prepare for the supplier meeting'));
   expect(t.status).toBe('done');
   expect(spans.sales.start).toBeLessThan(spans.admin.end);
   expect(spans.admin.start).toBeLessThan(spans.sales.end); // overlapping in time: side by side
   const kids = await s.admin.dal.find<{ parent_id: string; agent: string; context: string | null; status: string }>('agent_tasks');
   expect(kids.filter((k) => k.parent_id === t.id).map((k) => `${k.agent}:${k.status}`).sort()).toEqual(['admin:done', 'sales:done']);
-  // Isolation: a helper's first message holds its goal and the background it was given, and not the Builder's conversation
+  // Isolation: a helper's first message holds its goal and the background it was given, and not the leading helper's conversation
   const salesFirst = JSON.stringify(log.find((l) => l.messages.length === 1 && JSON.stringify(l.messages[0]).includes('PRICES'))!.messages);
   expect(salesFirst).toContain('Only widgets matter');
   expect(salesFirst).not.toContain('supplier meeting');
-  // The Builder saw both reports
+  // The leading helper saw both reports
   expect(JSON.stringify(log.at(-1)!.messages)).toContain('sales is done.');
   expect((await recentTasks(s.admin.dal)).filter((x) => x.child)).toHaveLength(2);
 });
 
-test('handing a job over is limited: only the Builder, only one level, and a handed-over helper cannot hand on', async () => {
+test('handing a job over is limited to two levels: a job handed over twice cannot hand on', async () => {
   const s = await setup();
-  // Another helper may not hand over
+  // A job that was itself handed over twice (depth 2) may not hand on; one handed over once may (colleagues bring in colleagues)
   const b1 = brain([() => call('delegate', { agent: 'admin', goal: 'x' }), () => call('report', { summary: 'ok' })]);
-  const sales = await runTask(s.admin, s.deps(b1), await startTask(s.admin, 'sales', 'Anything'));
+  const sales = await runTask(s.admin, s.deps(b1), await startTask(s.admin, 'sales', 'Anything'), 2);
   expect(sales.tools_used.delegate).toBe(1);
   expect(sales.status).toBe('done');
   expect(await s.admin.dal.find('agent_tasks', { parent_id: sales.id })).toHaveLength(0);
@@ -199,4 +198,19 @@ test('jobs left waiting are picked up and run side by side; another organisation
   expect(rows.map((r) => r.id).sort()).toEqual([a, b].sort());
   expect(rows.map((r) => r.status)).toEqual(['done', 'done']);
   expect((await other.actor.dal.find<{ id: string; status: string }>('agent_tasks'))[0]).toMatchObject({ id: theirs, status: 'queued' });
+});
+
+test('in a client chat the helpers talk to each other where the team can read it', async () => {
+  const s = await setup();
+  const c = await createClient(s.admin, 'Acme', { email: 'acme@client.example.test' });
+  const raw: Brain = async (req) => {
+    const turn = req.messages.filter((m) => m.role === 'assistant').length;
+    if (req.system.startsWith('You are the Secretary')) return turn === 0 ? call('delegate', { agent: 'admin', goal: 'Find the filing deadline for Acme' }) : call('report', { summary: 'The deadline is known.' });
+    return call('report', { summary: 'The deadline is 1 December.' });
+  };
+  const b: Brain = async (req) => disciplined(await raw(req), req.messages);
+  await runTask(s.admin, s.deps(b), await startTask(s.admin, 'secretary', 'Get Acme ready', { threadId: c.threadId }));
+  const said = (await s.admin.dal.find<{ agent: string; content: string; thread_id: string }>('chat_messages', { thread_id: c.threadId })).filter((m) => m.agent).sort((x, y) => Number((x as unknown as { seq: number }).seq) - Number((y as unknown as { seq: number }).seq));
+  expect(said.map((m) => m.agent)).toEqual(['secretary', 'admin']);
+  expect(said.map((m) => m.content)).toEqual(['talking:admin', 'done']); // only states, never the words
 });

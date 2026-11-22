@@ -40,6 +40,19 @@ export async function askForm(dal: TenantDal, o: { spec: FormSpec; runId?: strin
   });
 }
 
+/** The helper asked a person to drive the browser for this screen and the question is still open (so the person's own hands-off, afterwards, can end it). */
+export async function takeoverAsked(dal: TenantDal, runId: string): Promise<string | null> {
+  const r = (await dal.find<FormRequest>('form_requests', { status: 'open' })).find((x) => waiting.has(key(dal.tenantId, x.id)) && x.spec.takeover?.runId === runId);
+  return r?.id ?? null;
+}
+/** The person did what was asked on the screen and stopped touching it: the card is closed for them, the same as pressing "Hand back" (audited as automatic). */
+export async function settleTakeover(dal: TenantDal, id: string): Promise<void> {
+  const resolve = waiting.get(key(dal.tenantId, id));
+  if (!resolve || !(await dal.update('form_requests', { status: 'answered', answered_at: new Date().toISOString() }, { id, status: 'open' }))) return;
+  await appendAudit(dal, { actor: 'system:forms', action: 'form.auto_handed_back', entity: `form:${id}` });
+  resolve({ values: {}, remember: false, id });
+}
+
 /** The forms still waiting for an answer in one chat. */
 export async function openForms(a: Actor, threadId: string): Promise<FormRequest[]> {
   return (await a.dal.find<FormRequest>('form_requests', { status: 'open' })).filter((r) => waiting.has(key(a.dal.tenantId, r.id)) && r.thread_id === threadId)

@@ -4,6 +4,7 @@ import { decide, type Jev } from '../decisions/jev.ts';
 import type { Extraction } from '../extraction/extract.ts';
 import { listItems } from '../memory/memory.ts';
 import { emit, gate, NONE } from './core.ts';
+import { hiddenByPrivacy } from '../memory/privacy.ts';
 
 // Admin (spec 6): document checks, filing proposals, internal reminders, deadline tracking.
 // Nothing here goes outside the organisation. Reminders are internal and need no approval.
@@ -46,7 +47,7 @@ export async function proposeFiling(a: Actor, jev: Jev, documentId: string, fold
   const out = await emit(a, 'admin', {
     kind: 'filing_proposal', v: NONE, content: { document_id: documentId, folder, reason: d.ok ? null : d.reason },
     card: {
-      step: 'file_document', stepType: 'update_record',
+      step: 'file_document',
       change: folder ? `File ${name} in "${folder}".` : `Where should ${name} be filed? ${d.ok ? '' : d.reason}`,
       before: null, after: folder,
       source: { type: 'document', ref: `source_document:${documentId}`, link: `/sources/${documentId}` },
@@ -76,7 +77,7 @@ export async function trackDeadlines(a: Actor, withinDays: number, now = new Dat
   const made: string[] = [];
   for (const i of await listItems(a, { type: 'fact', status: 'current' })) {
     const due = i.valid_to ? new Date(i.valid_to).toISOString().slice(0, 10) : null;
-    if (!due || due > limit || i.restricted) continue;
+    if (!due || due > limit || hiddenByPrivacy(i)) continue;
     const r = await addReminder(a, {
       text: `${i.field} of ${i.entity_key} ${due < today ? 'ended' : 'ends'} on ${due}.`, due, sourceRef: `memory_item:${i.id}`,
     }, `deadline:${i.id}`);

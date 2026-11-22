@@ -2,13 +2,12 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
-import { DIGEST_HOUR_UTC, LINK_EXPIRY_HOURS } from '../config/asks.ts';
+import { DEADLINES_IN_EMAIL, DIGEST_HOUR_UTC, LINK_EXPIRY_HOURS } from '../config/asks.ts';
+import { deadlinesFor } from '../agents/secretary.ts';
 import { checkHost } from '../integrations/net.ts';
 import { approve, canDecide, type ApprovalRow } from '../approvals/approvals.ts';
 import { approveAllGeneral } from '../memory/memory.ts';
 import { listTenantIds, TenantDal, type Queryable } from '../tenancy/dal.ts';
-import { answerCandidate, taskInbox } from '../workflows/tasks.ts';
-import { workInbox } from '../workflows/shadow.ts';
 import { bulkSafe, handledSince } from './inbox.ts';
 import { memoryInbox } from './tabs.ts';
 
@@ -34,8 +33,8 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 // --- One-tap links ------------------------------------------------------------------------------------------------------------------
 
-export type LinkAction = 'approve_routine' | 'approve_safe' | 'task_candidate';
-const WORDS: Record<LinkAction, string> = { approve_routine: 'Approve the routine items waiting for you', approve_safe: 'Approve the routine changes waiting for you', task_candidate: 'Confirm that this is the work for your task' };
+export type LinkAction = 'approve_routine' | 'approve_safe';
+const WORDS: Record<LinkAction, string> = { approve_routine: 'Approve the routine items waiting for you', approve_safe: 'Approve the routine changes waiting for you' };
 
 async function makeLink(dal: TenantDal, profileId: string, action: LinkAction, base: string, target: string | null, now: Date): Promise<string> {
   const secret = randomBytes(24).toString('hex');
@@ -64,8 +63,7 @@ export async function useLink(db: Queryable, token: string, now = new Date()): P
   const { dal, link, actor, what } = await openLink(db, token, now);
   if (!(await dal.update('digest_links', { used_at: now.toISOString() }, { id: link.id, used_at: null as never }))) throw new AccountError('This link is not valid, has been used, or has expired.');
   if (link.action === 'approve_routine') await approveAllGeneral(actor);
-  else if (link.action === 'approve_safe') await approveSafe(actor);
-  else await answerCandidate(actor, link.target_id ?? '', true);
+  else await approveSafe(actor);
   await appendAudit(dal, { actor: link.profile_id, action: 'digest.link_used', entity: `digest_link:${link.id}`, after: { action: link.action } });
   return what;
 }
@@ -99,18 +97,17 @@ export interface Line { text: string; url: string; tap: boolean }
 export async function digestFor(a: Actor, base: string, now = new Date()): Promise<Line[]> {
   const lines: Line[] = [];
   const inbox = `${base}/inbox`;
-  for (const k of await taskInbox(a, now)) {
-    if (k.candidate) lines.push({ text: `Is this the work for "${k.label}"?`, url: await makeLink(a.dal, a.profileId, 'task_candidate', base, k.id, now), tap: a.role === 'employee' });
-    else lines.push({ text: `${k.mode === 'manual' ? 'Do' : 'Finish'}: ${k.label}${k.overdue ? ' (overdue)' : ''}`, url: inbox, tap: false });
-  }
+  // Deadlines first, for admins (accounting helper): a missed one, then the ones coming up. The title and the date only, never an amount or a name.
+  const dls = await deadlinesFor(a, now);
+  for (const d of dls.slice(0, DEADLINES_IN_EMAIL)) lines.push({ text: d.late ? `MISSED: ${d.title}, was due ${d.due}` : `Due ${d.n === 0 ? 'today' : `in ${d.n} day${d.n === 1 ? '' : 's'}`} (${d.due}): ${d.title}`, url: `${base}/settings/money`, tap: false });
+  if (dls.length > DEADLINES_IN_EMAIL) lines.push({ text: `${dls.length - DEADLINES_IN_EMAIL} more deadline${dls.length - DEADLINES_IN_EMAIL === 1 ? '' : 's'}`, url: `${base}/settings/money`, tap: false });
   const safe = await safeApprovals(a);
   if (safe.length) lines.push({ text: `${safe.length} routine change${safe.length === 1 ? '' : 's'} to approve`, url: a.role === 'employee' ? await makeLink(a.dal, a.profileId, 'approve_safe', base, null, now) : inbox, tap: a.role === 'employee' });
   const memory = await memoryInbox(a);
   const routine = memory.filter((m) => m.routine);
   if (routine.length) lines.push({ text: `${routine.length} routine item${routine.length === 1 ? '' : 's'} to approve`, url: a.role === 'employee' ? await makeLink(a.dal, a.profileId, 'approve_routine', base, null, now) : inbox, tap: a.role === 'employee' });
   for (const m of memory.filter((x) => !x.routine)) lines.push({ text: m.change, url: inbox, tap: false }); // money, commitments, identity and the rest: sign in
-  for (const w of await workInbox(a)) lines.push({ text: w.change, url: inbox, tap: false });
-  return lines.slice(0, 12);
+  return lines.slice(0, 12 + Math.min(dls.length, DEADLINES_IN_EMAIL + 1));
 }
 
 const GREETING = 'Here is what is waiting for you. It is all in your Inbox too.';

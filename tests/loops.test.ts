@@ -209,7 +209,7 @@ test('the Inbox shows the alert with who raised it and why; Done, Remind me and 
   const l = stand({ title: 'A visible check', goal: 'Show up.', reads: ['counterparties'], found: () => [finding(src, 'one'), finding(src, 'two'), finding(src, 'three')] });
   const off = registerLoop(l);
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   try {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const jar: Record<string, string> = {};
@@ -232,13 +232,56 @@ test('the Inbox shows the alert with who raised it and why; Done, Remind me and 
     expect((await go(`/inbox/alert/${z.id}/dismiss`, {})).res.status).toBe(303);
     expect((await go('/inbox')).text).not.toContain('Something to look at');
     expect((await go(`/inbox/alert/${z.id}/dismiss`, {})).res.status).toBe(400); // already closed: a plain message, not a crash
-    const biz = (await go('/helpers')).text; // the helpers' own checks are on the Helpers tab
-    expect(biz).toContain('What it does on its own');
-    expect(biz).toContain('A visible check');
-    expect(biz).toContain('Reads: clients and suppliers.');
-    expect(biz).toContain('1 marked not useful');
-    expect(biz).toContain('No check can send anything, approve anything, change a record');
-    expect((await go(`/helpers/loops/${l.id}/off`, {})).res.status).toBe(303);
+    const { setLoopOn } = await import('../agents/loops.ts'); // there is no Helpers page any more: a check is switched off in code or by an admin tool
+    await setLoopOn(o.actor, l.id, false);
     expect((await loopStates(o.actor)).find((q) => q.id === l.id)!.on).toBe(false);
   } finally { off(); server.close(); }
+});
+
+test('a repeat is not a new alert: a done alert that is due again is reopened and brought to the top, an open one is left alone, and a woken snooze rises too', async () => {
+  const db = await appDb(); const { actor: a } = await org(db);
+  const src = await client(a);
+  const l = stand({ repeatAfterDays: 7, everyMinutes: 1, found: () => [finding(src, 'a'), finding(src, 'b')] });
+  await withLoops([l], async () => {
+    await runLoops(a.dal, null, T0);
+    const first = await alertsFor(a, T0);
+    const A = first.find((x) => x.key === 'a')!, B = first.find((x) => x.key === 'b')!;
+    // the same finding on every later pass while it is open changes nothing: no new alert, no reshuffle
+    expect(await runLoops(a.dal, null, plus(10))).toBe(0);
+    expect((await a.dal.find<AlertRow>('loop_alerts')).filter((x) => x.loop === l.id)).toHaveLength(2);
+    expect((await alertsFor(a, plus(11))).map((x) => x.id).sort()).toEqual([A.id, B.id].sort());
+
+    // done, and later due again: the ORIGINAL comes back, with the newest time, and no second row is made
+    await resolveAlert(a, A.id, 'done', plus(20));
+    expect((await alertsFor(a, plus(30))).map((x) => x.key)).toEqual(['b']);
+    const again = new Date(Math.max(T0.getTime(), Date.now()) + 8 * 86_400_000); // after the real clock, which stamps raised_at
+    expect(await runLoops(a.dal, null, again)).toBe(1);
+    const all = (await a.dal.find<AlertRow>('loop_alerts')).filter((x) => x.loop === l.id);
+    expect(all).toHaveLength(2); // still two rows
+    const back = all.find((x) => x.id === A.id)!;
+    expect(back).toMatchObject({ status: 'open', resolved_at: null, times: 2 });
+    expect((await alertsFor(a, again)).map((x) => x.key)).toEqual(['a', 'b']); // the one that came up again is first
+    expect((await a.dal.find<{ after: { again?: boolean } }>('audit_log', { action: 'loop.raised' })).filter((e) => e.after?.again)).toHaveLength(1);
+
+    // a snooze that ends puts the alert back at the top too
+    await resolveAlert(a, B.id, 'snooze', again);
+    const woke = new Date(again.getTime() + (SNOOZE_DAYS + 0.5) * 86_400_000);
+    expect((await alertsFor(a, woke)).map((x) => x.key)).toEqual(['b', 'a']);
+  });
+});
+
+test('an event-triggered alert that comes again while open is brought to the top with fresh words, not made twice', async () => {
+  const { raiseAlert } = await import('../agents/loops.ts');
+  const db = await appDb(); const { actor: a } = await org(db);
+  const s1 = await client(a, 'One'), s2 = await client(a, 'Two');
+  const who = { id: 'mail_event', agent: 'admin' as const };
+  const id1 = await raiseAlert(a.dal, who, { ...finding(s1, 'x'), summary: 'One wrote' });
+  const id2 = await raiseAlert(a.dal, who, { ...finding(s2, 'y'), summary: 'Two wrote' });
+  expect(id1 && id2).toBeTruthy();
+  expect((await alertsFor(a)).map((x) => x.key)).toEqual(['y', 'x']); // newest first
+  expect(await raiseAlert(a.dal, who, { ...finding(s1, 'x'), summary: 'One wrote again' })).toBeNull(); // nothing new is made
+  const rows = await alertsFor(a);
+  expect(rows).toHaveLength(2);
+  expect(rows.map((x) => x.key)).toEqual(['x', 'y']); // the original rose to the top
+  expect(rows[0]).toMatchObject({ id: id1, summary: 'One wrote again', times: 2 });
 });

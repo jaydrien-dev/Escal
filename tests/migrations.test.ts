@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import { ingest } from '../ingestion/ingest.ts';
 import { addItem, archiveDocument, uploadDocument } from '../memory/memory.ts';
 import { migrate } from '../tenancy/migrations.ts';
+import { randomUUID } from 'node:crypto';
 import { fixture, storage } from './fixtures.ts';
 import { allowPrivacy, appDb, asApp, asOwner, org } from './helpers.ts';
 
@@ -37,4 +38,11 @@ test('migrations are safe to run again, and bring an older database up to date',
   await expect(db.query('DELETE FROM source_documents')).rejects.toThrow();
   const old = await db.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'workflows' AND column_name = 'is_main'");
   expect(old.rows).toEqual([]); // the single main workflow is gone from an older database too
+});
+
+test('a restart re-runs every old migration, so rows of a newer kind (chat state and summary rows) must not break an old CHECK', async () => {
+  const db = await appDb(), { actor: a } = await org(db);
+  for (const label of ['state', 'summary']) await a.dal.insert('chat_messages', { id: randomUUID(), role: 'agent', author: null, content: label === 'state' ? 'thinking' : 'x', label, agent: 'admin', thread_id: randomUUID() });
+  await asOwner(db);
+  await migrate(db); // a start with such rows already in the database
 });

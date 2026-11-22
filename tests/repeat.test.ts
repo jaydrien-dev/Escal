@@ -97,10 +97,10 @@ test('a regular client who is due by their own pattern gets the preview prepared
   } finally { offs.forEach((o) => o()); }
 });
 
-test('on the client page: the repeat chips set a rule and the page says when the next preview is; stopping works; and "look for things to chase" tells the truth when there is nothing', async () => {
+test('on the client page: the repeat chips set a rule and the page says when the next preview is; stopping works;', async () => {
   const s = await setup();
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(s.db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(s.db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   try {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const jar: Record<string, string> = {};
@@ -112,10 +112,6 @@ test('on the client page: the repeat chips set a rule and the page says when the
     await go('/login', { email: 'a@x.test', password: PW, code: totpNow(s.o.secret) });
     const c = await createClient(s.a, 'Acme', { email: 'a@client.example.test' });
     await orderAt(s, c.clientId, 3);
-    const none = await go('/helpers/chase', {});
-    expect(none.res.status).toBe(303);
-    expect(none.res.headers.get('location')).toBe('/helpers?ok=chase.none');
-    expect((await go('/helpers?ok=chase.none')).text).toContain('Nothing needs chasing right now.');
     const before = (await go(`/chat/t/${c.threadId}/client`)).text;
     expect(before).toContain('Do this again');
     expect(before).toContain('Every month');

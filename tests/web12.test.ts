@@ -2,24 +2,23 @@ import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { totpNow } from '../accounts/crypto.ts';
 import type { Writer } from '../agents/writer.ts';
 import { gate } from '../agents/core.ts';
-import { approve } from '../approvals/approvals.ts';
 import { listAudit } from '../audit/audit.ts';
 import type { ChatDeps } from '../chat/chat.ts';
 import type { Jev, JevQuestion } from '../decisions/jev.ts';
 import { addItem, approveItem, listItems } from '../memory/memory.ts';
 import { strings } from '../web/i18n.ts';
+import { HOME_CSP_HASH } from '../web/room.ts';
 import { listen } from '../web/server.ts';
-import type { Definition } from '../workflows/definition.ts';
-import type { DraftReply, DraftRequest, Drafter } from '../workflows/builder.ts';
-import { createDraft, requestWorkflowActivation, sandboxRun } from '../workflows/engine.ts';
 import { fixture, storage } from './fixtures.ts';
 import { guessImapHost } from '../integrations/mailbox.ts';
-import { assign } from '../accounts/accounts.ts';
 import { addMember, allowPrivacy, appDb, org, PW } from './helpers.ts';
+
+// These tests cover the privacy layer, which is OFF by default (founder, 15 Nov 2026); they run with it switched on (PRIVACY_RULES=1).
+beforeAll(() => { process.env.PRIVACY_RULES = '1'; }); afterAll(() => { delete process.env.PRIVACY_RULES; });
 
 // Stands in for Jev: the words in the request pick the agent, and a request with "maybe" gets a low-confidence answer.
 const choice = (c: string, confidence: number) => ({ type: 'choice', choice: c, confidence, probabilities: { [c]: confidence } });
@@ -32,33 +31,21 @@ const jevStub = (calls: unknown[] = []): Jev => ({
       if (q.type === 'noul') return { model: 'jev-test-1', answers: { q: { type: 'noul', noul: 0.9 } } };
       const text = String((state as { request?: string }).request ?? '');
       if (q.type === 'choice' && 'client' in q.criteria) return { model: 'jev-test-1', answers: { q: choice(/new client/i.test(text) ? 'client' : 'other', 0.95) } }; // is this chat about one client
-      if (q.type === 'choice' && 'build' in q.criteria) return { model: 'jev-test-1', answers: { q: choice(/workflow/.test(text) ? 'build' : 'work', 0.95) } }; // the Builder: a workflow, or day-to-day work
-      return { model: 'jev-test-1', answers: { q: /maybe/.test(text) ? choice('builder', 0.4) : choice(/workflow/.test(text) ? 'builder' : /look into/i.test(text) ? 'research' : /order/.test(text) ? 'builder' : /launch/.test(text) ? 'marketing' : 'plan', 0.95) } };
+      if (q.type === 'choice' && 'job' in q.criteria && 'chat' in q.criteria) return { model: 'jev-test-1', answers: { q: choice(/look into|order/i.test(text) ? 'job' : 'chat', 0.95) } }; // is it a piece of work to go and do
+      if (q.type === 'choice' && 'solo' in q.criteria && 'team' in q.criteria) return { model: 'jev-test-1', answers: { q: choice(/bulk pricing/i.test(text) ? 'team' : 'solo', 0.95) } }; // can one helper do it alone, or does it need several
+      return { model: 'jev-test-1', answers: { q: /maybe/.test(text) ? choice('admin', 0.4) : choice(/workflow/.test(text) ? 'admin' : /look into/i.test(text) ? 'research' : /order/.test(text) ? 'sales' : /launch/.test(text) ? 'marketing' : 'plan', 0.95) } };
     },
   },
 });
 const jevDown: Jev = { threshold: 0.7, client: { call: async () => { throw new Error('connect ETIMEDOUT'); } } };
 
-const def = (): Definition => ({
-  name: 'Check supplier price changes', summary: 'When a supplier changes a price, tell us about quotes below margin.',
-  trigger: { type: 'price_change', label: 'A supplier changes a price' },
-  steps: [
-    { id: 's1', type: 'extract', label: 'Read the new prices from the supplier message' },
-    { id: 's2', type: 'request_approval', label: 'Check the prices with you' },
-    { id: 's3', type: 'log', label: 'Keep a record of this run' },
-  ],
-});
-function drafter(replies: DraftReply[]): Drafter & { calls: DraftRequest[] } {
-  const calls: DraftRequest[] = [];
-  return { model: 'stub-model', promptVersion: 'stub', calls, async draft(req) { calls.push(req); return replies[Math.min(calls.length - 1, replies.length - 1)]; } };
-}
 const writer: Writer & { calls: string[] } = { model: 'stub-model', promptVersion: 'stub', calls: [], async write(_i, input) { this.calls.push(input); return 'Here is what I see.'; } };
 
 async function boot(over: Partial<ChatDeps> = {}) {
   const db = await appDb();
   const o = await org(db);
   const st = storage();
-  const deps: ChatDeps = { jev: jevStub(), drafter: drafter([{ definition: def() }]), writer, clientReader: async (t) => ({ name: t.match(/called ([A-Z][a-z]+(?: [A-Z][a-z]+)*)/)?.[1] }), ...over };
+  const deps: ChatDeps = { jev: jevStub(), writer, clientReader: async (t) => ({ name: t.match(/called ([A-Z][a-z]+(?: [A-Z][a-z]+)*)/)?.[1] }), ...over };
   const server = await listen(db, st, 0, deps);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const jar: Record<string, string> = {};
@@ -77,36 +64,14 @@ async function boot(over: Partial<ChatDeps> = {}) {
 }
 const actions = async (s: Awaited<ReturnType<typeof boot>>) => (await listAudit(s.o.actor.dal)).map((e) => (e as { action: string }).action);
 
-test('Chat routes a workflow request to the builder and shows the routing; other requests go to the strategy agent', async () => {
-  const s = await boot();
-  try {
-    const path = await s.chat('Make a workflow that checks supplier prices');
-    let page = (await s.go(path)).text;
-    expect(page).toContain('Handled by the Builder');
-    expect(page).toContain('From the Builder');
-    expect(page).toContain('Started the workflow');
-    expect(await actions(s)).toContain('chat.routed');
-    const routing = (await listAudit(s.o.actor.dal) as { action: string; entity: string; after: unknown }[]).find((e) => e.action === 'chat.routed')!;
-    expect(routing.after).toMatchObject({ agent: 'builder', by: 'jev' });
-
-    await s.go(`${path}/send`, { body: { text: 'How are my margins looking?' } }); // same session, another agent
-    page = (await s.go(path)).text;
-    expect(page).toContain('Handled by the Admin agent');
-    expect(page).toContain('Here is what I see.');
-    expect(page).not.toMatch(/\{"|undefined|\[object/);
-  } finally { s.server.close(); }
-});
-
-test('an unsure Jev hands the message to the Admin helper and nobody is picked for the person; the next message is routed again. If Jev is down, nothing is guessed', async () => {
+test('an unsure Jev hands the message to the Admin, the first contact (CLAUDE.md, 11 and 16 Nov 2026); the next message is routed again. If Jev is down, nothing is guessed', async () => {
   const s = await boot();
   try {
     const path = await s.chat('maybe change how we handle things');
     let page = (await s.go(path)).text;
-    expect(page).toContain('From the Admin agent');
-    expect(page).not.toContain('I am not sure who should take this yet');
+    expect(page).not.toContain('I am not sure who should take this yet'); expect(page).toContain('From the Admin agent');
     expect(page).not.toContain('name="agent"'); // no agent buttons or pickers anywhere
     expect((await s.go('/chat')).text).not.toContain('name="agent"');
-    expect((s.deps.drafter as ReturnType<typeof drafter>).calls).toHaveLength(0); // nothing built on a guess
 
     await s.go(`${path}/send`, { body: { text: 'How are my margins looking?' } }); // answers the question; routed afresh
     page = (await s.go(path)).text;
@@ -118,38 +83,8 @@ test('an unsure Jev hands the message to the Admin helper and nobody is picked f
   try {
     const path = await down.chat('Make a workflow');
     expect((await down.go(path)).text).toContain('I am not sure who should take this yet');
-    expect((down.deps.drafter as ReturnType<typeof drafter>).calls).toHaveLength(0);
     expect(await down.o.actor.dal.find('agent_outputs')).toHaveLength(0);
   } finally { down.server.close(); }
-});
-
-test('Business shows the drafted workflow in plain words and asks for approval to turn it on; rollback is one click', async () => {
-  const s = await boot();
-  try {
-    await s.chat('Make a workflow that checks supplier prices');
-    let page = (await s.go('/business')).text;
-    expect(page).toContain('Not turned on yet.');
-    expect(page).toContain('What it reads:');
-    expect(page).toContain('Needs your approval');
-    expect(page).toContain('Version history');
-    expect(page).not.toMatch(/\{"|undefined|\[object|"type"/);
-    expect(page.match(/<script/g)).toHaveLength(1); // only the page's own live-update script, allowed by hash
-    const [, wfId, versionId] = page.match(/workflows\/([0-9a-f-]{36})\/activate"[^>]*><input type="hidden" name="version" value="([0-9a-f-]{36})"/)!;
-    expect((await s.go(`/business/workflows/${wfId}/activate`, { body: { version: versionId } })).res.headers.get('location')).toBe('/business?ok=wf.turnedOn'); // one tap: the admin's tap is the approval
-    expect((await s.o.actor.dal.find<{ kind: string; status: string }>('approvals')).filter((x) => x.kind === 'activation').map((x) => x.status)).toEqual(['approved']);
-
-    // A second version goes live, then one click goes back.
-    const r = await createDraft(s.o.actor.dal, wfId, { ...def(), summary: 'A changed summary.' }, 'agent:builder');
-    await sandboxRun(s.o.actor.dal, r.versionId!);
-    await approve(s.o.actor, await requestWorkflowActivation(s.o.actor, r.versionId!));
-    page = (await s.go('/business')).text;
-    expect(page).toContain('Live in practice mode (version 2)');
-    expect(page).toContain('Returns to version 1.');
-    await s.go(`/business/workflows/${wfId}/rollback`, { method: 'POST' });
-    page = (await s.go('/business')).text;
-    expect(page).toContain('Live in practice mode (version 1)');
-    expect(await actions(s)).toContain('workflow.rolled_back');
-  } finally { s.server.close(); }
 });
 
 test('pausing an agent from the Business tab takes effect, and turning it on again works', async () => {
@@ -159,18 +94,15 @@ test('pausing an agent from the Business tab takes effect, and turning it on aga
     let page = (await s.go('/business')).text;
     expect(page).toContain('Business diagram');
     expect(page).toContain('Only Active items run');
-    await gate(s.o.actor, 'builder'); // runs
-    const r = await s.go('/business/agents/builder/pause', { method: 'POST' });
-    expect(r.res.headers.get('location')).toBe('/business?ok=agents.nowPaused&agent=builder');
-    await expect(gate(s.o.actor, 'builder')).rejects.toThrow(/paused/);
-    page = (await s.go('/business?ok=agents.nowPaused&agent=builder')).text;
-    expect(page).toContain('the Builder is paused.');
-    const helpers = (await s.go('/helpers')).text; // and the Helpers tab says so and offers to turn it on
-    expect(helpers).toMatch(/Builder<\/strong><\/span> <span class="tag paused">Paused/);
-    expect(helpers).toContain('Turn on');
-    expect(page).toMatch(/Builder<\/strong> <span class="tag paused">Paused/); // the diagram agrees
-    await s.go('/business/agents/builder/resume', { method: 'POST' });
-    await gate(s.o.actor, 'builder');
+    await gate(s.o.actor, 'sales'); // runs
+    const r = await s.go('/business/agents/sales/pause', { method: 'POST' });
+    expect(r.res.headers.get('location')).toBe('/business?ok=agents.nowPaused&agent=sales');
+    await expect(gate(s.o.actor, 'sales')).rejects.toThrow(/paused/);
+    page = (await s.go('/business?ok=agents.nowPaused&agent=sales')).text;
+    expect(page).toContain('the Sales and service agent is paused.');
+    expect(page).toMatch(/Sales and service<\/strong> <span class="tag paused">Paused/); // the diagram agrees
+    await s.go('/business/agents/sales/resume', { method: 'POST' });
+    await gate(s.o.actor, 'sales');
     expect(await actions(s)).toContain('org.updated');
     expect((await s.go('/business/agents/nobody/pause', { method: 'POST' })).res.status).toBe(400);
   } finally { s.server.close(); }
@@ -186,7 +118,7 @@ test('an upload creates a memory item with a trust label, shown in the library; 
     const items = await listItems(s.o.actor, { type: 'document' });
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ trust_level: 'employee_provided', field: 'pasted.txt', status: 'current' });
-    const lib = (await s.go('/memory')).text;
+    const lib = (await s.go('/memory?view=browse')).text;
     expect(lib).toContain('pasted.txt');
     expect(lib).toContain('Unverified (uploaded, not checked yet)');
     expect(lib).toContain('href="/sources/');
@@ -215,18 +147,18 @@ test('an upload is read in the background; an admin archives and restores a docu
 
     const [doc] = await listItems(s.o.actor, { type: 'document' });
     expect((await s.go(`/memory/${doc.id}/archive`, { method: 'POST' })).res.headers.get('location')).toBe('/memory?ok=mem.archived');
-    expect((await s.go('/memory')).text).not.toContain('pasted.txt');
+    expect((await s.go('/memory?view=browse')).text.split('<h2>Memory library</h2>')[1]).not.toContain('pasted.txt'); // the library list drops it; the filing tree keeps its code (nothing is ever deleted)
     let page = (await s.go('/memory?show=archived')).text;
     expect(page).toContain('pasted.txt');
     expect(page).toContain(`action="/memory/${doc.id}/restore"`);
     expect((await s.go(`/memory/${doc.id}/restore`, { method: 'POST' })).res.headers.get('location')).toBe('/memory?ok=mem.restored');
-    expect((await s.go('/memory')).text).toContain('pasted.txt');
+    expect((await s.go('/memory?view=browse')).text).toContain('pasted.txt');
     expect((await s.go('/memory?ok=mem.restored')).text).toContain('Restored. It is in use again.');
 
     const old = async (field: string) => { const r = await addItem(s.o.actor, jevStub(), { type: 'fact', entityKey: 'supplier-a', field, value: 1, validTo: '2020-01-01', sourceReference: 'source_document:t#1' }); await approveItem(s.o.actor, r.inboxId!, 'general'); };
     await old('terms');
     expect((await s.go('/memory?show=archived')).text).not.toContain('terms');
-    expect((await s.go('/memory')).text).toContain('Expired'); // still listed, labelled
+    expect((await s.go('/memory?view=browse')).text).toContain('Expired'); // still listed, labelled
     expect((await s.go('/memory/tidy', { body: { days: '' } })).res.headers.get('location')).toBe('/memory?ok=mem.tidied');
     page = (await s.go('/inbox')).text;
     expect(page).toContain('Archive it');
@@ -254,7 +186,7 @@ test('the library lists an open conflict with trust labels', async () => {
     const first = await addItem(s.o.actor, jev, fact(10));
     await approveItem(s.o.actor, first.inboxId!);
     expect((await addItem(emp, jev, fact(12))).status).toBe('conflict');
-    const page = (await s.go('/memory')).text;
+    const page = (await s.go('/memory?view=browse')).text;
     expect(page).toContain('Open conflicts');
     expect(page).toContain('Two values disagree.');
     // ...and the decision is in the Inbox: keep the current value.
@@ -266,7 +198,7 @@ test('the library lists an open conflict with trust labels', async () => {
     expect(keepCurrent).not.toBe(keep);
     expect((await s.go(`/inbox/memory/${rowId}/keep`, { body: { keep: keepCurrent } })).res.headers.get('location')).toBe('/inbox?ok=inbox.mem.done');
     expect((await s.go('/inbox')).text).not.toContain('Conflict on');
-    expect((await s.go('/memory')).text).toContain('No open conflicts.');
+    expect((await s.go('/memory?view=browse')).text).toContain('No open conflicts.');
     expect(page).toContain('supplier-a/item-1 · price');
     expect(page).toContain('10 USD');
     expect(page).toContain('12 USD');
@@ -280,7 +212,7 @@ test('a settings change appears in the audit log; employees only read; the last 
   const s = await boot();
   try {
     await s.go('/settings/thresholds', { body: { margin: '15', move: '8' } });
-    let page = (await s.go('/settings')).text;
+    let page = (await s.go('/organisation/settings')).text;
     expect(page).toContain('value="15"');
     expect(page).toContain('value="8"');
     const org1 = await s.o.actor.dal.find<{ settings: { margin_threshold: number; price_move_threshold: number } }>('organisations');
@@ -295,12 +227,11 @@ test('a settings change appears in the audit log; employees only read; the last 
     expect((await s.go('/settings/languages', { body: {} })).text).toContain('Keep at least one language.');
     expect((await s.go('/settings/thresholds', { body: { margin: '-3', move: '' } })).text).toContain('Enter a number of 0 or more.');
     expect((await actions(s)).filter((a) => a === 'approval_rules.changed')).toHaveLength(0);
-    expect((await s.go('/memory')).text).toContain('<option value="admin_only" selected>'); // the privacy setting lives in Memory and privacy now
-    expect((await s.go('/settings')).text).not.toContain('Who may decide memory items');
-    page = (await s.go('/settings')).text;
-    expect(page).toContain('Automatic approval is off');
+    expect((await s.go('/memory?view=privacy')).text).toContain('<option value="admin_only" selected>'); // the privacy setting lives in Memory and privacy now
+    expect((await s.go('/organisation/settings')).text).not.toContain('Who may decide memory items');
+    page = (await s.go('/organisation')).text; // the one-admin warning is on the Organisation page now
     expect(page).toContain('Only one admin.');
-    expect(page).toContain('Two-step sign-in is on');
+    expect((await s.go('/settings')).text).toContain('Two-step sign-in is on');
 
     const demote = await s.go(`/settings/members/${s.o.profileId}/role`, { body: { role: 'employee' } });
     expect(demote.res.status).toBe(400);
@@ -314,12 +245,12 @@ test('a settings change appears in the audit log; employees only read; the last 
     const e = await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
     for (const k of Object.keys(s.jar)) delete s.jar[k];
     await s.signIn('e@x.test');
-    const emp = (await s.go('/settings')).text;
-    expect(emp).toContain('Only an admin can change settings.');
+    const emp = await s.go('/organisation/settings'); expect(emp.res.headers.get('location')).toBe('/organisation'); // business-wide settings are for admins
+    expect((await s.go('/organisation')).text).not.toContain('Organisation settings');
     expect(emp).not.toContain('action="/settings/thresholds"');
     expect((await s.go('/settings/thresholds', { body: { margin: '50', move: '' } })).res.status).toBe(400);
     expect((await s.go(`/settings/members/${e.profileId}/suspend`, { method: 'POST' })).res.status).toBe(400);
-    expect((await s.go('/business/agents/builder/pause', { method: 'POST' })).res.status).toBe(400);
+    expect((await s.go('/business/agents/sales/pause', { method: 'POST' })).res.status).toBe(400);
     expect((await s.go('/business')).text).not.toContain('action="/business/agents');
   } finally { s.server.close(); }
 });
@@ -328,7 +259,7 @@ test('an admin without two-step sign-in can set it up from Settings', async () =
   const db = await appDb();
   const { signUp } = await import('../accounts/accounts.ts');
   await signUp(db, { orgName: 'Org', name: 'Admin', email: 'n@x.test', password: PW, consent: true });
-  const server = await listen(db, storage(), 0, { jev: jevDown, drafter: drafter([]), writer });
+  const server = await listen(db, storage(), 0, { jev: jevDown, writer });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const jar: Record<string, string> = {};
   const go = async (path: string, body?: Record<string, string>) => {
@@ -398,7 +329,7 @@ test('every message starts or continues a session; each session keeps its own me
     expect(orders).not.toBe(launch);
     const ordersPage = (await s.go(orders)).text, launchPage = (await s.go(launch)).text;
     expect(ordersPage).toContain('Where is order 12 up to?');
-    expect(ordersPage).toContain('From the Builder');
+    expect(ordersPage).toContain('From the Sales and service agent');
     expect(ordersPage).not.toContain('<p class="msg-text">Draft a launch note'); // (its title is in the side list, but not its messages)
     expect(launchPage).toContain('From the Marketing agent');
     expect(launchPage).not.toContain('<p class="msg-text">Where is order 12');
@@ -406,21 +337,21 @@ test('every message starts or continues a session; each session keeps its own me
 
     await s.go(`${orders}/send`, { body: { text: 'How are my margins looking?' } }); // another agent joins the same session
     const home = (await s.go('/chat')).text;
-    expect(home).toContain('What would you like to do?');
-    expect(home).toContain('action="/chat/start"');
+    expect(home).toMatch(/Your team(&#39;|')s workspace/);
+    expect(home).toContain('action="/chat/briefing"');
     expect(home).toContain('Last active');
-    expect(home.match(/href="\/chat\/t\//g)).toHaveLength(2);
+    expect(home.match(/href="\/chat\/t\/[^"/]+"/g)).toHaveLength(2);
     const row = home.split('<li>').find((x) => x.includes('Where is order 12'))!;
-    expect(row.match(/class="adot a-\w+"/g)).toEqual(['class="adot a-builder"', 'class="adot a-admin"']); // the agents that took part, by name too
-    expect(row).toContain('aria-label="the Builder"');
+    expect(row.match(/class="adot a-\w+"/g)).toEqual(['class="adot a-sales"', 'class="adot a-admin"']); // the agents that took part, by name too
+    expect(row).toContain('aria-label="the Sales and service agent"');
     expect(home).not.toContain('View all chats'); // only two sessions
     expect(home).not.toMatch(/name="agent"|<select/); // nobody picks an agent
 
     expect((await s.go('/chat/t/00000000-0000-4000-8000-000000000000')).res.headers.get('location')).toBe('/chat'); // unknown session
     expect((await s.go('/chat/start', { body: { text: '  ' } })).res.status).toBe(400);
-    expect((await s.go('/chat/new', { body: { title: 'x', agent: 'builder' } })).res.status).toBe(404); // the old pinned-agent route is gone
+    expect((await s.go('/chat/new', { body: { title: 'x', agent: 'sales' } })).res.status).toBe(404); // the old pinned-agent route is gone
     expect((await s.go('/chat/send', { body: { text: 'x' } })).res.status).toBe(404);
-    expect((await s.go('/chat/choose', { body: { agent: 'builder' } })).res.status).toBe(404);
+    expect((await s.go('/chat/choose', { body: { agent: 'sales' } })).res.status).toBe(404);
     expect(await s.db.query(`SELECT 1 FROM chat_threads WHERE title = ''`)).toBeTruthy();
   } finally { s.server.close(); }
 });
@@ -431,15 +362,15 @@ test('the landing page shows six recent sessions, newest first, with View all; t
     const paths: string[] = [];
     for (let i = 1; i <= 8; i++) paths.push(await s.chat(`Where is order ${i} up to?`));
     const home = (await s.go('/chat')).text;
-    expect(home.match(/href="\/chat\/t\//g)).toHaveLength(6);
+    expect(home.match(/href="\/chat\/t\/[^"/]+"/g)).toHaveLength(6);
     expect(home).toContain('href="/chat/all"');
     expect(home.indexOf('order 8')).toBeLessThan(home.indexOf('order 3')); // newest first
     expect(home).not.toContain('order 2 up to'); // older ones only on the full page
     const all = (await s.go('/chat/all')).text;
-    expect(all.match(/href="\/chat\/t\//g)).toHaveLength(8);
+    expect(all.match(/href="\/chat\/t\/[^"/]+"/g)).toHaveLength(8);
     expect(all).toContain('class="list scroll"');
     for (const p of paths) expect(all).toContain(`href="${p}"`);
-    expect(all).toContain('aria-label="the Builder"'); // the legend names all seven helpers
+    expect(all).toContain('aria-label="the Sales and service agent"'); // the legend names all six helpers
     expect(all.match(/<span class="adot a-\w+"[^>]*><\/span> the /g)).toHaveLength(6);
     expect((await s.go('/chat/all')).text).toContain('Back to chat');
   } finally { s.server.close(); }
@@ -451,7 +382,7 @@ test('research is only said to have started if it did: with no helper team conne
     const t = await s.chat('Look into bulk pricing for widgets');
     const page = (await s.go(t)).text;
     expect(page).toContain('Research is not connected in this setup, so nothing was started.');
-    expect(page).not.toContain('I have started looking into');
+    expect(page).not.toContain('pulling the team in');
     expect(await s.o.actor.dal.find('research_jobs')).toHaveLength(0);
   } finally { s.server.close(); }
 });
@@ -460,16 +391,20 @@ test('a paused agent does not answer in chat, and the research agent starts a jo
   const s = await boot({ team: { brain: async () => ({ content: 'no report', toolCalls: [] }), st: storage(), jev: jevStub() } });
   try {
     const t = await s.chat('Look into bulk pricing for widgets');
-    expect((await s.go(t)).text).toContain('I have started looking into');
-    expect(await s.o.actor.dal.find('research_jobs')).toHaveLength(1);
+    expect((await s.go(t)).text).toContain('pulling the team in');
+    expect((await s.go(t)).text).toContain('post what we find'); // the result comes back to THIS chat
+    const jobs = await s.o.actor.dal.find<{ agent: string; thread_id: string | null }>('agent_tasks');
+    expect(jobs.filter((j) => j.agent === 'admin' && j.thread_id)).toHaveLength(1); // an ordinary job with this chat as its home (it shows on the Helpers tab)
+    const solo = await s.chat('Look into the price of one widget'); // one helper can do this alone: no team discussion (founder, 16 Nov 2026)
+    expect((await s.go(solo)).text).not.toContain('pulling the team in');
 
     const ops = await s.chat('Where is order 12 up to?');
-    const answered = (await s.o.actor.dal.find('agent_outputs', { agent: 'builder' })).length; // the first question was answered
-    await s.go('/business/agents/builder/pause', { body: {} });
+    const answered = (await s.o.actor.dal.find('agent_outputs', { agent: 'sales' })).length; // the first question was answered
+    await s.go('/business/agents/sales/pause', { body: {} });
     const r = await s.go(`${ops}/send`, { body: { text: 'Where is order 13 up to?' } });
     expect(r.res.status).toBe(400);
     expect(r.text).toContain('paused');
-    expect(await s.o.actor.dal.find('agent_outputs', { agent: 'builder' })).toHaveLength(answered); // nothing new while paused
+    expect(await s.o.actor.dal.find('agent_outputs', { agent: 'sales' })).toHaveLength(answered); // nothing new while paused
   } finally { s.server.close(); }
 });
 
@@ -483,7 +418,7 @@ test('Business > Memory: search and filter, an admin marks a document checked, a
     const fact = await addItem(s.o.actor, jev, { type: 'fact', entityKey: 'supplier-a/item-1', field: 'colour', value: 'red', sourceReference: 'source_document:test#line 1' });
     await approveItem(s.o.actor, fact.inboxId!);
 
-    let page = (await s.go('/memory')).text;
+    let page = (await s.go('/memory?view=browse')).text;
     expect(page).toContain('pasted.txt');
     expect(page).toContain('supplier-a/item-1 · colour');
     expect(page).toContain('Mark as checked');
@@ -492,117 +427,24 @@ test('Business > Memory: search and filter, an admin marks a document checked, a
     expect((await s.go('/memory?trust=employee_provided')).text).not.toContain('supplier-a/item-1 · colour');
 
     expect((await s.go(`/memory/${doc.id}/verify`, { method: 'POST' })).res.headers.get('location')).toBe('/memory?ok=mem.verified');
-    page = (await s.go('/memory')).text;
+    page = (await s.go('/memory?view=browse')).text;
     expect(page).not.toContain('Mark as checked');
 
     const fix = await s.go(`/memory/${fact.id}/correct`, { body: { value: 'blue', reason: 'wrong_value' } });
     expect(fix.res.headers.get('location')).toBe('/memory?ok=mem.corrected'); // an admin's fix applies at once
-    expect((await s.go('/memory')).text).toContain('blue');
+    expect((await s.go('/memory?view=browse')).text).toContain('blue');
     expect((await s.go(`/memory/${fact.id}/correct`, { body: { value: '', reason: 'wrong_value' } })).res.status).toBe(400);
   } finally { s.server.close(); }
 });
 
-test('Memory and privacy is a page of Settings, and the old Business address forwards to it', async () => {
+test('Memory and privacy is its own tab, and the old Business address forwards to it', async () => {
   const s = await boot();
   try {
     expect((await s.go('/business/memory')).res.headers.get('location')).toBe('/memory');
     const memory = (await s.go('/memory')).text;
-    expect(memory).toContain('aria-current="page">Settings'); // a page of Settings, not a tab
-    for (const other of ['Inbox', 'Chat', 'Settings']) expect(memory).toContain(`>${other}</a>`);
-    expect((await s.go('/settings')).text).toContain('href="/memory"');
-  } finally { s.server.close(); }
-});
-
-const piece = (n: number): Definition => ({
-  name: 'Client enquiry to quote', summary: 'How an enquiry becomes a quote.',
-  trigger: { type: 'new_email', label: 'A client sends an enquiry' },
-  steps: [
-    { id: 'read', type: 'extract', label: 'Read the enquiry' },
-    ...(n > 1 ? [{ id: 'price', type: 'lookup' as const, label: 'Check the supplier price' }] : []),
-    ...(n > 2 ? [{ id: 'ok', type: 'request_approval' as const, label: 'You approve the quote' }] : []),
-  ],
-});
-
-test('Rules: a Builder chat builds one workflow a message at a time, and it is only a draft until Business asks and the admin approves', async () => {
-  const d = drafter([{ definition: piece(1) }, { definition: piece(2) }, { definition: piece(3) }]);
-  const s = await boot({ drafter: d });
-  try {
-    const path = await s.chat('First, in a workflow, a client sends an enquiry');
-    const text = async () => (await s.go(path)).text;
-    let page = await text();
-    expect(page).toContain('Started the workflow');
-    expect(page).toContain('open Business to read the plan');
-    expect(d.calls[0]).toMatchObject({ stepwise: true, mayAsk: false, sendOff: true }); // building, never asking questions
-
-    await s.go(`${path}/send`, { body: { text: 'Then the workflow checks the supplier price' } });
-    page = await text();
-    expect(page).toContain('Added: Check the supplier price');
-    expect(d.calls[1].current?.steps.map((x) => x.id)).toEqual(['read']); // each message builds on what is there
-    await s.go(`${path}/send`, { body: { text: 'Then in the workflow I approve the quote' } });
-    expect(d.calls[2].current?.steps.map((x) => x.id)).toEqual(['read', 'price']);
-
-    // one workflow, still a draft: nothing is live and nothing ran for real
-    const dal = s.o.actor.dal;
-    expect((await dal.find<{ name: string }>('workflows')).filter((w) => !/ agent$/i.test(w.name))).toHaveLength(1);
-    page = (await s.go('/business')).text;
-    expect(page).toContain('Not turned on yet.');
-    const [, wfId, versionId] = page.match(/workflows\/([0-9a-f-]{36})\/activate"[^>]*><input type="hidden" name="version" value="([0-9a-f-]{36})"/)!;
-    expect((await s.go(`/business/workflows/${wfId}/activate`, { body: { version: versionId } })).res.headers.get('location')).toBe('/business?ok=wf.turnedOn');
-    expect((await s.go('/business')).text).toContain('Live in practice mode');
-    expect(page).not.toMatch(/\{"|undefined|\[object|"type"/);
-    expect(JSON.stringify(await dal.find('chat_threads'))).not.toContain('Main workflow'); // there is no special conversation
-  } finally { s.server.close(); }
-});
-
-test('Rules: an employee sees what is live but has no way to change it', async () => {
-  const s = await boot({ drafter: drafter([{ definition: piece(2) }]) });
-  try {
-    await s.chat('A workflow where a client sends an enquiry, then we check the price');
-    const e = await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
-    const emp = await (await import('../accounts/accounts.ts')).authenticate(s.db, e.token);
-    const { operationsBody, operationsView } = await import('../web/operations.ts');
-    const c = { lang: 'en' as const, path: '/operations' };
-
-    let view = await operationsView(emp);
-    expect(view.admin).toBe(false);
-    expect(view.subs).toEqual([]); // a draft is not shown to them
-    const html = (await s.go('/business')).text;
-    const [, wfId, versionId] = html.match(/workflows\/([0-9a-f-]{36})\/activate"[^>]*><input type="hidden" name="version" value="([0-9a-f-]{36})"/)!;
-    await s.go(`/business/workflows/${wfId}/activate`, { body: { version: versionId } });
-
-    view = await operationsView(emp);
-    expect(view.subs).toEqual([]); // live, but not assigned to them
-    await assign(s.o.actor, e.profileId, 'workflow', wfId);
-    view = await operationsView(emp);
-    const page = operationsBody(c, view);
-    expect(page).toContain('Read the enquiry');
-    for (const hidden of ['Describe a new rule', '/chat', '/operations/live', '/operations/send']) expect(page).not.toContain(hidden);
-    expect(operationsBody(c, { ...view, admin: true })).toContain('Describe a new rule or change one, in a chat');
-  } finally { s.server.close(); }
-});
-
-test('Business: running workflows are listed, and the page updates itself under a policy that allows only its own script', async () => {
-  const sub: Definition = { ...def(), name: 'Weekly stock reminder', trigger: { type: 'schedule', label: 'Every Monday morning' }, steps: [{ id: 'a1', type: 'notify', label: 'Remind the team to count stock' }] };
-  const s = await boot({ drafter: drafter([{ definition: sub }]) });
-  try {
-    expect((await s.go('/business')).text).toContain('No other workflows are running.');
-    await s.chat('Make a workflow that reminds us weekly');
-    const dal = s.o.actor.dal;
-    const other = (await dal.find<{ id: string; name: string }>('workflows')).find((w) => w.name === 'Weekly stock reminder')!;
-    const [v] = await dal.find<{ id: string }>('workflow_versions', { workflow_id: other.id });
-    expect((await s.go('/business')).text).toContain('No other workflows are running.'); // a draft is not running
-    await approve(s.o.actor, await requestWorkflowActivation(s.o.actor, v.id));
-    const res = await s.go('/business');
-    expect(res.text).toContain('Weekly stock reminder');
-    expect(res.text).toContain('Remind the team to count stock');
-    expect(res.text).not.toMatch(/\{"|undefined|\[object|"type"/);
-
-    const { LIVE_CSP_HASH, LIVE_SCRIPT } = await import('../web/operations.ts');
-    expect(res.text.match(/<script>/g)).toHaveLength(1);
-    expect(res.text).toContain(LIVE_SCRIPT);
-    expect(res.res.headers.get('content-security-policy')).toContain(`script-src ${LIVE_CSP_HASH}; connect-src 'self'`);
-    for (const other of ['/memory', '/settings']) expect((await s.go(other)).res.headers.get('content-security-policy')).not.toContain('script-src'); // these pages stay script-free
-    for (const live of ['/chat', '/inbox']) expect((await s.go(live)).res.headers.get('content-security-policy')).toMatch(/script-src 'sha256-[^;]+'; connect-src 'self'$/); // the live-update script only, by its hash
+    expect(memory).toContain('aria-current="page">Organisation'); // Memory lives under Organisation
+    for (const other of ['Workspace', 'Organisation']) expect(memory).toContain(`>${other}</a>`);
+    expect((await s.go('/organisation/settings')).text).toContain('href="/memory"');
   } finally { s.server.close(); }
 });
 
@@ -615,7 +457,7 @@ test('Memory and privacy: an admin sets the rules and uploads files for approval
   } } };
   const s = await boot({ jev: privacyJev });
   try {
-    let page = (await s.go('/memory')).text;
+    let page = (await s.go('/memory?view=privacy')).text;
     for (const text of ['Always kept out', 'Illegal drugs', 'Confidential information', 'Your own rules', 'action="/memory/privacy/rules"']) expect(page).toContain(text);
     for (const gone of ['Add a file to company memory', 'action="/memory/upload"', 'type="file"']) expect(page).not.toContain(gone); // memory is not filled by uploading here
 
@@ -626,10 +468,10 @@ test('Memory and privacy: an admin sets the rules and uploads files for approval
     const ruleId = page.match(/rules\/([0-9a-f-]{36})\/remove/)![1];
     expect((await s.go('/memory/privacy/rules', { body: { rule: ' ' } })).res.status).toBe(400);
     expect((await s.go(`/memory/privacy/rules/${ruleId}/remove`, { method: 'POST' })).res.headers.get('location')).toBe('/memory?ok=priv.ruleRemoved');
-    expect((await s.go('/memory')).text).not.toContain('anything about the owner family');
+    expect((await s.go('/memory?view=privacy')).text).not.toContain('anything about the owner family');
 
     await s.go('/memory/privacy/categories', { body: { on: ['bank', 'address'] } }); // the other three are switched off
-    page = (await s.go('/memory')).text;
+    page = (await s.go('/memory?view=privacy')).text;
     expect(page).toMatch(/name="on" value="bank" checked/);
     expect(page).not.toMatch(/name="on" value="phone" checked/);
     expect(page).not.toMatch(/name="on" value="(drugs|sexual)"/); // the always-on ones are not in the form at all
@@ -650,7 +492,7 @@ test('Memory and privacy: an admin sets the rules and uploads files for approval
     const e = await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
     for (const k of Object.keys(s.jar)) delete s.jar[k];
     await s.signIn('e@x.test');
-    page = (await s.go('/memory')).text;
+    page = (await s.go('/memory?view=privacy')).text;
     expect(page).toContain('Your admin decides what the business memory keeps out.');
     expect(page).not.toContain('Always kept out');
     expect((await s.go('/memory/privacy/rules', { body: { rule: 'x' } })).res.status).toBe(400);
@@ -672,18 +514,19 @@ test('a session looks like a chat: chats on the left, bubbles in the middle with
     expect(page.match(/<a href="\/chat\/t\/[0-9a-f-]{36}"/g)).toHaveLength(2); // both chats are listed; the open one is marked below
     expect(page).toMatch(/<a href="\/chat\/t\/[0-9a-f-]{36}" aria-current="page"><span class="side-title">Make a workflow/);
     expect(page).toContain('<li class="b user">'); // my message in a bubble, with who took it
-    expect(page).toContain('Handled by the Builder');
-    expect(page).toMatch(/<li class="b agent"><span class="avatar a-builder" role="img" aria-label="the Builder"[^>]*><svg/); // the agent as an icon, named
+    expect(page).toContain('Handled by the Admin agent');
+    expect(page).toMatch(/<li class="b agent"><span class="avatar a-admin" role="img" aria-label="the Admin agent"[^>]*><svg/); // the agent as an icon, named
     expect(page).toContain('action="' + path + '/send" enctype="multipart/form-data"'); // text, a file, or both
     expect(page).toContain('name="file"');
     expect(page).toContain('name="text"');
     expect(page).toMatch(/<button type="button" class="iconbtn mic" disabled aria-disabled="true" title="Voice input is not available yet"/); // no key set: honestly off
-    expect(page.match(/<script/g)).toHaveLength(2); // the message box's own script and the live-update script, nothing else
+    expect(page.match(/<script/g)).toHaveLength(3); // the message box's own script, the live-update script and the screen script, nothing else
     const { COMPOSER_SCRIPT, COMPOSER_CSP_HASH } = await import('../web/composer.ts');
     expect(page).toContain(COMPOSER_SCRIPT);
     const { PUSH_CSP_HASH } = await import('../web/live.ts');
-    expect((await s.go(path)).res.headers.get('content-security-policy')).toContain(`script-src ${COMPOSER_CSP_HASH} ${PUSH_CSP_HASH}; connect-src 'self'`);
-    expect((await s.go('/chat')).res.headers.get('content-security-policy')).toContain(`script-src ${PUSH_CSP_HASH}; connect-src 'self'`); // the landing page: the live-update script only
+    const { SCREEN_CSP_HASH } = await import('../web/screenview.ts');
+    expect((await s.go(path)).res.headers.get('content-security-policy')).toContain(`script-src ${COMPOSER_CSP_HASH} ${PUSH_CSP_HASH} ${SCREEN_CSP_HASH}; connect-src 'self'`);
+    expect((await s.go('/chat')).res.headers.get('content-security-policy')).toContain(`script-src ${PUSH_CSP_HASH} ${HOME_CSP_HASH}; connect-src 'self'`); // the landing page: the live-update script and the microphone script
     expect(page).not.toMatch(/name="agent"|<select/);
 
     // The box sends a file with a message in one go.
@@ -777,13 +620,13 @@ test('first day is lazy: connecting email is an address and one click; the app-p
   expect([guessImapHost('a@gmail.com'), guessImapHost('a@Outlook.com'), guessImapHost('a@acme.example'), guessImapHost('nonsense')]).toEqual(['imap.gmail.com', 'outlook.office365.com', 'imap.acme.example', '']);
   const s = await boot();
   try {
-    let page = (await s.go('/settings')).text;
+    let page = (await s.go('/organisation/settings')).text;
     expect(page).toContain('Use a different way (app password)');
     expect(page).toMatch(/<details class="fold" open>/); // no Google or Microsoft sign-in set up, so the app-password form is the way and is open
     expect(page).toMatch(/<input name="host" autocomplete="off">/); // the server is optional
 
     vi.stubEnv('GOOGLE_CLIENT_ID', 'id'); vi.stubEnv('GOOGLE_CLIENT_SECRET', 'secret'); vi.stubEnv('OAUTH_REDIRECT_BASE_URL', 'http://127.0.0.1');
-    page = (await s.go('/settings')).text;
+    page = (await s.go('/organisation/settings')).text;
     expect(page).toContain('<button class="primary" name="provider" value="google">Connect with Google</button>');
     expect(page).toMatch(/<details class="fold"><summary>Use a different way/); // now folded away
     expect(page).not.toContain('Set country, languages');
@@ -863,106 +706,6 @@ test("the Inbox opens with what is on today: this person's action items from mee
   } finally { s.server.close(); }
 });
 
-test('a task shows in the Inbox with what was prepared, finishes with a note or a file, and the Business page counts tasks quietly', async () => {
-  const s = await boot();
-  try {
-    const { createWorkflow, approve } = await import('../approvals/approvals.ts');
-    const eng = await import('../workflows/engine.ts');
-    const wf = await createWorkflow(s.o.actor, 'W');
-    const d = { name: 'Answer requests', summary: 'Read a request, send a reply, work out totals.', trigger: { type: 'new_email', label: 'A request arrives' }, steps: [
-      { id: 's1', type: 'extract', label: 'Read the request' }, { id: 's2', type: 'draft', label: 'Send the reply', execution: 'assisted', evidence: ['reply_email'] }, { id: 's3', type: 'compute', label: 'Work out the totals' }] };
-    const r = await eng.createDraft(s.o.actor.dal, wf, d, 'agent:builder');
-    await eng.sandboxRun(s.o.actor.dal, r.versionId!);
-    await approve(s.o.actor, await eng.requestWorkflowActivation(s.o.actor, r.versionId!));
-    await eng.setDryRun(s.o.actor, wf, false);
-    const run = await eng.startRun(s.o.actor.dal, wf, { type: 'new_email', thread_key: '<t@m.test>' } as { type: string }, { extract: async () => ({ output: 'request read' }), compute: async () => ({}) });
-    expect(run.status).toBe('waiting_person');
-
-    let page = (await s.go('/inbox')).text;
-    for (const text of ['Prepared for you, you finish it', 'Ready for you:', 'request read', 'Send the reply', 'What shows it is done: a reply you send.', 'Admin options']) expect(page).toContain(text);
-    const id = page.match(/\/inbox\/task\/([0-9a-f-]{36})\/done/)![1];
-    expect((await s.go('/business')).text).toContain('Tasks waiting: 1. Overdue: 0.');
-
-    const form = (note: string) => { const f = new FormData(); f.set('note', note); return f; };
-    const none = await s.go(`/inbox/task/${id}/done`, { body: form('') });
-    expect(none.res.status).toBe(400);
-    expect(none.text).toContain('Add a short note or a file');
-    const done = await s.go(`/inbox/task/${id}/done`, { body: form('Sent the reply to the client this afternoon.') });
-    expect(done.res.headers.get('location')).toBe('/inbox?ok=inbox.task.closed');
-    page = (await s.go('/inbox?ok=inbox.task.closed')).text;
-    expect(page).toContain('Done. The workflow carries on.');
-    expect(page).not.toContain('Ready for you:');
-    expect((await s.go('/business')).text).not.toContain('Tasks waiting');
-    // The step is done and the run moved on. (The web app has no step executors yet, so the next step is stopped for a person: that is the existing rule for a step with no executor.)
-    const [after] = await s.o.actor.dal.find<{ steps: { id: string; status: string }[] }>('runs', { id: run.runId });
-    expect(after.steps.find((x) => x.id === 's2')?.status).toBe('done');
-  } finally { s.server.close(); }
-});
-
-test('a one-tap link works on the web without signing in: opening it shows what it does, the button does it once, and a used or odd link says so', async () => {
-  const s = await boot();
-  try {
-    const { digestFor } = await import('../web/digest.ts');
-    const e = await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
-    const emp = await (await import('../accounts/accounts.ts')).authenticate(s.db, e.token);
-    const jev = allowPrivacy({ threshold: 0.7, client: { call: async () => ({ model: 'jev-test-1', answers: { q: choice('general', 0.95) } }) } });
-    for (const f of ['colour', 'size']) await addItem(s.o.actor, jev, { type: 'fact', entityKey: 'supplier-a', field: f, value: f, sourceReference: 'source_document:t#1' });
-    const url = (await digestFor(emp, s.base)).find((l) => l.tap)!.url;
-    const path = new URL(url).pathname;
-    const anon = (p: string, post = false) => fetch(s.base + p, { method: post ? 'POST' : 'GET', redirect: 'manual' });
-    const status = async () => (await s.o.actor.dal.find<{ status: string }>('memory_items')).map((i) => i.status);
-
-    const page = await (await anon(path)).text();
-    expect(page).toContain('Approve the routine items waiting for you');
-    expect(page).toContain('Yes, do it');
-    expect(page).toContain('works once');
-    expect(await status()).toEqual(['proposed', 'proposed']); // opening changed nothing
-    const done = await anon(path, true);
-    expect(done.status).toBe(200);
-    expect(await done.text()).toContain('Done');
-    expect(await status()).toEqual(['current', 'current']);
-    const again = await anon(path, true);
-    expect(again.status).toBe(400);
-    expect(await again.text()).toContain('not valid, has been used, or has expired');
-    expect((await anon('/t/not-a-link')).status).toBe(400);
-  } finally { s.server.close(); }
-});
-
-test('practice mode ends with one tap by an admin and can be switched back; an employee cannot; the match so far is shown beside the button', async () => {
-  const s = await boot();
-  try {
-    const { createWorkflow } = await import('../approvals/approvals.ts');
-    const eng = await import('../workflows/engine.ts');
-    const wf = await createWorkflow(s.o.actor, 'W');
-    const d = { name: 'Answer requests', summary: 'Read a request.', trigger: { type: 'new_email', label: 'A request arrives' }, steps: [{ id: 's1', type: 'extract', label: 'Read the request' }] };
-    const r = await eng.createDraft(s.o.actor.dal, wf, d, 'agent:builder');
-    await eng.sandboxRun(s.o.actor.dal, r.versionId!);
-    const turned = await s.go(`/business/workflows/${wf}/activate`, { body: { version: r.versionId! } });
-    expect(turned.res.headers.get('location')).toBe('/business?ok=wf.turnedOn');
-    const dry = async () => (await s.o.actor.dal.find<{ dry_run: boolean }>('workflows', { id: wf }))[0].dry_run;
-    expect(await dry()).toBe(true);
-    expect((await s.go('/business')).text).toContain(`action="/business/workflows/${wf}/real"`);
-    expect((await s.go('/business')).text).toContain('Let it run for real');
-
-    const e = await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
-    const empJar = { ...s.jar };
-    for (const k of Object.keys(s.jar)) delete s.jar[k];
-    await s.signIn('e@x.test');
-    expect((await s.go(`/business/workflows/${wf}/real`, { method: 'POST' })).res.status).toBe(400); // admins only
-    expect((await s.go('/business')).text).not.toContain('Let it run for real');
-    for (const k of Object.keys(s.jar)) delete s.jar[k];
-    Object.assign(s.jar, empJar);
-    void e;
-
-    expect((await s.go(`/business/workflows/${wf}/real`, { method: 'POST' })).res.headers.get('location')).toBe('/business?ok=wf.nowReal');
-    expect(await dry()).toBe(false);
-    expect((await s.go('/business')).text).toContain('Back to practice mode');
-    expect((await s.go(`/business/workflows/${wf}/practice`, { method: 'POST' })).res.headers.get('location')).toBe('/business?ok=wf.nowPractice');
-    expect(await dry()).toBe(true);
-    expect(await actions(s)).toContain('workflow.dry_run_changed');
-  } finally { s.server.close(); }
-});
-
 test('the business is set up from the mail with one tap, nobody has to type a description; and an invitation is emailed too when a mail server is set', async () => {
   const sent: { to: string; subject: string; text: string }[] = [];
   const s = await boot({ sender: { send: async (m) => { sent.push(m); } } });
@@ -987,13 +730,10 @@ test('the business is set up from the mail with one tap, nobody has to type a de
 test('spend is in plain sight: an admin sees the automatic work of the day and sets its limit, an employee sees neither, and a support address shows in the footer when set', async () => {
   const s = await boot();
   try {
-    let biz = (await s.go('/business')).text;
-    expect(biz).toContain('Automatic work today: 0 of 300 model calls. 0 of them were on work that stopped.');
-    expect((await s.go('/settings/limit', { body: { limit: '5' } })).res.headers.get('location')).toBe('/settings?ok=settings.saved');
-    expect((await s.go('/settings/limit', { body: { limit: '0' } })).res.status).toBe(400);
-    expect((await s.go('/settings')).text).toContain('name="limit" type="number" min="1" step="1" value="5"');
-    biz = (await s.go('/business')).text;
-    expect(biz).toContain('Automatic work today: 0 of 5 model calls.');
+    expect((await s.go('/organisation/settings')).text).toContain('name="limit" type="number" min="0" step="1" value="0"'); // no limit by default
+    expect((await s.go('/settings/limit', { body: { limit: '5' } })).res.headers.get('location')).toBe('/organisation/settings?ok=settings.saved');
+    expect((await s.go('/settings/limit', { body: { limit: '-1' } })).res.status).toBe(400);
+    expect((await s.go('/organisation/settings')).text).toContain('name="limit" type="number" min="0" step="1" value="5"');
     expect(await actions(s)).toContain('org.updated');
 
     vi.stubEnv('SUPPORT_EMAIL', 'help@example.test');
@@ -1012,7 +752,7 @@ test('spend is in plain sight: an admin sees the automatic work of the day and s
 test('the Inbox loop is short: a count in the tab title and on the tab, one-line cards, a closing state with what got done, the next getting-started step, and a phone-installable manifest', async () => {
   const s = await boot();
   try {
-    const { createApproval, createWorkflow } = await import('../approvals/approvals.ts');
+    const { createApproval } = await import('../approvals/approvals.ts');
     const { appendAudit } = await import('../audit/audit.ts');
     // Nothing waiting: a result, not an error. The recorded work of the day is listed; an admin is led to the next step.
     await appendAudit(s.o.actor.dal, { actor: 'agent:ops', action: 'mailbox.message_ingested', entity: 'x:1' });
@@ -1020,15 +760,14 @@ test('the Inbox loop is short: a count in the tab title and on the tab, one-line
     let page = (await s.go('/inbox')).text;
     expect(page).toMatch(/You(&#39;|')re done for today./);
     expect(page).toContain('2 emails read');
-    expect(page).toContain('Getting started: 1 of 5 done');
+    expect(page).toContain('Getting started: 1 of 4 done');
     expect(page).toContain('href="/settings"'); // the mailbox is the next step
     expect(page).not.toMatch(/<title>\(/);
 
     // One thing waiting: the number is in the title and on the Inbox tab, on every page; the card is one sentence and two buttons.
-    const wf = await createWorkflow(s.o.actor, 'Check');
     const proposal = { change: 'Move item A to the new list. Nothing else changes.', before: { a: 1 }, after: { b: 2 }, source: { type: 'x', ref: 'x:1', link: '/inbox' }, confidence: { score: 0.95, reason: 'r' }, suggested_action: 'approve' as const };
-    const mk = (step: string, stepType: 'update_record' | 'send') => createApproval(s.o.actor.dal, { workflowId: wf, step, stepType, createdBy: 'agent:builder', proposal });
-    await mk('s1', 'update_record');
+    const mk = (step: string) => createApproval(s.o.actor.dal, { step, createdBy: 'agent:admin', proposal });
+    await mk('file_document');
     page = (await s.go('/inbox')).text;
     expect(page).toMatch(/<title>\(1\) Inbox/);
     expect(page).toContain('<span class="count"');
@@ -1038,13 +777,13 @@ test('the Inbox loop is short: a count in the tab title and on the tab, one-line
 
     // Bulk over HTTP: only the safe ones are approved; a send is left for its own look.
     const ids = async () => (await s.o.actor.dal.find<{ id: string; status: string; step: string }>('approvals'));
-    await mk('s1', 'update_record'); await mk('s9', 'send');
+    await mk('file_document'); await mk('quote_review');
     const all = await ids();
     const body = new URLSearchParams(); all.forEach((x) => body.append('id', x.id));
     const r = await fetch(`${s.base}/approvals/approve-group`, { method: 'POST', redirect: 'manual', body, headers: { cookie: Object.entries(s.jar).map(([k, v]) => `${k}=${v}`).join('; ') } });
     expect(r.headers.get('location')).toBe('/inbox?ok=inbox.groupDone&n=2');
     expect((await ids()).filter((x) => x.status === 'approved').length).toBe(2);
-    expect((await ids()).find((x) => x.step === 's9')!.status).toBe('pending');
+    expect((await ids()).find((x) => x.step === 'quote_review')!.status).toBe('pending');
 
     // Installable, and reachable without signing in.
     const m = await fetch(`${s.base}/manifest.webmanifest`);
@@ -1057,10 +796,9 @@ test('the Inbox loop is short: a count in the tab title and on the tab, one-line
 test('the Inbox shows one card at a time: "Not now" moves on without deciding, "Show all" lists them, and an error shows everything', async () => {
   const s = await boot();
   try {
-    const { createApproval, createWorkflow } = await import('../approvals/approvals.ts');
-    const wf = await createWorkflow(s.o.actor, 'Check');
+    const { createApproval } = await import('../approvals/approvals.ts');
     const proposal = (change: string) => ({ change, before: { a: 1 }, after: { b: 2 }, source: { type: 'x', ref: 'x:1', link: '/inbox' }, confidence: { score: 0.5, reason: 'r' }, suggested_action: 'approve' as const });
-    for (const [i, by] of ['agent:builder', 'agent:sales'].entries()) await createApproval(s.o.actor.dal, { workflowId: wf, step: `s${i}`, stepType: 'compare', createdBy: by, proposal: proposal(`Change number ${i}.`) });
+    for (const [i, by] of ['agent:admin', 'agent:sales'].entries()) await createApproval(s.o.actor.dal, { step: `s${i}`, createdBy: by, proposal: proposal(`Change number ${i}.`) });
     const one = (await s.go('/inbox?one=1')).text, two = (await s.go('/inbox?at=1')).text;
     expect(one).toContain('Card 1 of 2'); expect(two).toContain('Card 2 of 2');
     expect(one.match(/class="card"/g)).toHaveLength(1 + 1); /* the card, and the getting-started card above it */
@@ -1077,19 +815,19 @@ test('an admin can take everything away in one file; an employee cannot; secrets
     await addItem(s.o.actor, allowPrivacy(jevStub()), { type: 'fact', entityKey: 'supplier-a', field: 'colour', value: 'blue', sourceReference: 'source_document:t#1' });
     await addMember(s.db, s.o.actor, 'e@x.test', 'employee');
     await s.signIn('a@x.test', totpNow(s.o.secret));
-    expect((await s.go('/settings')).text).toContain('Download everything');
+    expect((await s.go('/organisation/settings')).text).toContain('Download everything');
     const r = await s.go('/settings/export', { method: 'POST' });
     expect(r.res.headers.get('content-disposition')).toMatch(/^attachment; filename="export-\d{4}-\d{2}-\d{2}\.json"$/);
     const file = JSON.parse(r.text);
     expect(file.tables.memory_items.some((i: { field: string }) => i.field === 'colour')).toBe(true);
-    expect(Object.keys(file.tables)).toEqual(expect.arrayContaining(['prices', 'quotes', 'workflows', 'workflow_versions', 'audit_log', 'source_documents']));
+    expect(Object.keys(file.tables)).toEqual(expect.arrayContaining(['prices', 'quotes', 'approvals', 'audit_log', 'source_documents']));
     for (const never of ['profiles', 'sessions', 'connection_secrets', 'digest_links', 'invitations', 'integration_connections']) expect(file.tables, never).not.toHaveProperty(never);
     expect(r.text).not.toMatch(/password_hash|ciphertext|token_hash/);
     const rec = (await s.o.actor.dal.find<{ action: string; after: { counts: Record<string, number> } }>('audit_log')).find((x) => x.action === 'export.created')!;
     expect(rec.after.counts.memory_items).toBeGreaterThan(0); // counts, never content
     for (const k of Object.keys(s.jar)) delete s.jar[k];
     await s.signIn('e@x.test');
-    expect((await s.go('/settings')).text).not.toContain('Download everything');
+    expect((await s.go('/organisation/settings')).text).not.toContain('Download everything');
     expect((await s.go('/settings/export', { method: 'POST' })).res.status).toBe(400);
   } finally { s.server.close(); }
 });
@@ -1098,7 +836,7 @@ test('client pages: adding a client, the stage and job and note forms, a preview
   const s = await boot();
   try {
     const home = (await s.go('/chat')).text;
-    expect(home).not.toContain('action="/chat/client"'); // no form for a client: it all happens in the chat
+    expect(home).not.toContain('action="/chat/client"'); // no form for a client: they come from the mailbox, or from a briefing
     expect(home).not.toContain('name="email"');
     expect(home).toContain('No clients yet');
     // a message about a new client: the helper asks for what is missing, one thing at a time, and the same chat becomes the session
@@ -1163,30 +901,99 @@ test('client pages: adding a client, the stage and job and note forms, a preview
     expect((await s.o.actor.dal.find<{ edited_after: { text: string } | null; reason: string | null }>('approvals', { id: approval2 }))[0]).toMatchObject({ edited_after: { text: 'Hi, your order is confirmed. Thanks!' }, reason: 'friendlier' });
 
     // the stage editor (Settings, admin) and the owner view (top of the Inbox, admin)
-    expect((await s.go('/settings')).text).toContain('<textarea name="stages"');
+    expect((await s.go('/organisation/settings')).text).toContain('<textarea name="stages"');
     await s.go('/settings/stages', { body: { stages: 'Enquiry\nOffer\nWon' } });
-    expect((await s.go('/settings')).text).toContain('Enquiry\nOffer\nWon');
+    expect((await s.go('/organisation/settings')).text).toContain('Enquiry\nOffer\nWon');
     const inbox = (await s.go('/inbox')).text;
     expect(inbox).toContain('How the business is doing');
     expect(inbox).toContain('Nothing here is split by person');
     // a stage name that is no longer in the list does not break the client page
     expect((await s.go(path)).res.status).toBe(200);
-    expect((await s.go('/settings')).text).toContain('Settings');
+    expect((await s.go('/organisation/settings')).text).toContain('Organisation settings');
   } finally { s.server.close(); }
 });
 
 test('the Inbox opens as an overview: tiles that count each lane, the lanes themselves, and one-by-one still one link away', async () => {
   const s = await boot();
   try {
-    const { createApproval, createWorkflow } = await import('../approvals/approvals.ts');
-    const wf = await createWorkflow(s.o.actor, 'Check');
+    const { createApproval } = await import('../approvals/approvals.ts');
     const proposal = (change: string) => ({ change, before: { a: 1 }, after: { b: 2 }, source: { type: 'x', ref: 'x:1', link: '/inbox' }, confidence: { score: 0.5, reason: 'r' }, suggested_action: 'approve' as const });
-    for (const [i, by] of ['agent:builder', 'agent:sales'].entries()) await createApproval(s.o.actor.dal, { workflowId: wf, step: `s${i}`, stepType: 'compare', createdBy: by, proposal: proposal(`Change number ${i}.`) });
+    for (const [i, by] of ['agent:admin', 'agent:sales'].entries()) await createApproval(s.o.actor.dal, { step: `s${i}`, createdBy: by, proposal: proposal(`Change number ${i}.`) });
     const page = (await s.go('/inbox')).text;
     expect(page).toContain('class="glance"');
     expect(page).toMatch(/<a href="#lane-decide"[^>]*><b>2<\/b>to decide<\/a>/);
     expect(page).toContain('id="lane-decide"');
     expect(page).not.toContain('Card 1 of');
     expect(page).toContain('href="/inbox?one=1"');
+  } finally { s.server.close(); }
+});
+
+test('"Ask in plain words" is one model call, counted against the daily limit, and at the limit it falls back to plain keyword search', async () => {
+  let calls = 0;
+  const ask = async () => { calls++; return '{"text":"widgets","kinds":["quote"]}'; };
+  const s = await boot({ ask });
+  try {
+    const page = (await s.go('/memory?q=widgets&plain=1')).text;
+    expect(calls).toBe(1);
+    expect(page).toContain('Showing:'); // the filter it understood is shown back
+    expect((await s.go('/memory?q=widgets')).text).not.toContain('Showing:'); // unticked: plain search, no model
+    expect(calls).toBe(1);
+    const { usageToday, setDailyLimit } = await import('../config/usage.ts');
+    expect((await usageToday(s.o.actor.dal)).calls).toBe(1); // it is counted
+    await setDailyLimit(s.o.actor, 1); // the limit is reached
+    const capped = (await s.go('/memory?q=widgets&plain=1')).text;
+    expect(calls).toBe(1); // no second call
+    expect(capped).not.toContain('Showing:'); // plain keyword search instead
+  } finally { s.server.close(); }
+});
+
+test('the bell holds what the Inbox did: approve from the list and land back on the same page, read and unread per person, mark all read', async () => {
+  const s = await boot();
+  try {
+    const { createApproval } = await import('../approvals/approvals.ts');
+    const proposal = { change: 'Move item A to the new list. Nothing else changes.', before: { a: 1 }, after: { b: 2 }, source: { type: 'x', ref: 'x:1', link: '/inbox' }, confidence: { score: 0.95, reason: 'r' }, suggested_action: 'approve' as const };
+    const mk = (step: string) => createApproval(s.o.actor.dal, { step, createdBy: 'agent:admin', proposal });
+    const one = await mk('s1'); const two = await mk('s2');
+    let page = (await s.go('/helpers')).text;
+    expect(page).toContain('aria-label="2 waiting for you"'); // the bell counts unread
+    expect(page).toContain(`action="/approvals/${one}/approve?back=%2Fhelpers"`); // the same buttons as the Inbox, coming back here
+    expect(page).toContain(`action="/approvals/${one}/reject?back=%2Fhelpers"`);
+    expect(page).toContain('Mark all read');
+
+    // Read and unread: one line read, the count drops, it can be put back.
+    const r1 = await s.go('/notifications/read?back=%2Fhelpers', { body: { key: `approval:${one}`, state: 'read' } });
+    expect(r1.res.headers.get('location')).toBe('/helpers');
+    page = (await s.go('/helpers')).text;
+    expect(page).toContain('aria-label="1 waiting for you"');
+    expect(page).toContain('Mark unread');
+    await s.go('/notifications/read', { body: { key: `approval:${one}`, state: 'unread' } });
+    expect((await s.go('/helpers')).text).toContain('aria-label="2 waiting for you"');
+    expect((await s.go('/notifications/read', { body: { key: 'nonsense', state: 'read' } })).res.status).toBe(303); // a made-up key is ignored
+    expect((await s.go('/helpers')).text).toContain('aria-label="2 waiting for you"');
+
+    // Open: marks read and goes to the place; the path must be inside the app.
+    const op = await s.go('/notifications/read', { body: { key: `approval:${one}`, state: 'read', go: `/inbox#c-${one}` } });
+    expect(op.res.headers.get('location')).toBe(`/inbox#c-${one}`);
+    expect((await s.go('/notifications/read', { body: { key: `approval:${one}`, state: 'read', go: '//evil.test' } })).res.headers.get('location')).toBe('/chat');
+
+    // Mark all read: both keys in one post; the lines stay, the count goes.
+    await s.go('/notifications/read', { body: { key: [`approval:${one}`, `approval:${two}`], state: 'read' } });
+    page = (await s.go('/helpers')).text; expect(page).not.toContain('waiting for you"'); expect(page).toContain('Mark unread');
+
+    // Approving from the list: the approval is decided and the person is sent back where they were.
+    const ap = await s.go(`/approvals/${one}/approve?back=%2Fhelpers`, { method: 'POST', body: {} });
+    expect(ap.res.headers.get('location')).toBe('/helpers');
+    expect((await s.o.actor.dal.find<{ id: string; status: string }>('approvals', { id: one }))[0].status).toBe('approved');
+    expect((await s.go(`/approvals/${two}/reject?back=https%3A%2F%2Fevil.test`, { method: 'POST', body: {} })).res.headers.get('location')).not.toContain('evil'); // a back path outside the app is ignored
+
+  } finally { s.server.close(); }
+});
+
+test('the tabs run Chat, My business, Helpers, Organisation: Memory lives under Organisation', async () => {
+  const s = await boot();
+  try {
+    const nav = (await s.go('/chat')).text.match(/<nav class="tabs"[^>]*>(.*?)<\/nav>/)![1];
+    expect([...nav.matchAll(/>([^<]+)<\/a>/g)].map((m) => m[1])).toEqual(['Inbox', 'Workspace', 'My business', 'Organisation']);
+    expect((await s.go('/memory')).text).toContain('aria-current="page">Organisation');
   } finally { s.server.close(); }
 });

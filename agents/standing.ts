@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
-import { FAILED_JOB_FLAG_DAYS, PRICE_ENDS_WITHIN_DAYS, QUIET_CLIENT_BUSINESS_DAYS, REORDER_MIN_ORDERS, REORDER_STOP_AFTER_GAPS, UNANSWERED_AFTER_BUSINESS_DAYS } from '../config/asks.ts';
+import { DEADLINE_URGENT_DAYS, DEADLINE_WARN_DAYS, FAILED_JOB_FLAG_DAYS, POST_UNCONFIRMED_AFTER_DAYS, PRICE_ENDS_WITHIN_DAYS, QUIET_CLIENT_BUSINESS_DAYS, REORDER_MIN_ORDERS, REORDER_STOP_AFTER_GAPS, UNANSWERED_AFTER_BUSINESS_DAYS } from '../config/asks.ts';
 import { businessDaysBetween } from '../chat/followup.ts';
 import { LOST, stagesFrom } from '../chat/clients.ts';
-import { accuracyOf, APPROVAL_CONFIG } from '../approvals/approvals.ts';
 import type { Agent } from './capabilities.ts';
 import { registerLoop, type Finding, type Loop, type Scope } from './loops.ts';
 
@@ -13,7 +12,6 @@ import { registerLoop, type Finding, type Loop, type Scope } from './loops.ts';
 // Helpers with no standing work say why, so the Settings page is honest about it.
 export const NO_STANDING_WORK: Partial<Record<Agent, string>> = {
   research: 'Works only when asked. It has no standing watcher by design (spec D24).',
-  marketing: 'Has no standing work until a social media or advertising service is connected.',
 };
 
 interface Client { id: string; name: string; stage: string | null; type: string }
@@ -27,7 +25,7 @@ async function liveClients(s: Scope): Promise<Client[]> {
   return (await s.read<Client>('counterparties', { type: 'client' })).filter((c) => (c.stage ?? stages[0]) !== last && c.stage !== LOST);
 }
 async function lastMessage(s: Scope, threadId: string): Promise<Msg | undefined> {
-  return (await s.read<Msg>('chat_messages', { thread_id: threadId })).sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
+  return (await s.read<Msg>('chat_messages', { thread_id: threadId })).filter((m) => (m as { label?: string | null }).label !== 'state').sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
 }
 const isClientMail = (m: Msg) => m.role === 'user' && m.author === null && m.content.startsWith('New email from');
 
@@ -94,7 +92,7 @@ const mailboxHealth: Loop = {
   reads: ['mailboxes'], everyMinutes: 30, usesModel: false,
   async look(s) {
     return (await s.read<{ connection_id: string; username: string; last_error: string | null }>('mailboxes')).filter((m) => m.last_error).map((m): Finding => ({
-      key: `mailbox:${m.connection_id}:${m.last_error!.slice(0, 60)}`, source: `mailbox:${m.connection_id}`, link: '/settings', urgent: true,
+      key: `mailbox:${m.connection_id}:${m.last_error!.slice(0, 60)}`, source: `mailbox:${m.connection_id}`, link: '/organisation/settings', urgent: true,
       summary: `The mailbox ${m.username} could not be read`, reason: `${m.last_error!.slice(0, 200)} New mail from it is not arriving until this is fixed.`,
     }));
   },
@@ -112,33 +110,13 @@ const overdueActions: Loop = {
 };
 
 const failedJobs: Loop = {
-  id: 'failed_jobs', agent: 'builder', title: 'Helper jobs that did not finish', goal: 'A job that quietly failed is never mistaken for one that worked.',
+  id: 'failed_jobs', agent: 'admin', title: 'Helper jobs that did not finish', goal: 'A job that quietly failed is never mistaken for one that worked.',
   reads: ['agent_tasks'], everyMinutes: 60, usesModel: false,
   async look(s) {
     const since = s.now.getTime() - FAILED_JOB_FLAG_DAYS * 86_400_000;
     return (await s.read<{ id: string; goal: string; agent: string; status: string; parent_id: string | null; created_at: Date | string }>('agent_tasks'))
       .filter((t) => !t.parent_id && (t.status === 'failed' || t.status === 'stopped') && new Date(t.created_at).getTime() >= since)
       .map((t): Finding => ({ key: `job:${t.id}`, source: `agent_task:${t.id}`, summary: `A helper's job did not finish: ${t.goal.slice(0, 80)}`, reason: `It ended as "${t.status}". Nothing was changed. Ask again, in smaller parts if it was large.` }));
-  },
-};
-
-// A routine people keep approving without a change earns an offer to run on its own, using the measured numbers and the thresholds the approval rules already set.
-// The offer is only an alert: turning it on is an approval item that an admin decides.
-const trustOffer: Loop = {
-  id: 'trust_offer', agent: 'admin', title: 'Routines ready to run on their own', goal: 'Work that is always approved unchanged stops asking for the same yes.',
-  reads: ['workflows', 'approvals'], everyMinutes: 360, usesModel: false, repeatAfterDays: 30,
-  async look(s) {
-    const out: Finding[] = [];
-    const cards = await s.read<{ workflow_id: string; kind: string; status: string; edited_after: unknown }>('approvals');
-    for (const w of await s.read<{ id: string; name: string; approval_mode: string; active_version_id: string | null }>('workflows')) {
-      if (!w.active_version_id || / agent$/i.test(w.name) || w.approval_mode !== 'approval') continue;
-      const mine = cards.filter((x) => x.workflow_id === w.id);
-      if (mine.some((x) => x.kind === 'mode_change' && (x.status === 'pending' || x.status === 'escalated'))) continue;
-      const acc = accuracyOf(mine.filter((x) => x.kind === 'change'));
-      if (acc.decided < APPROVAL_CONFIG.exceptionOnlyMinDecided || (acc.rate ?? 0) < APPROVAL_CONFIG.exceptionOnlyMinAccuracy) continue;
-      out.push({ key: `trust:${w.id}`, source: `workflow:${w.id}`, link: '/business', lane: 'decide', summary: `"${w.name}" could run on its own`, reason: `${acc.accurate} of ${acc.decided} decisions were approved without a change. Say yes and you will only see the exceptions.` });
-    }
-    return out;
   },
 };
 
@@ -196,7 +174,58 @@ const reorders: Loop = {
   },
 };
 
-export const STANDING: Loop[] = [unansweredMail, quietClients, priceEnds, mailboxHealth, overdueActions, failedJobs, trustOffer, suggestQuotes, reorders];
+
+// An approved post that goes out by a person's hand gets no word back by itself, so it is asked about once: was it put up, and how did it go? Reads only what the helpers prepared and the cards.
+const unconfirmedPosts: Loop = {
+  id: 'unconfirmed_posts', agent: 'marketing', title: 'Approved posts nobody has reported on', goal: 'A post that was approved is either out, or someone knows why not.',
+  reads: ['agent_outputs', 'approvals'], everyMinutes: 360, usesModel: false,
+  async look(s) {
+    const outs = await s.read<{ id: string; kind: string; approval_id: string | null; content: Record<string, unknown> }>('agent_outputs');
+    const done = new Set(outs.filter((o) => o.kind === 'post_result').map((o) => String(o.content.post_id)));
+    const events = new Map(outs.filter((o) => o.kind === 'post_event').map((o) => [String(o.content.post_id), o.content]));
+    const out: Finding[] = [];
+    for (const p of outs.filter((o) => o.kind === 'post_draft' && o.approval_id)) {
+      const [ap] = await s.read<{ status: string; decided_at: Date | string | null }>('approvals', { id: p.approval_id });
+      if (ap?.status !== 'approved' || !ap.decided_at || done.has(p.id) || events.get(p.id)?.status === 'published') continue;
+      const days = Math.floor((s.now.getTime() - new Date(ap.decided_at).getTime()) / 86_400_000);
+      if (days < POST_UNCONFIRMED_AFTER_DAYS) continue;
+      out.push({ key: `post_unconfirmed:${p.id}`, source: `agent_output:${p.id}`, link: '/inbox', summary: `A ${String(p.content.channel).replace(/_/g, ' ')} approved ${days} days ago has no word on whether it went up`,
+        reason: String(events.get(p.id)?.reason ?? 'It was approved, and no one has said how it went.') });
+    }
+    return out;
+  },
+};
+// Deadlines (founder, 17 Nov 2026: "ESPECIALLY DEADLINES"): raised before they are due and again, as a new alert, when one is missed. Reads only the deadline list.
+const deadlinesDue: Loop = {
+  id: 'deadlines_due', agent: 'accounting', title: 'Deadlines coming up or missed', goal: 'No deadline passes without someone having been told.',
+  reads: ['deadlines'], everyMinutes: 120, usesModel: false,
+  async look(s) {
+    const today = s.now.toISOString().slice(0, 10), until = new Date(s.now.getTime() + DEADLINE_WARN_DAYS * 86_400_000).toISOString().slice(0, 10);
+    const out: Finding[] = [];
+    for (const d of await s.read<{ id: string; title: string; due_on: Date | string; owed_to: string | null; kind: string }>('deadlines', { status: 'open' })) {
+      const due = day(d.due_on);
+      if (due > until) continue;
+      const n = Math.round((Date.parse(due + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86_400_000), late = n < 0;
+      out.push({ key: `deadline:${d.id}:${late ? 'late' : 'soon'}`, source: `deadline:${d.id}`, link: '/settings/money', urgent: late || n <= DEADLINE_URGENT_DAYS,
+        summary: late ? `MISSED: "${d.title}" was due on ${due} (${-n} day${n === -1 ? '' : 's'} ago)` : `"${d.title}" is due ${n === 0 ? 'today' : `in ${n} day${n === 1 ? '' : 's'}, on ${due}`}`,
+        reason: `${d.kind}${d.owed_to ? `, to ${d.owed_to}` : ''}. Say when it is done and it leaves the list; nothing is paid or filed for you.` });
+    }
+    return out;
+  },
+};
+
+// Session 28: a calendar that cannot be read is said so, because "nothing on today" would otherwise look like a free day. Reads only the connection status.
+const calendarHealth: Loop = {
+  id: 'calendar_health', agent: 'secretary', title: 'Calendar that could not be read', goal: 'A calendar that stopped syncing is noticed, not mistaken for an empty day.',
+  reads: ['workplace_accounts'], everyMinutes: 60, usesModel: false,
+  async look(s) {
+    return (await s.read<{ connection_id: string; username: string; calendars: unknown[]; last_error: string | null }>('workplace_accounts')).filter((w) => w.last_error && w.calendars.length).map((w): Finding => ({
+      key: `calendar:${w.connection_id}:${w.last_error!.slice(0, 60)}`, source: `connection:${w.connection_id}`, link: '/organisation/settings', urgent: false,
+      summary: `The calendar of ${w.username} could not be read`, reason: `${w.last_error!.slice(0, 200)} Until this is fixed, what is on the calendar may be out of date, and free time cannot be trusted.` }));
+  },
+};
+
+export const STANDING: Loop[] = [unansweredMail, quietClients, priceEnds, mailboxHealth, overdueActions, failedJobs, suggestQuotes, reorders, unconfirmedPosts, deadlinesDue, calendarHealth];
 
 let registered = false;
 export function registerStandingLoops(): void {

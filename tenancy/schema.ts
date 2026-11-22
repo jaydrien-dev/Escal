@@ -3,7 +3,9 @@ export const SCHEMA = `
 CREATE TABLE tenants (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name text NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  join_code text UNIQUE, -- the 8-character code people use to ask to join (17 Nov 2026); null until the organisation is set up
+  personal boolean NOT NULL DEFAULT false -- true for a person's own space before they create or join an organisation
 );
 
 CREATE TABLE feature_flags (
@@ -55,6 +57,7 @@ CREATE TABLE profiles (
   mfa_enabled boolean NOT NULL DEFAULT false,
   notice_version text NOT NULL,
   consented_at timestamptz NOT NULL,
+  contact_email text, -- Session 21: for a profile linked from another business, the person's real address (email is a placeholder there)
   UNIQUE (tenant_id, id)
 );
 
@@ -76,6 +79,21 @@ CREATE TABLE invitations (
   expires_at timestamptz NOT NULL,
   accepted_at timestamptz
 );
+
+-- A person asks to join an organisation by its code (17 Nov 2026). tenant_id is the organisation asked; the person's own space is from_tenant_id. An admin decides.
+CREATE TABLE join_requests (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  profile_id uuid NOT NULL,
+  from_tenant_id uuid NOT NULL REFERENCES tenants(id),
+  name text NOT NULL,
+  email text NOT NULL,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'declined', 'cancelled')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  decided_at timestamptz,
+  decided_by uuid
+);
+CREATE UNIQUE INDEX join_requests_one_open ON join_requests (profile_id) WHERE status = 'pending';
 
 CREATE TABLE sessions (
   id text PRIMARY KEY,
@@ -391,7 +409,7 @@ CREATE TABLE approvals (
   tenant_id uuid NOT NULL REFERENCES tenants(id),
   kind text NOT NULL CHECK (kind IN ('change', 'mode_change', 'activation')),
   run_id uuid,
-  workflow_id uuid NOT NULL,
+  workflow_id uuid, -- the workflow engine was removed (17 Nov 2026): null for every new card; old rows keep theirs
   workflow_version_id uuid,
   step text NOT NULL,
   step_type text,
@@ -520,10 +538,11 @@ CREATE TABLE chat_threads (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
   title text NOT NULL CHECK (title <> ''),
-  agent text CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy')),
+  agent text CHECK (agent IN ('sales', 'admin', 'secretary', 'marketing', 'research', 'strategy', 'accounting')),
   client_id uuid, -- a conversation about one client; null for the other chats
   workflow_id uuid, -- the workflow a Builder chat is building, set by its first message
   created_by uuid NOT NULL,
+  deleted_at timestamptz, -- a deleted session is hidden, never erased (the audit log keeps who and when)
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -534,11 +553,11 @@ CREATE TABLE chat_messages (
   role text NOT NULL CHECK (role IN ('user', 'agent')),
   author uuid,
   content text NOT NULL CHECK (content <> ''),
-  label text CHECK (label IN ('unverified', 'question', 'complete', 'summary')),
+  label text CHECK (label IN ('unverified', 'question', 'complete', 'summary', 'state')),
   node_id uuid,
   thread_id uuid,
   approval_id uuid, -- a preview waiting for Do it (a quote for the client of this chat)
-  agent text CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy')), -- who handled the message; null while a request is waiting for a person to choose
+  agent text CHECK (agent IN ('sales', 'admin', 'secretary', 'marketing', 'research', 'strategy', 'accounting')), -- who handled the message; null while a request is waiting for a person to choose
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -572,6 +591,9 @@ CREATE TABLE agent_tasks (
   node_id uuid,
   priority smallint NOT NULL DEFAULT 2 CHECK (priority BETWEEN 1 AND 3), -- 1 first, 2 normal, 3 later: the order a helper takes its waiting jobs in
   worker integer, -- which of the helper's numbered workers (Research 1, 2, 3) took it; set when it is picked up
+  attempts integer NOT NULL DEFAULT 0, -- how many times a failure of the server or the model has already put it back in the list (session 26)
+  not_before timestamptz, -- a retry waits until this time
+  heartbeat_at timestamptz, -- a running job writes this every 30 seconds, from whichever process runs it
   started_at timestamptz,
   created_by uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -900,12 +922,12 @@ CREATE TABLE jev_predictions (
 CREATE TABLE agent_outputs (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
-  agent text NOT NULL CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy')),
+  agent text NOT NULL CHECK (agent IN ('sales', 'admin', 'secretary', 'marketing', 'research', 'strategy', 'accounting')),
   kind text NOT NULL CHECK (kind <> ''),
   content jsonb NOT NULL,
   model_version text NOT NULL,
   prompt_version text NOT NULL,
-  workflow_id uuid NOT NULL,
+  workflow_id uuid, -- null since the workflow engine was removed (17 Nov 2026)
   workflow_version_id uuid,
   approval_id uuid,
   created_by uuid NOT NULL,
@@ -937,6 +959,9 @@ CREATE TABLE model_registry (
 -- First layer: the application role has no UPDATE or DELETE on audit_log.
 CREATE ROLE escal_app NOLOGIN;
 GRANT SELECT, INSERT ON tenants TO escal_app;
+GRANT UPDATE (name, join_code, personal) ON tenants TO escal_app;
+GRANT SELECT, INSERT ON join_requests TO escal_app;
+GRANT UPDATE (status, decided_at, decided_by) ON join_requests TO escal_app;
 GRANT SELECT, INSERT, UPDATE ON feature_flags TO escal_app;
 GRANT SELECT, INSERT ON audit_log TO escal_app;
 GRANT SELECT, INSERT, UPDATE ON profiles, memberships, invitations, sessions, role_offers TO escal_app;
@@ -1019,11 +1044,31 @@ CREATE TABLE loop_alerts (
   snooze_until timestamptz,
   raised_at timestamptz NOT NULL DEFAULT now(),
   resolved_at timestamptz,
-  resolved_by uuid
+  resolved_by uuid,
+  bumped_at timestamptz, -- the last time the same finding came up again: the one alert is brought to the top, not a second one made (17 Nov 2026)
+  times integer NOT NULL DEFAULT 1
 );
 GRANT SELECT, INSERT ON loop_alerts TO escal_app;
-GRANT UPDATE (status, snooze_until, resolved_at, resolved_by) ON loop_alerts TO escal_app;
+GRANT UPDATE (status, snooze_until, resolved_at, resolved_by, summary, reason, link, draft, urgent, bumped_at, times) ON loop_alerts TO escal_app;
 CREATE INDEX loop_alerts_by_loop ON loop_alerts (tenant_id, loop, key);
+-- What the helpers make (founder, 16 Nov 2026): a diagram or a document, kept as its source (Mermaid or Markdown) and as files in the formats asked for. Nothing is changed or deleted.
+CREATE TABLE artifacts (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  kind text NOT NULL CHECK (kind IN ('diagram', 'document')),
+  title text NOT NULL CHECK (title <> ''),
+  summary text,
+  source_lang text NOT NULL CHECK (source_lang IN ('mermaid', 'markdown')),
+  source text NOT NULL,
+  files jsonb NOT NULL DEFAULT '[]',
+  note text,
+  made_by text NOT NULL CHECK (made_by <> ''),
+  thread_id uuid,
+  task_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON artifacts TO escal_app;
+CREATE INDEX artifacts_by_tenant ON artifacts (tenant_id, created_at);
 -- The plan and state of every pass of a recurring check (Loop Engineering rules 1 to 4): the steps, what was found, what was handed over, why it stopped.
 CREATE TABLE loop_runs (
   id uuid PRIMARY KEY,
@@ -1073,6 +1118,73 @@ CREATE TABLE goals (
 );
 GRANT SELECT, INSERT ON goals TO escal_app;
 GRANT UPDATE (active) ON goals TO escal_app;
+-- Accounting (founder, 17 Nov 2026). Deadlines: what is due, to whom, when; every one has a source (a record read, or a person's words). Money records: payments seen in the payment service (read only),
+-- costs and bills; amounts in minor units; ext_id is the outside id, so reading the same payment twice never makes two records. Nothing is deleted.
+CREATE TABLE deadlines (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), title text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('tax', 'licence', 'bill', 'utility', 'subscription', 'payment', 'other')),
+  due_on date NOT NULL, owed_to text, amount_minor bigint CHECK (amount_minor IS NULL OR amount_minor >= 0), currency text,
+  source text NOT NULL, status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dismissed')),
+  decided_by text, decided_at timestamptz, note text, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX deadlines_by_due ON deadlines (tenant_id, status, due_on);
+GRANT SELECT, INSERT ON deadlines TO escal_app;
+GRANT UPDATE (status, decided_by, decided_at, note) ON deadlines TO escal_app;
+-- Law and rules research (Session 19, founder 17 Nov 2026). A requirement is what a page the helper really opened says, with its address and the day it was read; what is not known is kept beside it.
+-- Never "compliant": a person confirms, in their own words. A flag says a prepared item may touch a requirement; it is a pointer, not a ruling.
+CREATE TABLE requirements (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), country text NOT NULL, topic text NOT NULL, what text NOT NULL,
+  source_url text NOT NULL, read_on date NOT NULL, not_known text, status text NOT NULL DEFAULT 'unconfirmed' CHECK (status IN ('unconfirmed', 'confirmed', 'dismissed')),
+  decided_by text, decided_at timestamptz, note text, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX requirements_by_country ON requirements (tenant_id, country, status);
+GRANT SELECT, INSERT ON requirements TO escal_app;
+GRANT UPDATE (status, decided_by, decided_at, note) ON requirements TO escal_app;
+CREATE TABLE requirement_flags (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), requirement_id uuid NOT NULL REFERENCES requirements(id),
+  item text NOT NULL, why text NOT NULL, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON requirement_flags TO escal_app;
+-- Lessons (Session 20): what was tried and what came of it, in general words only (no names or figures; seed/seed.ts refuses them). origin: 'own' (written here) or 'seed' (carried in from a seed file).
+CREATE TABLE lessons (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
+  tried text NOT NULL, result text NOT NULL CHECK (result IN ('worked', 'failed')), advice text NOT NULL CHECK (advice IN ('repeat', 'avoid')),
+  origin text NOT NULL DEFAULT 'own' CHECK (origin IN ('own', 'seed')), created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON lessons TO escal_app;
+-- Objectives and moves (Session 23): what the business is aiming at, and what the operator did for it. A move's result is only a person's words (said, said_by); with none after its window it is "unknown".
+CREATE TABLE objectives (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
+  title text NOT NULL, due_on date NOT NULL, status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'met', 'dropped')),
+  created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON objectives TO escal_app;
+GRANT UPDATE (status) ON objectives TO escal_app;
+CREATE TABLE moves (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), objective_id uuid REFERENCES objectives(id),
+  task_id uuid, client_id uuid, what text NOT NULL, why text, window_days int NOT NULL,
+  result text CHECK (result IS NULL OR result IN ('worked', 'failed')), said_by text, said text, decided_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX moves_by_objective ON moves (tenant_id, objective_id);
+GRANT SELECT, INSERT ON moves TO escal_app;
+GRANT UPDATE (result, said_by, said, decided_at) ON moves TO escal_app;
+-- One owner, many businesses (Session 21): a person has one profile in each business; each row says which profile in which other business is the same person. Written on both sides.
+CREATE TABLE owner_links (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
+  profile_id uuid NOT NULL, other_tenant_id uuid NOT NULL REFERENCES tenants(id), other_profile_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (tenant_id, profile_id, other_tenant_id)
+);
+GRANT SELECT, INSERT ON owner_links TO escal_app;
+CREATE TABLE money_records (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
+  kind text NOT NULL CHECK (kind IN ('payment_in', 'refund', 'payout', 'fee', 'cost', 'bill')),
+  amount_minor bigint NOT NULL CHECK (amount_minor >= 0), currency text NOT NULL, occurred_on date NOT NULL, party text, note text,
+  source text NOT NULL, ext_id text, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX money_records_ext ON money_records (tenant_id, ext_id) WHERE ext_id IS NOT NULL;
+CREATE INDEX money_records_by_day ON money_records (tenant_id, occurred_on);
+GRANT SELECT, INSERT ON money_records TO escal_app;
 -- Machine portals (founder, 13 Nov 2026): a website the business uses that has no API. A helper can use it through a temporary cloud computer (browser), read-only.
 -- The login is sealed in connection_secrets (connection_id). status: approved by an admin when added; paused/retired by an admin. Nothing is deleted.
 CREATE TABLE portals (
@@ -1152,6 +1264,20 @@ CREATE TABLE form_requests (
 );
 GRANT SELECT, INSERT ON form_requests TO escal_app;
 GRANT UPDATE (status, answered_by, answered_at) ON form_requests TO escal_app;
+-- The briefing room (founder, 21 Nov 2026): when the owner calls a briefing each helper reads the goal and either has a question (asking) or is clear. One row per question; the newest row of a helper is where it stands.
+CREATE TABLE briefing_items (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  thread_id uuid NOT NULL,
+  agent text NOT NULL,
+  question text NOT NULL DEFAULT '',
+  answer text,
+  status text NOT NULL DEFAULT 'working' CHECK (status IN ('working', 'asking', 'answered', 'clear', 'failed')),
+  closed boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON briefing_items TO escal_app;
+GRANT UPDATE (question, answer, status, closed) ON briefing_items TO escal_app;
 -- Snoozed Inbox cards (founder, 13 Nov 2026): a card the person cannot deal with now is hidden until a time and then simply reappears. Nothing is decided or deleted.
 CREATE TABLE snoozes (
   id uuid PRIMARY KEY,
@@ -1217,7 +1343,7 @@ CREATE INDEX document_chunks_search ON document_chunks USING GIN (tsv);
 GRANT SELECT, INSERT ON document_chunks TO escal_app;
 GRANT SELECT, INSERT ON chat_messages, chat_threads, chat_summaries TO escal_app;
 GRANT UPDATE (tokens_after) ON chat_summaries TO escal_app;
-GRANT UPDATE (workflow_id, client_id, title) ON chat_threads TO escal_app;
+GRANT UPDATE (workflow_id, client_id, title, deleted_at) ON chat_threads TO escal_app;
 GRANT SELECT, INSERT, UPDATE ON client_access, session_jobs, client_payments TO escal_app;
 GRANT SELECT, INSERT ON jobs, job_links TO escal_app;
 GRANT UPDATE (stage, status, closed_at) ON jobs TO escal_app;

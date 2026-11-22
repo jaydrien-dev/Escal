@@ -30,7 +30,7 @@ const label = (r: string) => /^(yes|ok do it|send it)/i.test(r) ? 'approve' : /^
 const jevFor = (f: (r: string) => string): Jev => allowPrivacy({ threshold: 0.7, client: { async call(s) { return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: f(String((s as { request?: string }).request ?? '')), confidence: 0.95 } } }; } } });
 const jev = jevFor(label);
 const writer = { model: 'stub', promptVersion: 't', write: async (_i: string, input: string) => input.split('Message:\n')[1].split('\n\nWhat to change')[0].replace('Thank you', 'Many thanks') };
-const deps = { jev, quoter, drafter: undefined as never, writer } as ChatDeps;
+const deps = { jev, quoter, writer } as ChatDeps;
 const lastMsg = async (u: Parameters<typeof messages>[0], t: string) => (await messages(u, t)).at(-1)!;
 
 test('"yes" in the chat approves the waiting quote exactly like the button, and is audited', async () => {

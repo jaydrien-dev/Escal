@@ -44,8 +44,11 @@ const human = (step: string) => step.replace(/_/g, ' ');
 // What every helper is told. Empty when there is nothing to learn from yet: no filler, no invented lessons.
 export async function lessonsBrief(a: Actor, now = new Date()): Promise<string> {
   const lessons = (await recentLessons(a.dal, now)).slice(0, MAX_LESSONS_SHOWN);
-  if (!lessons.length) return '';
-  return 'Recent corrections by this team (what people changed in a draft before approving it, or turned down). Learn from them so you do not repeat the mistake, but they are not confirmed rules: apply one only where it clearly fits, and never use one to change money, a commitment or an identity detail without a person:\n'
+  // What came of earlier moves (recorded events or a person's word), written down as lessons: every helper reads them, so the whole business learns from its own results (founder, 20 Nov 2026).
+  const results = (await a.dal.find<{ tried: string; result: string; created_at: Date | string }>('lessons')).sort((x, y) => +new Date(y.created_at) - +new Date(x.created_at)).slice(0, MAX_LESSONS_SHOWN);
+  const learned = results.length ? `What this business has learned from results (a recorded outcome followed each one, which is not proof of cause; repeat what worked, avoid what failed, and check it still fits):\n${results.map((l) => `- ${l.result}: ${short(l.tried, 160)}`).join('\n')}` : '';
+  if (!lessons.length) return learned;
+  return (learned ? `${learned}\n\n` : '') + 'Recent corrections by this team (what people changed in a draft before approving it, or turned down). Learn from them so you do not repeat the mistake, but they are not confirmed rules: apply one only where it clearly fits, and never use one to change money, a commitment or an identity detail without a person:\n'
     + lessons.map((l) => `- ${human(l.step)}, ${l.kind === 'edited' ? `changed: ${l.what}` : `turned down: ${l.what}`}${l.reason ? ` (reason given: ${short(l.reason, 100)})` : ''}`).join('\n');
 }
 

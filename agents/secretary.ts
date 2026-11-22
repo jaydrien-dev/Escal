@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { UTC_OFFSET_HOURS, WORKDAY_END_HOUR, WORKDAY_START_HOUR } from '../config/asks.ts';
+import { isEnabled } from '../config/flags.ts';
 import { decide, type Jev, type JevQuestion } from '../decisions/jev.ts';
 import type { Storage } from '../extraction/extract.ts';
 import { addItem, listItems } from '../memory/memory.ts';
@@ -214,7 +215,17 @@ export async function findSlots(a: Actor, o: { minutes: number; from?: Date; day
 }
 
 // What is on today and what is due, from records only, no model. Per person: their own action items; admins also see the unowned ones.
-export interface Today { date: string; events: { title: string; at: string; ref: string }[]; due: { id: string; task: string; due: string; overdue: boolean }[]; unowned: number; connected: boolean }
+export interface Today { date: string; events: { title: string; at: string; ref: string }[]; due: { id: string; task: string; due: string; overdue: boolean }[]; deadlines: { id: string; title: string; due: string; n: number; late: boolean }[]; unowned: number; connected: boolean }
+
+// Deadlines (accounting helper): the open ones that are late or due within a week, soonest first. Only for admins, and only when accounting is switched on. Counted from the list, nothing estimated.
+export async function deadlinesFor(a: Actor, now = new Date(), within = 7): Promise<Today['deadlines']> {
+  if (a.role !== 'admin' || !(await isEnabled(a.dal, 'accounting'))) return [];
+  const today = now.toISOString().slice(0, 10), until = new Date(now.getTime() + within * 86_400_000).toISOString().slice(0, 10);
+  return (await a.dal.find<{ id: string; title: string; due_on: Date | string }>('deadlines', { status: 'open' }))
+    .map((d) => ({ id: d.id, title: d.title, due: typeof d.due_on === 'string' ? d.due_on.slice(0, 10) : d.due_on.toISOString().slice(0, 10) }))
+    .filter((d) => d.due <= until).sort((x, y) => x.due.localeCompare(y.due) || x.title.localeCompare(y.title))
+    .map((d) => ({ ...d, n: Math.round((Date.parse(`${d.due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000), late: d.due < today }));
+}
 export async function dailyBrief(a: Actor, now = new Date()): Promise<Today> {
   const date = localDay(now);
   const dayStart = new Date(`${date}T00:00:00Z`).getTime() - UTC_OFFSET_HOURS * 3_600_000;
@@ -225,7 +236,7 @@ export async function dailyBrief(a: Actor, now = new Date()): Promise<Today> {
   const accounts = (await a.dal.find<{ status: string; provider: string }>('integration_connections')).some((c) => (c.provider === 'google_workspace' || c.provider === 'microsoft_365') && c.status === 'connected');
   return {
     date, events: todays,
-    due: mine.map((x) => ({ id: x.id, task: x.task, due: dayOf(x.due_on)!, overdue: dayOf(x.due_on)! < date })),
+    due: mine.map((x) => ({ id: x.id, task: x.task, due: dayOf(x.due_on)!, overdue: dayOf(x.due_on)! < date })), deadlines: await deadlinesFor(a, now),
     unowned: a.role === 'admin' ? open.filter((x) => !x.owner_profile_id).length : 0, connected: accounts,
   };
 }

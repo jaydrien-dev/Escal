@@ -2,7 +2,7 @@ import type { AddressInfo } from 'node:net';
 import { expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
 import { totpNow } from '../accounts/crypto.ts';
-import { approve, createApproval, createWorkflow, delegate, revokeDelegation, type Proposal } from '../approvals/approvals.ts';
+import { approve, createApproval, delegate, revokeDelegation, type Proposal } from '../approvals/approvals.ts';
 import { backFromAway, seenBack } from '../web/inboxextras.ts';
 import { listen } from '../web/server.ts';
 import { storage } from './fixtures.ts';
@@ -14,8 +14,7 @@ async function setup() {
   const db = await appDb(); const o = await org(db); const admin = o.actor;
   const e = await addMember(db, admin, 'e@x.test', 'employee');
   const emp = await authenticate(db, e.token);
-  const wf = await createWorkflow(admin, 'Routine');
-  const card = (change: string) => createApproval(admin.dal, { workflowId: wf, step: 's1', stepType: 'update_record', proposal: proposal(change), deadline: new Date(Date.now() + 86_400_000), createdBy: 'agent:builder', modelVersion: 'm', promptVersion: 'p' });
+  const card = (change: string) => createApproval(admin.dal, { step: 's1', proposal: proposal(change), deadline: new Date(Date.now() + 86_400_000), createdBy: 'agent:admin', modelVersion: 'm', promptVersion: 'p' });
   return { db, o, admin, emp, empId: e.profileId, card };
 }
 
@@ -46,7 +45,7 @@ test('ending the hand-over early counts as back; the Inbox shows the welcome wit
   await approve(s.emp, one);
   await revokeDelegation(s.admin, d);
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(s.db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(s.db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   try {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const jar: Record<string, string> = {};

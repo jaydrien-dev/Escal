@@ -24,7 +24,7 @@ test('in a client chat the action question and the routing question are in fligh
   const emp = await authenticate(db, (await addMember(db, admin, 'e@x.test', 'employee')).token);
   const { threadId } = await createClient(emp, 'Acme');
   const { jev, m } = slowJev();
-  await send(emp, { jev, writer, drafter: undefined as never } as ChatDeps, 'how are you today?', threadId).catch(() => undefined);
+  await send(emp, { jev, writer } as ChatDeps, 'how are you today?', threadId).catch(() => undefined);
   expect(m.calls).toBeGreaterThanOrEqual(2);
   expect(m.max).toBeGreaterThanOrEqual(2);
   expect((await messages(emp, threadId)).length).toBeGreaterThan(0);
@@ -35,7 +35,7 @@ test('in a general chat the quote-many, new-client and routing questions are in 
   const { actor: admin } = await org(db);
   const t = await newThread(admin, { title: 'General', agent: null });
   const { jev, m } = slowJev();
-  const deps = { jev, writer, drafter: undefined as never, quoter: async () => ({ lines: [] }), clientReader: async () => ({}) } as unknown as ChatDeps;
+  const deps = { jev, writer, quoter: async () => ({ lines: [] }), clientReader: async () => ({}) } as unknown as ChatDeps;
   await send(admin, deps, 'how are you today?', t).catch(() => undefined);
   expect(m.max).toBeGreaterThanOrEqual(3);
 });

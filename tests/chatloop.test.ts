@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
 import { agentChat } from '../agents/chat.ts';
 import { answerWithTools } from '../agents/chatloop.ts';
@@ -16,6 +16,9 @@ import { chunkLines, indexDocument, indexSome } from '../ingestion/chunks.ts';
 import { archiveDocument, addItem, approveItem, uploadDocument } from '../memory/memory.ts';
 import { storage } from './fixtures.ts';
 import { addMember, allowPrivacy, appDb, org } from './helpers.ts';
+
+// These tests cover the privacy layer, which is OFF by default (founder, 15 Nov 2026); they run with it switched on (PRIVACY_RULES=1).
+beforeAll(() => { process.env.PRIVACY_RULES = '1'; }); afterAll(() => { delete process.env.PRIVACY_RULES; });
 
 // Helpers answer with the right context and with tools: a context pack matched to the request, ranked search over everything the business has (facts,
 // prices and the text of stored documents), a calculator for every sum, and every figure in an answer traced to a record, the chat or a calculation.
@@ -133,7 +136,7 @@ test('the helper answers from the pack, looks up what is missing, does its sum w
   expect(r.calls).toBe(3);
   expect(r.unsupported).toEqual([]);
   expect(r.text).not.toContain('Check:');
-  expect(log[0].tools.map((t) => t.name).sort()).toEqual(['calculate', 'client_history', 'find_free_slots', 'list_quotes', 'open_actions', 'read_document', 'search_records']);
+  expect(log[0].tools.map((t) => t.name).sort()).toEqual(['calculate', 'client_history', 'decide_requirement', 'find_free_slots', 'finish_deadline', 'flag_against_requirement', 'list_artifacts', 'list_deadlines', 'list_money', 'list_quotes', 'list_requirements', 'make_diagram', 'make_document', 'open_actions', 'propose_direction_change', 'read_artifact', 'read_business_plan', 'read_document', 'read_payments', 'record_cost', 'record_post_result', 'save_deadline', 'save_marketing_doc', 'save_post_draft', 'save_requirement', 'search_records', 'start_research', 'update_business_plan']);
   expect(String(log[0].messages[0].content)).toContain('Context pack for this request'); // the pack is there before any tool is asked
   expect(String(log[0].messages[0].content)).toContain('lead time for WIDGET-A: 14 working days');
   expect(log[2].messages.filter((m) => m.role === 'tool').map((m) => m.content).join('\n')).toContain('500*4.2 = 2100');

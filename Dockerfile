@@ -4,6 +4,9 @@ ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 \
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
+# A browser and fonts, so the helpers can draw diagrams and write PDFs (artifacts/render.ts). Without it only the text forms (Markdown, Mermaid, Word, HTML) can be made. The renderer was run here with the production Node flags and BROWSER_NO_SANDBOX=1; this apt step itself was not built (no Docker on the dev machine), so check it on the first deploy. Settings shows whether the server can draw.
+RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-core && rm -rf /var/lib/apt/lists/*
+ENV BROWSER_PATH=/usr/bin/chromium BROWSER_NO_SANDBOX=1
 COPY . .
 # One disk holds the database, the uploaded files and the backups. Mount a persistent volume at /var/escal.
 RUN mkdir -p /var/escal && chown -R node:node /var/escal

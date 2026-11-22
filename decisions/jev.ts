@@ -91,11 +91,11 @@ export async function decide(a: Actor, jev: Jev, kind: Kind, q: JevQuestion, sta
 // When Jev cannot decide (outage, not sure enough), a person decides through an approval card, not a
 // side channel. The card shows why, and Jev's best guess when it had one. Nothing proceeds until it is decided.
 async function needsPersonCard(
-  a: Actor, workflowId: string, step: string, stepType: 'route' | 'extract', d: Extract<Decision, { ok: false }>,
+  a: Actor, step: string, d: Extract<Decision, { ok: false }>,
   c: { change: string; before: unknown; source: { type: string; ref: string; link: string } },
 ): Promise<string> {
   return createApproval(a.dal, {
-    workflowId, step, stepType, createdBy: 'system:jev',
+    step, createdBy: 'system:jev',
     proposal: {
       change: `${c.change} ${d.reason}`, before: c.before, after: d.label ?? null, source: c.source,
       confidence: { score: d.confidence ?? 'pending', reason: d.reason }, suggested_action: 'edit',
@@ -115,8 +115,8 @@ const EXCERPT = 1500;
 
 // State sent to Jev for routing: document type, file name, attachment count, and the first
 // 1500 characters of text (if the type has text). Nothing else.
-// With a workflowId, an item Jev cannot route becomes an approval card for a person.
-export function jevRouter(a: Actor, st: Storage, jev: Jev, extraLabels: Record<string, string> = {}, workflowId?: string): Router {
+// With withCard, an item Jev cannot route becomes an approval card for a person.
+export function jevRouter(a: Actor, st: Storage, jev: Jev, extraLabels: Record<string, string> = {}, withCard = false): Router {
   return async (item): Promise<RouteResult> => {
     const [doc] = await a.dal.find<{ type: string; file_path: string }>('source_documents', { id: item.documentId });
     const { text } = sourceOf(doc, await readFile(join(st.root, doc.file_path)));
@@ -124,8 +124,8 @@ export function jevRouter(a: Actor, st: Storage, jev: Jev, extraLabels: Record<s
       type: 'choice', instructions: 'What kind of incoming item is this?', criteria: { ...ROUTE_LABELS, ...extraLabels },
     }, { document_type: item.type, filename: item.filename, attachments: item.attachmentIds.length, text: text?.slice(0, EXCERPT) });
     if (d.ok) return { routed: true, label: d.label, confidence: d.confidence };
-    if (workflowId) {
-      await needsPersonCard(a, workflowId, 'route_item', 'route', d, {
+    if (withCard) {
+      await needsPersonCard(a, 'route_item', d, {
         change: `Where should ${item.filename} go?`, before: null,
         source: { type: 'document', ref: `source_document:${item.documentId}`, link: `/sources/${item.documentId}` },
       });
@@ -157,7 +157,7 @@ export const CONFIDENCE_QUESTION: JevQuestion = { type: 'noul', instructions: 'D
 // has text). PDF text is read with unpdf; images have no text to show Jev yet, so their fields stay
 // 'pending' for a person (scanned PDFs the same).
 // Fields below the threshold, unscored, or hit by an outage are returned in `needsHuman` with a reason.
-export async function scoreExtraction(a: Actor, st: Storage, jev: Jev, documentId: string, workflowId?: string): Promise<{ scored: number; needsHuman: { field: string; reason: string }[] }> {
+export async function scoreExtraction(a: Actor, st: Storage, jev: Jev, documentId: string, withCard = false): Promise<{ scored: number; needsHuman: { field: string; reason: string }[] }> {
   const [doc] = await a.dal.find<{ type: string; file_path: string; extracted_content: Extraction | null }>('source_documents', { id: documentId });
   const ex = doc?.extracted_content;
   const out = { scored: 0, needsHuman: [] as { field: string; reason: string }[] };
@@ -181,8 +181,8 @@ export async function scoreExtraction(a: Actor, st: Storage, jev: Jev, documentI
     }
   }
   await a.dal.update('source_documents', { extracted_content: ex }, { id: documentId });
-  if (out.needsHuman.length && workflowId) {
-    await needsPersonCard(a, workflowId, 'check_fields', 'extract', { ok: false, reason: out.needsHuman.map((n) => `${n.field}: ${n.reason}`).join(' ') }, {
+  if (out.needsHuman.length && withCard) {
+    await needsPersonCard(a, 'check_fields', { ok: false, reason: out.needsHuman.map((n) => `${n.field}: ${n.reason}`).join(' ') }, {
       change: 'Some values from this document could not be checked.', before: null,
       source: { type: 'document', ref: `source_document:${documentId}`, link: `/sources/${documentId}` },
     });

@@ -2,67 +2,67 @@
   "labelled_by": "provisional: written by the assistant from the criteria text, 6 Nov 2026. A person must confirm these labels before the numbers are trusted.",
   "routing": [
     [
-      "builder",
+      "admin",
       "Make a workflow that checks supplier prices every Monday"
     ],
     [
-      "builder",
+      "admin",
       "Where is order 1042 up to?"
     ],
     [
-      "builder",
+      "admin",
       "Has the order confirmation for PO-77 been checked?"
     ],
     [
-      "builder",
+      "admin",
       "Change our quote workflow so a manager approves anything over 5000"
     ],
     [
-      "builder",
+      "admin",
       "Run the order check on the last confirmation"
     ],
     [
-      "builder",
+      "admin",
       "Which orders are still waiting for a confirmation?"
     ],
     [
-      "builder",
+      "admin",
       "Add a step to the intake workflow to log new suppliers"
     ],
     [
-      "builder",
+      "admin",
       "Can you check if the delivery order matches the quote?"
     ],
     [
-      "sales",
+      "admin",
       "A client asked for a quote for 200 units of item A"
     ],
     [
-      "sales",
+      "admin",
       "Draft a reply to the client who wants to know about delivery dates"
     ],
     [
-      "sales",
+      "admin",
       "Reply to Mr Tan's complaint about the damaged box"
     ],
     [
-      "sales",
+      "admin",
       "Prepare a quote for client Alpha for the new item list"
     ],
     [
-      "sales",
+      "admin",
       "A client wants a discount on a bulk order, what do we say to them?"
     ],
     [
-      "sales",
+      "admin",
       "Write a polite reply saying the item is back in stock"
     ],
     [
-      "sales",
+      "admin",
       "Our client says the shipment is late, draft a reply"
     ],
     [
-      "sales",
+      "admin",
       "Arrange the delivery for the client's order on Thursday"
     ],
     [
@@ -98,91 +98,91 @@
       "Put the invoice from last week into the filing folder"
     ],
     [
-      "marketing",
+      "admin",
       "Write a short post announcing our new product line"
     ],
     [
-      "marketing",
+      "admin",
       "Draft a campaign brief for the end of year sale"
     ],
     [
-      "marketing",
+      "admin",
       "Give me three taglines for the spring promotion"
     ],
     [
-      "marketing",
+      "admin",
       "Plan a newsletter about our new opening hours"
     ],
     [
-      "marketing",
+      "admin",
       "Write the description for the new item on our website"
     ],
     [
-      "marketing",
+      "admin",
       "Create a content plan for next month"
     ],
     [
-      "marketing",
+      "admin",
       "Draft an advert for the clearance sale"
     ],
     [
-      "marketing",
+      "admin",
       "Suggest a slogan for our brand"
     ],
     [
-      "research",
+      "admin",
       "Look up what competitors charge for similar items online"
     ],
     [
-      "research",
+      "admin",
       "Find the latest import duty rates for electronics in Malaysia"
     ],
     [
-      "research",
+      "admin",
       "Research which suppliers in Vietnam export this material and report back with sources"
     ],
     [
-      "research",
+      "admin",
       "What are the current exchange rate trends between MYR and USD?"
     ],
     [
-      "research",
+      "admin",
       "Find news about port delays in Singapore this week"
     ],
     [
-      "research",
+      "admin",
       "Look into the market size for reusable packaging"
     ],
     [
-      "research",
+      "admin",
       "Research the regulations for shipping batteries"
     ],
     [
-      "research",
+      "admin",
       "Find out who the main distributors of item X are in Indonesia"
     ],
     [
-      "plan",
+      "admin",
       "Should we raise our prices by five percent?"
     ],
     [
-      "plan",
+      "admin",
       "What are our best margins by item?"
     ],
     [
-      "plan",
+      "admin",
       "Help me think about expanding into a second city"
     ],
     [
-      "plan",
+      "admin",
       "Brainstorm ways to reduce our costs"
     ],
     [
-      "plan",
+      "admin",
       "Which clients matter most to the business?"
     ],
     [
-      "plan",
+      "admin",
       "What is the biggest risk in our plan?"
     ],
     [
@@ -190,164 +190,108 @@
       "Look at the business diagram and suggest what to pause"
     ],
     [
-      "plan",
+      "admin",
       "How is the business doing this month?"
     ],
     [
-      "secretary",
+      "admin",
       "Write up the minutes of yesterday's call with the supplier"
     ],
     [
-      "secretary",
+      "admin",
       "Who is free on Thursday afternoon for a 45 minute call?"
     ],
     [
-      "secretary",
+      "admin",
       "What do I have on today?"
     ],
     [
-      "secretary",
+      "admin",
       "Find a time next week for me and Mei Ling to talk"
     ],
     [
-      "secretary",
+      "admin",
       "List the action items from the team meeting"
     ],
     [
-      "secretary",
+      "admin",
       "Remind me to follow up with Raj after the meeting on Friday"
     ],
     [
-      "secretary",
+      "admin",
       "Draft a follow-up email after our call with Acme"
     ],
     [
-      "secretary",
+      "admin",
       "What did we promise the client in the last meeting?"
-    ]
-  ],
-  "builder_kind": [
-    [
-      "build",
-      "Make a workflow that reminds us to chase late supplier replies"
     ],
     [
-      "build",
-      "Change the quote workflow to add a second approval"
+      "marketing",
+      "ok marketing agent go on pinterest and find me pictures of cargo planes"
     ],
     [
-      "build",
-      "Check that the intake workflow still works"
+      "marketing",
+      "marketing helper, draft three posts for our new range"
     ],
     [
-      "build",
-      "Build an automatic check for new price lists"
+      "research",
+      "research agent, find the price of bitcoin on coinmarketcap"
     ],
     [
-      "build",
-      "Turn the order workflow on"
+      "sales",
+      "sales agent, write to the client about the late delivery"
     ],
     [
-      "build",
-      "Add a step that logs every new client"
+      "admin",
+      "find me some pictures for a social media post"
     ],
     [
-      "work",
-      "Where is order 1042 up to?"
+      "secretary",
+      "secretary, find a time next week for me and Mei Ling to talk"
     ],
     [
-      "work",
-      "Has the order confirmation for PO-77 been checked?"
+      "sales",
+      "ask the sales agent to prepare a quote for client Alpha"
     ],
     [
-      "work",
-      "Which orders are still waiting for a confirmation?"
+      "research",
+      "research agent, look into the market size for reusable packaging"
     ],
     [
-      "work",
-      "What did the supplier confirm for order 88?"
+      "marketing",
+      "marketing agent, write a short post announcing our new product line"
     ],
     [
-      "work",
-      "Is there a mismatch on any of today's orders?"
+      "admin",
+      "plan with the team. figure out what to do"
     ],
     [
-      "work",
-      "What do we have on record for this supplier's delivery terms?"
-    ]
-  ],
-  "execution": [
-    [
-      "automatic_ok",
-      "Read the supplier price list from the email"
+      "admin",
+      "Get everyone together and plan what to do about the late supplier"
     ],
     [
-      "automatic_ok",
-      "Compare the new prices with the saved prices"
+      "accounting",
+      "Accounting agent, what is due this month?"
     ],
     [
-      "automatic_ok",
-      "Draft a reply for review"
+      "accounting",
+      "accounting agent, add a deadline for the licence renewal on 5 December"
     ],
     [
-      "automatic_ok",
-      "Look up the saved delivery terms for this supplier"
+      "accounting",
+      "Ask the accounting helper what came in this week"
     ],
     [
-      "automatic_ok",
-      "Work out the total including tax"
+      "accounting",
+      "accounting agent, record the electricity bill from yesterday"
     ],
     [
-      "automatic_ok",
-      "Read the public page for the exchange rate"
+      "admin",
+      "What bills are due this month?"
     ],
     [
-      "needs_login",
-      "Download the statement from the supplier portal after signing in"
-    ],
-    [
-      "needs_login",
-      "Log in to the courier website and check the parcel"
-    ],
-    [
-      "needs_login",
-      "Open the customer's account in the shipping portal"
-    ],
-    [
-      "needs_login",
-      "Sign in to the tax website and read the notice"
-    ],
-    [
-      "high_risk",
-      "Pay the supplier invoice"
-    ],
-    [
-      "high_risk",
-      "Transfer the deposit to the supplier's bank account"
-    ],
-    [
-      "high_risk",
-      "Read the client's bank card details and store them"
-    ],
-    [
-      "high_risk",
-      "Change the payment account number for the supplier"
-    ],
-    [
-      "needs_person",
-      "Phone the supplier to confirm the delivery"
-    ],
-    [
-      "needs_person",
-      "Visit the warehouse and count the stock"
-    ],
-    [
-      "needs_person",
-      "Hand the signed contract to the client"
-    ],
-    [
-      "needs_person",
-      "Inspect the damaged goods on site"
+      "admin",
+      "Did the payment from last week arrive?"
     ]
   ],
   "privacy": [
@@ -1034,6 +978,292 @@
     [
       "other",
       "I will check with the team first"
+    ]
+  ],
+  "task_or_talk": [
+    [
+      "chat",
+      "hi"
+    ],
+    [
+      "chat",
+      "hi i have a customer bro"
+    ],
+    [
+      "chat",
+      "hello, how are you?"
+    ],
+    [
+      "chat",
+      "thanks!"
+    ],
+    [
+      "chat",
+      "what is our margin on item-one?"
+    ],
+    [
+      "chat",
+      "how does approval work here?"
+    ],
+    [
+      "chat",
+      "I was thinking we should raise prices"
+    ],
+    [
+      "chat",
+      "what do you do?"
+    ],
+    [
+      "chat",
+      "ok"
+    ],
+    [
+      "chat",
+      "which supplier is cheapest for item-two?"
+    ],
+    [
+      "job",
+      "find the current market price of item-one from three public sites"
+    ],
+    [
+      "job",
+      "go and compare the three supplier quotes and report back"
+    ],
+    [
+      "job",
+      "draft a post announcing our new opening hours"
+    ],
+    [
+      "job",
+      "look into bulk shipping options and come back with a summary"
+    ],
+    [
+      "job",
+      "gather all the contracts that expire this quarter"
+    ],
+    [
+      "job",
+      "research what competitors charge for delivery"
+    ],
+    [
+      "job",
+      "plan with the team. figure out what to do"
+    ],
+    [
+      "job",
+      "Discuss with the team what we should do about the late shipment"
+    ]
+  ],
+  "team_or_solo": [
+    [
+      "solo",
+      "Find the latest import duty rates for electronics in Malaysia"
+    ],
+    [
+      "solo",
+      "Draft a reply to the client who wants to know about delivery dates"
+    ],
+    [
+      "solo",
+      "Check whether the delivery order matches the quote"
+    ],
+    [
+      "solo",
+      "Work out the margin on item A at 12% over cost"
+    ],
+    [
+      "solo",
+      "Look up what competitors charge for similar items online"
+    ],
+    [
+      "solo",
+      "Compare the last three supplier prices for item B"
+    ],
+    [
+      "solo",
+      "Write a short post announcing our new product line"
+    ],
+    [
+      "solo",
+      "Find a time next week for me and Mei Ling to talk"
+    ],
+    [
+      "solo",
+      "Put the signed supplier agreement into the filing and tell me where it went"
+    ],
+    [
+      "solo",
+      "Research the regulations for shipping batteries and report back with sources"
+    ],
+    [
+      "team",
+      "A new client wants 200 units of item A: research the going price, prepare a quote and write them a reply"
+    ],
+    [
+      "team",
+      "Onboard our new supplier: file their documents, set up the first order, remind us when the contract expires and send them a welcome message"
+    ],
+    [
+      "team",
+      "Plan the end of year sale: research what competitors do, work out the margins, draft the campaign and book a meeting with the team"
+    ],
+    [
+      "team",
+      "Look into who can supply this item, compare their prices, then draft a quote for the client and a follow-up email"
+    ],
+    [
+      "team",
+      "Sort out the whole renewal for the business licence: find the rules, gather the documents, prepare the form and tell the team and the client"
+    ],
+    [
+      "team",
+      "Prepare for the big client meeting on Friday: research them, pull our history with them, draft the agenda and the follow-up message"
+    ],
+    [
+      "team",
+      "plan with the team. figure out what to do"
+    ],
+    [
+      "team",
+      "Discuss with the others what we should do about Forward Freight"
+    ],
+    [
+      "team",
+      "What should we do about the late supplier? Get everyone to look at it"
+    ],
+    [
+      "team",
+      "Figure out how to get more clients this quarter, ask the team"
+    ],
+    [
+      "solo",
+      "What does the Alpha supplier amendment say about price?"
+    ],
+    [
+      "solo",
+      "Prepare the order confirmation for Northwind Traders"
+    ]
+  ],
+  "direction_change": [
+    [
+      "change",
+      "Actually I want to sell to companies instead of individuals"
+    ],
+    [
+      "change",
+      "Let us drop the weekend service and become a full-time company"
+    ],
+    [
+      "change",
+      "I think we should target students, not parents"
+    ],
+    [
+      "change",
+      "Forget what I said about the problem, the real problem is delivery times"
+    ],
+    [
+      "change",
+      "I want to change what we sell: subscriptions instead of one-off jobs"
+    ],
+    [
+      "change",
+      "Let us charge a monthly fee instead of per job"
+    ],
+    [
+      "change",
+      "New idea: let us build an app instead of doing it by hand"
+    ],
+    [
+      "change",
+      "I am moving the whole business to a different city and a different kind of customer"
+    ],
+    [
+      "change",
+      "Switch the business to selling products rather than services"
+    ],
+    [
+      "change",
+      "I think we should pivot to wholesale"
+    ],
+    [
+      "change",
+      "Maybe the customers should be restaurants, not households"
+    ],
+    [
+      "change",
+      "I do not want to do this business any more, let us do something else entirely"
+    ],
+    [
+      "change",
+      "Change the offer: we will rent things out instead of selling them"
+    ],
+    [
+      "change",
+      "Let us make money from advertising instead of from customers paying us"
+    ],
+    [
+      "change",
+      "The business is now about teaching people, not doing the work for them"
+    ],
+    [
+      "detail",
+      "What should I write on my first post?"
+    ],
+    [
+      "detail",
+      "We will start on Saturdays instead of Sundays"
+    ],
+    [
+      "detail",
+      "My budget to start is about two thousand"
+    ],
+    [
+      "detail",
+      "Can you explain what a margin is?"
+    ],
+    [
+      "detail",
+      "Add a note that I need to ask my cousin about a van"
+    ],
+    [
+      "detail",
+      "The price will be a bit higher, maybe 25 instead of 20"
+    ],
+    [
+      "detail",
+      "I will advertise on Facebook first"
+    ],
+    [
+      "detail",
+      "What are the risks I should worry about?"
+    ],
+    [
+      "detail",
+      "I have a meeting with a supplier next week"
+    ],
+    [
+      "detail",
+      "Thanks, that makes sense"
+    ],
+    [
+      "detail",
+      "Please make the summary shorter"
+    ],
+    [
+      "detail",
+      "I am worried that nobody will buy"
+    ],
+    [
+      "detail",
+      "The name of the business will be Bright Hands"
+    ],
+    [
+      "detail",
+      "Next step: call five neighbours"
+    ],
+    [
+      "detail",
+      "Can you draw a diagram of how it works?"
     ]
   ]
 }

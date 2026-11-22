@@ -37,7 +37,7 @@ const parser: QuoteParser = async (text, items) => {
 };
 const label = (r: string) => (/^(from|at |I will|Ask)/.test(r) ? 'other' : 'quote');
 const jev: Jev = allowPrivacy({ threshold: 0.7, client: { async call(s) { return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: label(String((s as { request?: string }).request ?? '')), confidence: 0.95 } } }; } } });
-const deps = { jev, quoter: parser, drafter: undefined as never, writer: undefined as never } as ChatDeps;
+const deps = { jev, quoter: parser, writer: undefined as never } as ChatDeps;
 const last = async (u: Parameters<typeof messages>[0], t: string) => (await messages(u, t)).at(-1)!;
 
 test('with NO price list at all, a one-off is quoted from the price and cost the person gives: marked, margin worked out, filed, and needing Do it like any quote', async () => {

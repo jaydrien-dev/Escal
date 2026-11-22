@@ -1,4 +1,3 @@
-import { connectorOf } from '../workflows/places.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -9,7 +8,6 @@ import { WEB_MAX_BYTES, WEB_MAX_HOPS, WEB_MIN_INTERVAL_MS } from '../config/asks
 import type { Jev } from '../decisions/jev.ts';
 import type { Storage } from '../extraction/extract.ts';
 import { uploadDocument } from '../memory/memory.ts';
-import type { Executors } from '../workflows/engine.ts';
 import { connect } from './integrations.ts';
 import { netFetch, type FetchOpts } from './net.ts';
 
@@ -109,7 +107,7 @@ export async function readPage(a: Actor, d: WebDeps, site: string, path = '/', o
   if (!(await a.dal.find('integration_connections', { provider: 'web_page', status: 'connected' })).length) fail('Reading public pages is not switched on.');
   let host = normaliseHost(site);
   if (!/^\/[A-Za-z0-9._~\-/%]*(\?[A-Za-z0-9._~\-/%=&]*)?$/.test(path)) fail('That page address is not allowed.');
-  // The Research and Builder helpers have a browser of their own: with the admin's permission (Settings) it may read any public page, not only listed ones. Every other protection stays.
+  // The helpers have a browser of their own: with the admin's permission (Settings) it may read any public page, not only listed ones. Every other protection stays.
   const open = !!o.open && (((await getOrganisation(a))?.settings ?? {}) as { open_web?: boolean }).open_web === true;
   const allowed = new Set((await listSites(a)).map((s) => s.host));
   let url = `https://${host}${path}`;
@@ -159,16 +157,7 @@ async function signInWall(a: Actor, host: string): Promise<PageResult> {
   return { status: 'needs_person', reason: 'This site wants a sign-in, so a person has to do this step.' };
 }
 
-// A `lookup` step with connector web_page and settings { site, path }. A page that needs a person stops the run for one, as any step does.
-export const webPageExecutor = (a: Actor, d: WebDeps): NonNullable<Executors['lookup']> => async ({ step }) => {
-  if (connectorOf(step) !== 'web_page') throw new Error('this kind of step is not connected yet');
-  const p = (step.params ?? {}) as { site?: string; path?: string };
-  const r = await readPage(a, d, String(p.site ?? ''), p.path ?? '/', { open: (step as { agents?: string[] }).agents?.some((x) => x === 'research' || x === 'builder') });
-  if (r.status === 'needs_person') throw new Error(r.reason);
-  return { output: { source: `source_document:${r.documentId}`, text: r.text.slice(0, 4000) } };
-};
-
-// Admin only, audited. Lets the Research and Builder helpers read any public page (still https, never a private address, no logins, no forms).
+// Admin only, audited. Lets the helpers read any public page (still https, never a private address, no logins, no forms).
 export async function setOpenWeb(a: Actor, on: boolean): Promise<void> {
   await requireAdmin(a);
   const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;

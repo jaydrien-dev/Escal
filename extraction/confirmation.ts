@@ -23,7 +23,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const same = (x: number, y: number) => Math.abs(x - y) < 1e-9;
 
 export async function checkOrderConfirmation(
-  a: Actor, st: Storage, assist: Assist, documentId: string, workflowId: string,
+  a: Actor, st: Storage, assist: Assist, documentId: string,
 ): Promise<{ extraction: Extraction; orders: OrderResult[] }> {
   const extraction = await extractDocument(a, st, assist, documentId, 'order');
   const orders: OrderResult[] = [];
@@ -98,7 +98,7 @@ export async function checkOrderConfirmation(
     let approvalId: string | undefined;
     if (reasons.length) {
       approvalId = await createApproval(a.dal, {
-        workflowId, step: 'confirmation_compare', stepType: 'compare', createdBy: 'agent:builder',
+        step: 'confirmation_compare', createdBy: 'agent:sales',
         modelVersion: assist.model, promptVersion: assist.promptVersion,
         proposal: {
           change: `Order ${ref} does not match: ${reasons.join(' ')}${margin ? ` Margin on this line moves from ${margin.before} to ${margin.after}.` : ''}${notes.length ? ` Also note: ${notes.join(' ')}` : ''}`,

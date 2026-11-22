@@ -18,7 +18,7 @@ export interface Media { kind: 'pdf' | 'image'; bytes: Buffer; mediaType?: strin
 // The model used its whole allowance (a long message, or a model that thinks a lot) and left nothing usable. Said plainly, never as "unreachable".
 export class CutOffError extends Error {}
 
-// strict: a reply that was cut short is an error, not a half answer (the Builder needs the whole definition). effort: less thinking, more answer.
+// strict: a reply that was cut short is an error, not a half answer (a workflow draft needs the whole definition). effort: less thinking, more answer.
 // How hard the model thinks before it answers. A call can ask for a level; otherwise LLM_EFFORT (low, medium or high) applies to every call, so
 // the whole team can be made to think harder by one setting. More thinking costs more tokens and time, and the thinking counts toward the reply's room.
 const LEVELS = ['low', 'medium', 'high'];
@@ -31,11 +31,17 @@ export async function modelPrices(): Promise<Record<string, { input: number; out
 }
 
 // Tokens used so far in this process, for comparing models by cost (evals/models.ts). Nothing else reads it.
+// A local server (LLM_BASE_URL set: Ollama, vLLM and the like) needs no OpenRouter key; the hosted default still does.
+const apiKey = (): string => {
+  const k = process.env.OPENROUTER_API_KEY;
+  if (k) return k;
+  if (process.env.LLM_BASE_URL) return 'local';
+  throw new Error('OPENROUTER_API_KEY is not set');
+};
 export const meter = { calls: 0, input: 0, output: 0 };
 
 export async function complete(o: { system?: string; user: string; maxTokens: number; media?: Media; strict?: boolean; effort?: 'low' | 'medium' | 'high' }): Promise<string> {
-  const key = process.env.OPENROUTER_API_KEY;
-  if (!key) throw new Error('OPENROUTER_API_KEY is not set');
+  const key = apiKey();
   const model = modelName();
   const m = o.media;
   const content = !m ? o.user : [
@@ -70,8 +76,7 @@ export interface ModelTurn { content: string; toolCalls: { id: string; name: str
 export type Brain = (req: { system: string; messages: ChatMsg[]; tools: ToolSpec[]; maxTokens: number }) => Promise<ModelTurn>;
 
 export const llmBrain: Brain = async ({ system, messages, tools, maxTokens }) => {
-  const key = process.env.OPENROUTER_API_KEY;
-  if (!key) throw new Error('OPENROUTER_API_KEY is not set');
+  const key = apiKey();
   const res = await fetch(`${process.env.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1'}/chat/completions`, {
     method: 'POST',
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },

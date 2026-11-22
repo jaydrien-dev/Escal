@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { chromium, type Page } from 'playwright-core';
 import { expect, test } from 'vitest';
 import { totpNow } from '../accounts/crypto.ts';
-import { createApproval, createWorkflow } from '../approvals/approvals.ts';
+import { createApproval } from '../approvals/approvals.ts';
 import { startTask } from '../agents/team.ts';
 import { askForm } from '../chat/forms.ts';
 import { newThread } from '../chat/chat.ts';
@@ -24,7 +24,7 @@ test.skipIf(!findBrowser())('the dynamic cards in a real browser', async () => {
   mkdirSync(SHOTS, { recursive: true });
   const db = await appDb(); const o = await org(db); const a = o.actor; const st = storage();
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(db, st, 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(db, st, 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   const browser = await chromium.launch({ executablePath: findBrowser()!, headless: true });
   try {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -80,8 +80,7 @@ test.skipIf(!findBrowser())('the dynamic cards in a real browser', async () => {
     expect(page.url()).toContain(`/chat/t/${thread}`);
 
     // 5. the Inbox: a card with snooze chips, the away strip, and a pointer to a chat that is waiting
-    const wf = await createWorkflow(a, 'Follow-up');
-    const ap = await createApproval(a.dal, { workflowId: wf, step: 's1', stepType: 'update_record', createdBy: 'agent:builder', modelVersion: 'm', promptVersion: 'p', deadline: new Date(Date.now() + 86_400_000),
+    const ap = await createApproval(a.dal, { step: 's1', createdBy: 'agent:admin', modelVersion: 'm', promptVersion: 'p', deadline: new Date(Date.now() + 86_400_000),
       proposal: { change: 'Change the WIDGET-B price from 1,200 to 1,350 USD.', before: { price: 1200 }, after: { price: 1350 }, source: { type: 'email', ref: 'source_document:a#1', link: '/s' }, confidence: { score: 'pending', reason: 'r' }, suggested_action: 'approve' } });
     const t1 = await startTask(a, 'admin', 'File the statements');
     await a.dal.update('agent_tasks', { status: 'done', thread_id: thread, result: { summary: 'Filed 3 statements and found nothing odd.', evidence: [] } }, { id: t1 });
@@ -89,13 +88,13 @@ test.skipIf(!findBrowser())('the dynamic cards in a real browser', async () => {
     void askForm(a.dal, { spec: { title: 'Sign in to shop.example.test', remember: 'Remember', fields: [{ key: 'u', label: 'Username', type: 'text' }] }, threadId: other, waitMs: 60_000 });
     await new Promise((ok) => setTimeout(ok, 100));
     await page.goto(`${base}/inbox`);
-    await page.locator('.snoozechips').first().waitFor();
+    await page.locator('.snoozechips:visible').first().waitFor(); // the bell's menu holds hidden copies of the chips; the card in the page is the one a person sees
     await shot('inbox');
     expect(await page.locator('.formcard').count(), 'no form in the Inbox').toBe(0);
     expect(await page.locator('a:has-text("Answer in Needs a sign-in")').count(), 'a pointer to the waiting chat').toBe(1);
     expect(await page.locator('.awaystrip').count()).toBe(1);
     expect(await page.locator('.card', { hasText: 'WIDGET-B' }).count()).toBe(1);
-    await page.click('.snoozechips button[value=tomorrow]');
+    await page.click('.snoozechips:visible button[value=tomorrow]');
     await page.waitForLoadState('load');
     expect(await page.locator('.card', { hasText: 'WIDGET-B' }).count(), 'a snoozed card is gone until tomorrow').toBe(0);
     void ap;

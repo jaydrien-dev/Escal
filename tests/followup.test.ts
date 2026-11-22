@@ -7,7 +7,7 @@ import { businessDaysBetween, sweepQuiet } from '../chat/followup.ts';
 import { intakeClientMail } from '../chat/intake.ts';
 import { doIt, prepareQuote, type QuoteParser } from '../chat/session.ts';
 import type { Jev } from '../decisions/jev.ts';
-import { setDailyLimit } from '../workflows/usage.ts';
+import { setDailyLimit } from '../config/usage.ts';
 import { addMember, allowPrivacy, appDb, org } from './helpers.ts';
 
 async function setup() {

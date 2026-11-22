@@ -125,7 +125,7 @@ const quoter: QuoteParser = async (text, items) => {
   const m = text.match(/(\d+)%/);
   return item ? { lines: [{ item, quantity: q ? Number(q[1]) : undefined, markup: m ? Number(m[1]) / 100 : undefined }] } : { lines: [] };
 };
-const dep = (jev: Jev) => ({ jev, quoter, drafter: undefined as never, writer: undefined as never }) as ChatDeps;
+const dep = (jev: Jev) => ({ jev, quoter, writer: undefined as never }) as ChatDeps;
 
 test('say it, preview it, do it: the employee asks for a quote, sees exactly what it is, and one button approves it and moves the client', async () => {
   const { admin, employee } = await setup();
@@ -384,17 +384,27 @@ test('payments are marked by hand: received moves the client to Paid; not receiv
 
 test('Sales, Marketing and Admin start a job when told to, in a client chat or any other; the result is posted back with its sources; a plain question is just answered', async () => {
   const { admin, employee } = await setup();
-  const brain: Brain = disciplinedBrain(async () => ({ content: '', toolCalls: [{ id: 't1', name: 'report', args: { summary: 'Found three options.' } }] }));
+  // The team is a script: the Admin plans one task for Sales, Sales agrees, does it, and the Admin sums up. `planSeen` is what the Admin was shown when it planned.
+  let planSeen = '';
+  const say = (o: object) => ({ content: JSON.stringify(o), toolCalls: [] });
+  const brain: Brain = disciplinedBrain(async (req) => {
+    if (req.tools.length) return { content: '', toolCalls: [{ id: 't1', name: 'report', args: { summary: 'Found three options.' } }] };
+    const last = String((req.messages.at(-1) as { content: string }).content), step = /^Step (\w+)\./.exec(last)?.[1];
+    if (step === 'PLAN') { planSeen = last; return say({ note: 'I will have Sales look.', tasks: [{ agent: 'sales', task: 'Find who else could supply the item' }] }); }
+    if (step === 'DEBATE') return say({ stance: 'agree', say: 'Fine.' });
+    if (step === 'DECIDE') return say({ summary: 'Found three options.', next: [], needs_person: '' });
+    return say({});
+  });
   const jev: Jev = allowPrivacy({ threshold: 0.7, client: { async call(state, qs) {
     const crit = Object.keys((qs.q as { criteria: object }).criteria);
     const text = String((state as { request?: string }).request ?? '');
-    const choice = crit.includes('builder') ? (/caption|launch/.test(text) ? 'marketing' : /file|admin/.test(text) ? 'admin' : 'sales')
-      : crit.includes('job') && crit.includes('chat') ? (/^go and|^please go/.test(text) ? 'job' : 'chat') : 'other';
+    const choice = (crit.includes('plan') && crit.includes('admin')) ? (/caption|launch/.test(text) ? 'marketing' : /file|admin/.test(text) ? 'admin' : 'sales')
+      : crit.includes('job') && crit.includes('chat') ? (/^go and|^please go/.test(text) ? 'job' : 'chat') : crit.includes('solo') && crit.includes('team') ? 'team' : 'other';
     return { model: 'jev-test-1', answers: { q: { type: 'choice', choice, confidence: 0.95 } } };
   } } });
   const writer = { model: 'm', promptVersion: 'p', async write() { return 'Just an answer.'; } };
-  const deps = { jev, writer, drafter: undefined as never, team: { brain, st: storage(), jev } } as ChatDeps;
-  const wait = async (tid: string, needle: string) => { for (let i = 0; i < 60; i++) { if ((await messages(admin, tid)).some((m) => m.content.includes(needle))) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
+  const deps = { jev, writer, team: { brain, st: storage(), jev } } as ChatDeps;
+  const wait = async (tid: string, needle: string) => { for (let i = 0; i < 300; i++) { if ((await messages(admin, tid)).some((m) => m.content.includes(needle))) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
 
   const client = await createClient(employee, 'Jobber');
   await addNote(employee, jevGeneral, client.threadId, 'Likes item-one');
@@ -402,16 +412,19 @@ test('Sales, Marketing and Admin start a job when told to, in a client chat or a
   await sendMsg(employee, { ...deps, quoter }, 'go and find out who else could supply item-one', client.threadId);
   // in a client chat the message first goes through the client actions: "other", then routed to Sales, then the job decision
   expect(await wait(client.threadId, 'Found three options.')).toBe(true);
-  expect((await messages(admin, client.threadId)).some((m) => m.content.includes('I have started on it'))).toBe(true);
-  const [task] = await admin.dal.find<{ agent: string; context: string | null; status: string; thread_id: string }>('agent_tasks');
-  expect(task).toMatchObject({ agent: 'sales', status: 'done', thread_id: client.threadId });
-  expect(task.context).toContain('Likes item-one'); // the client's notes go with the job
+  expect((await messages(admin, client.threadId)).some((m) => m.content.includes('pulling the team in'))).toBe(true);
+  for (let i = 0; i < 300 && !(await admin.dal.find("audit_log", { action: "swarm.done" })).length; i++) await new Promise((r) => setTimeout(r, 50));
+  const jobs = await admin.dal.find<{ agent: string; status: string; thread_id: string; parent_id: string | null }>('agent_tasks');
+  expect(jobs.find((j) => !j.parent_id)).toMatchObject({ agent: 'admin', status: 'done', thread_id: client.threadId }); // the Admin leads every job (16 Nov 2026)
+  expect(jobs.filter((j) => j.parent_id).map((j) => j.agent)).toEqual(['sales']); // and calls in only the colleague the job needs
+  expect(planSeen).toContain('Likes item-one'); // the client's notes go with the job
 
   // marketing, in a chat that is not about a client
   const free = await newThread(admin, { title: 'Ideas', agent: null });
   await sendMsg(admin, deps, 'go and draft three launch captions', free);
   expect(await wait(free, 'Found three options.')).toBe(true);
-  expect((await admin.dal.find<{ agent: string }>('agent_tasks')).map((t) => t.agent).sort()).toEqual(['marketing', 'sales']);
+  for (let i = 0; i < 300 && (await admin.dal.find("audit_log", { action: "swarm.done" })).length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+  expect((await admin.dal.find<{ agent: string; parent_id: string | null }>('agent_tasks')).filter((t) => !t.parent_id).map((t) => t.agent)).toEqual(['admin', 'admin']); // both jobs were led by the Admin
 
   // a question is answered in the chat; no job is started
   const before = (await admin.dal.find('agent_tasks')).length;
@@ -555,10 +568,9 @@ test('a price confirmed more than 90 days ago is flagged on the quote, not block
 
 test('the owner view flags what is unlike the usual workflow: an order check that did not match, a difference, and any unanswered question (older than 5 days counted again)', async () => {
   const { admin } = await setup();
-  const { createApproval, createWorkflow } = await import('../approvals/approvals.ts');
+  const { createApproval } = await import('../approvals/approvals.ts');
   expect((await ownerView(admin))!.exceptions).toEqual([]);
-  const wf = await createWorkflow(admin, 'Orders');
-  await createApproval(admin.dal, { workflowId: wf, step: 'confirmation_compare', stepType: 'compare', createdBy: 'agent:builder', modelVersion: 'm', promptVersion: 'p',
+  await createApproval(admin.dal, { step: 'confirmation_compare', createdBy: 'agent:admin', modelVersion: 'm', promptVersion: 'p',
     proposal: { change: 'Order O-1 does not match.', before: {}, after: {}, source: { type: 'order_confirmation', ref: 'source_document:x', link: '/sources/x' }, confidence: { score: 'pending', reason: 'r' }, suggested_action: 'edit' } });
   for (const kind of ['step_question', 'job_question', 'shadow_difference']) await admin.dal.insert('inbox_items', { id: randomUUID(), kind, detail: {}, status: 'open' });
   const count = (v: Awaited<ReturnType<typeof ownerView>>, key: string) => v!.exceptions.find((x) => x.key === key)?.n;
@@ -581,12 +593,12 @@ test('every employee may bring in a client, and the whole team then sees it with
 import { send as chatSend } from '../chat/chat.ts';
 const jevClientChat = (label: string): Jev => allowPrivacy({ threshold: 0.7, client: { async call(state, qs) {
   const crit = Object.keys((qs.q as { criteria: object }).criteria);
-  const choice = crit.includes('client') ? label : crit.includes('quote_many') ? 'other' : crit.includes('builder') ? 'strategy' : 'other';
+  const choice = crit.includes('client') ? label : crit.includes('quote_many') ? 'other' : (crit.includes('plan') && crit.includes('admin')) ? 'strategy' : 'other';
   return { model: 'jev-test-1', answers: { q: { type: 'choice', choice, confidence: 0.95 } } };
 } } });
 const reader = async (t: string) => ({ name: t.match(/called ([A-Z][a-z]+(?: [A-Z][a-z]+)*)/)?.[1] });
 const wr = { model: 'm', promptVersion: 'p', async write() { return 'ok'; } };
-const cdep = (jev: Jev, withReader = true) => ({ jev, clientReader: withReader ? reader : undefined, quoter, drafter: undefined as never, writer: wr }) as ChatDeps;
+const cdep = (jev: Jev, withReader = true) => ({ jev, clientReader: withReader ? reader : undefined, quoter, writer: wr }) as ChatDeps;
 const lastSaid = async (a: Awaited<ReturnType<typeof setup>>['admin'], id: string) => (await messages(a, id)).at(-1)!.content;
 
 test('a chat about a new client asks for what is missing, one thing at a time, and then becomes that client\'s session with its email', async () => {
@@ -692,6 +704,28 @@ test('a short answer to the helper\'s question ("alpha") is read with the reques
   const done = (await messages(employee, mine.threadId)).at(-1)!;
   expect(done.content).toContain('10 × item-two at 27.5 USD per kg');
   expect(done.approval_id).toBeTruthy();
+});
+
+test('after the helper asks a question, a request for ANOTHER helper is not taken as the answer (it went to the quote helper before: "research agent, find bitcoin prices")', async () => {
+  const { admin, employee } = await setup();
+  const sup2 = randomUUID();
+  await admin.dal.insert('counterparties', { id: sup2, type: 'supplier', name: 'Supplier Alpha', terms: {} });
+  await priced(admin, [{ item: 'item-two', cost: 30 }]);
+  await admin.dal.insert('prices', { id: randomUUID(), counterparty_id: sup2, item: 'item-two', value: 25, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#2' }); // two suppliers: the helper has to ask which
+  const mine = await createClient(employee, 'Mine');
+  const jev: Jev = allowPrivacy({ threshold: 0.7, client: { async call(st, qs) {
+    const r = String((st as { request?: string }).request ?? ''), q = (qs as { q?: { criteria?: Record<string, string> } }).q;
+    const routing = !!q?.criteria && 'research' in q.criteria;
+    const choice = routing ? (/bitcoin|research/i.test(r) ? 'research' : 'sales') : /quote/i.test(r) ? 'quote' : 'other';
+    return { model: 'jev-test-1', answers: { q: { type: 'choice', choice, confidence: 0.95 } } };
+  } } });
+  await send(employee, dep(jev), 'quote him 10 item-two at 10%', mine.threadId);
+  expect((await messages(employee, mine.threadId)).at(-1)!.label).toBe('question'); // the quote helper is waiting for an answer
+  const before = (await messages(employee, mine.threadId)).length;
+  await send(employee, dep(jev), 'research agent pls help me find a list of bitcoin prices from this month', mine.threadId);
+  const after = (await messages(employee, mine.threadId)).slice(before);
+  expect(after.some((m) => /could not tell what to quote|Say which supplier/.test(m.content))).toBe(false);
+  expect(after.at(-1)!.agent).toBe('research'); // it went to the Research helper, where Jev's routing sent it
 });
 
 test('helpers are told how "Do it" works and whether sending is on, live; they are never sent looking for someone with send rights', async () => {

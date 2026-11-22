@@ -89,7 +89,7 @@ test('ops: checks an order confirmation and reports where the order stands', asy
   await reject(s.admin, r.orders[0].approvalId!, 'checked with supplier');
   expect((await orderStatus(s.admin, ref)).text).toMatch(/has been decided/);
   expect((await orderStatus(s.admin, 'NO-SUCH')).text).toMatch(/no order confirmation on file/);
-  const out = (await listOutputs(s.admin, 'builder')) as { kind: string; model_version: string }[];
+  const out = (await listOutputs(s.admin, 'sales')) as { kind: string; model_version: string }[];
   expect(out.map((o) => o.kind)).toContain('order_confirmation_check');
 });
 
@@ -182,19 +182,19 @@ test('chat: every helper reads the whole business memory, current facts only, an
   const general = await fact(s, 'spring-promo', 'status', 'running until 30 June');
   const money = await fact(s, 'widget', 'price', 12);
   await addItem(s.admin, jev, { type: 'fact', entityKey: 'autumn-promo', field: 'status', value: 'planned', sourceReference: 'source_document:test#line 2' }); // proposed, never shown
-  const ask = async (agent: 'marketing' | 'sales' | 'builder' | 'admin') => {
+  const ask = async (agent: 'marketing' | 'sales' | 'admin') => {
     const w = writerStub('ok');
     await agentChat(s.admin, agent, 'do we have any promo running?', w);
     return w.calls[0];
   };
-  for (const agent of ['marketing', 'sales', 'builder', 'admin'] as const) {
+  for (const agent of ['marketing', 'sales', 'admin'] as const) {
     const seen = await ask(agent);
     expect(seen, agent).toContain('spring-promo status: "running until 30 June" [Verified]');
     expect(seen, agent).toContain('widget price: 12'); // money too: nothing is held back by the kind of helper
     expect(seen, agent).not.toContain('autumn-promo'); // a proposal is not on record
   }
   expect((await s.admin.dal.find<{ item_id: string; output_type: string }>('memory_usage', { item_id: general })).every((u) => u.output_type === 'chat_reply')).toBe(true);
-  expect(await s.admin.dal.find('memory_usage', { item_id: money })).toHaveLength(4); // all four used it
+  expect(await s.admin.dal.find('memory_usage', { item_id: money })).toHaveLength(3); // all three used it
 
   const empty = writerStub('ok');
   await agentChat((await setup()).admin, 'marketing', 'anything?', empty);
@@ -284,7 +284,7 @@ test('an agent-made quote line carries the price id and cost the order check rea
 
 // --- Versions, pausing, sending, isolation -----------------------------------------------------------
 
-test('every output records its model, prompt and workflow, and is audited', async () => {
+test('every output records its model and prompt, and is audited', async () => {
   const s = await setup();
   await fact(s, 'brand/voice', 'tone', 'Plain.');
   await draftBrief(s.admin, writerStub('Brief.'), { goal: 'g', audience: 'a' });
@@ -293,7 +293,6 @@ test('every output records its model, prompt and workflow, and is audited', asyn
   const outs = (await listOutputs(s.admin)) as { kind: string; model_version: string; prompt_version: string; workflow_id: string }[];
   expect(outs.find((o) => o.kind === 'campaign_brief')).toMatchObject({ model_version: 'test-model', prompt_version: 'test-w1' });
   expect(outs.find((o) => o.kind === 'quote_draft')).toMatchObject({ model_version: 'none', prompt_version: 'none' });
-  expect(outs.every((o) => o.workflow_id)).toBe(true);
   const audited = (await listAudit(s.admin.dal)).filter((x) => (x as { action: string }).action === 'agent.output') as unknown as { model_version: string; actor: string }[];
   expect(audited.map((x) => x.actor).sort()).toEqual(['agent:marketing', 'agent:sales']);
   expect(audited.find((x) => x.actor === 'agent:marketing')!.model_version).toBe('test-model');

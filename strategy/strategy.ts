@@ -4,12 +4,10 @@ import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts
 import { AGENT_NAME, AGENTS, emit, gate, NONE, pausedAgents } from '../agents/core.ts';
 import { earlier, type Turn, type Writer } from '../agents/writer.ts';
 import { brief } from '../agents/brief.ts';
-import { workflowAccuracy } from '../approvals/approvals.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { isEnabled } from '../config/flags.ts';
 import { listCurrent } from '../memory/memory.ts';
 import { startResearch } from '../agents/research.ts';
-import { startRun, type Executors } from '../workflows/engine.ts';
 
 // Planning (the Admin helper's strategy work) and its workspace (spec 6.1, 6.4). It reads one tenant's records and proposes. It cannot act:
 // every recommendation is an approval card, a node edit is a draft until its card is approved, and only an
@@ -19,8 +17,8 @@ export const NODE_STATUSES = ['idea', 'researched', 'proposed', 'approved', 'act
 export type NodeStatus = (typeof NODE_STATUSES)[number];
 export interface Evidence { ref: string; note: string }
 export interface NodeRow {
-  id: string; kind: 'department' | 'workflow'; origin: 'mapped' | 'brainstorm' | 'intake'; label: string; status: NodeStatus;
-  workflow_id: string | null; evidence: Evidence[]; grounding: string[]; links: string[];
+  id: string; kind: 'department'; origin: 'mapped' | 'brainstorm' | 'intake'; label: string; status: NodeStatus;
+  evidence: Evidence[]; grounding: string[]; links: string[];
   draft: { label?: string; links?: string[]; approval_id: string } | null;
 }
 interface Msg { id: string; seq: number | string; role: 'user' | 'agent'; content: string; label: string | null; node_id: string | null; agent: string | null; thread_id: string | null }
@@ -53,7 +51,7 @@ export async function workspace(a: Actor) {
   return { messages, nodes, research };
 }
 
-// One prompt, then the diagram (existing businesses): the departments and the workflows already on file.
+// One prompt, then the diagram (existing businesses): the departments (the helpers).
 export async function firstRun(a: Actor, prompt: string) {
   await gate(a, 'admin');
   if ((await a.dal.find('strategy_nodes')).length) throw new AccountError('the diagram is already set up');
@@ -63,13 +61,8 @@ export async function firstRun(a: Actor, prompt: string) {
   for (const g of AGENTS) {
     await a.dal.insert('strategy_nodes', { id: randomUUID(), kind: 'department', origin: 'mapped', label: AGENT_NAME[g].replace(/ agent$/, ''), status: paused.includes(g) ? 'paused' : 'active' });
   }
-  const agentNames = new Set(Object.values(AGENT_NAME));
-  const workflows = (await a.dal.find<{ id: string; name: string; active_version_id: string | null }>('workflows')).filter((w) => !agentNames.has(w.name));
-  for (const w of workflows) {
-    await a.dal.insert('strategy_nodes', { id: randomUUID(), kind: 'workflow', origin: 'mapped', label: w.name, workflow_id: w.id, status: w.active_version_id ? 'active' : 'idea' });
-  }
-  await say(a, 'agent', `I have mapped ${AGENTS.length} departments and ${workflows.length} workflow(s) from what is on file. Only Active items run. Tell me what to look at next.`);
-  await appendAudit(a.dal, { actor: 'agent:admin', action: 'diagram.created', entity: `tenant:${a.dal.tenantId}`, after: { departments: AGENTS.length, workflows: workflows.length } });
+  await say(a, 'agent', `I have mapped ${AGENTS.length} departments. Only Active items run. Tell me what to look at next.`);
+  await appendAudit(a.dal, { actor: 'agent:admin', action: 'diagram.created', entity: `tenant:${a.dal.tenantId}`, after: { departments: AGENTS.length } });
 }
 
 // --- Evidence, go or no-go, activation ------------------------------------------------------------------
@@ -89,7 +82,7 @@ async function recommend(a: Actor, r: Rec) {
   const out = await emit(a, 'admin', {
     id, kind: 'recommendation', v: NONE, content: { key: r.key, text: r.text, refs: r.refs },
     card: {
-      step: 'strategy_recommendation', stepType: 'request_approval', change: r.text, before: null, after: { recommendation: r.text, evidence: r.refs },
+      step: 'strategy_recommendation', change: r.text, before: null, after: { recommendation: r.text, evidence: r.refs },
       source: r.source, confidence: { score: 'pending', reason: r.reason }, suggested_action: 'approve',
     },
   });
@@ -124,15 +117,11 @@ export async function settleRecommendation(a: Actor, recId: string) {
   return ap.status;
 }
 
-// Approved -> Active is an admin's decision. A workflow node also needs its workflow turned on through the builder path.
+// Approved -> Active is an admin's decision.
 export async function activateNode(a: Actor, nodeId: string) {
   await requireAdmin(a);
   const n = await node(a, nodeId);
   if (n.status !== 'approved') throw new AccountError(`"${n.label}" must be approved before it can be turned on`);
-  if (n.workflow_id) {
-    const [wf] = await a.dal.find<{ active_version_id: string | null }>('workflows', { id: n.workflow_id });
-    if (!wf?.active_version_id) throw new AccountError('its workflow has not been turned on yet; that follows the normal builder path');
-  }
   await move(a, n, 'active', a.profileId);
 }
 
@@ -143,15 +132,7 @@ export async function setNodePaused(a: Actor, nodeId: string, paused: boolean) {
   await move(a, n, paused ? 'paused' : 'active', a.profileId);
 }
 
-// Only an Active node runs, and only through the workflow engine (which checks the workflow's own live version).
-export async function runNode(a: Actor, nodeId: string, trigger: { type: string }, ex: Executors = {}) {
-  const n = await node(a, nodeId);
-  if (n.status !== 'active') throw new AccountError(`"${n.label}" is ${n.status}, so it does not run`);
-  if (!n.workflow_id) throw new AccountError(`"${n.label}" is a department; it has no workflow to run`);
-  return startRun(a.dal, n.workflow_id, trigger, ex);
-}
-
-// Editing a node writes a draft and raises a card. The node and its workflow stay as they are until the card is approved.
+// Editing a node writes a draft and raises a card. The node stays as it is until the card is approved.
 export async function editNode(a: Actor, nodeId: string, change: { label?: string; links?: string[] }) {
   await gate(a, 'admin');
   const n = await node(a, nodeId);
@@ -163,7 +144,7 @@ export async function editNode(a: Actor, nodeId: string, change: { label?: strin
   const out = await emit(a, 'admin', {
     kind: 'node_edit', v: NONE, content: { node_id: n.id, change },
     card: {
-      step: 'node_edit', stepType: 'request_approval', change: `Change "${n.label}" on the business diagram?`,
+      step: 'node_edit', change: `Change "${n.label}" on the business diagram?`,
       before: { label: n.label, links: n.links }, after: { label: change.label ?? n.label, links: change.links ?? n.links },
       source: { type: 'node', ref: `node:${n.id}`, link: `/business/${n.id}` }, confidence: { score: 'pending', reason: 'A change made by a person; nothing live is touched' }, suggested_action: 'approve',
     },
@@ -234,11 +215,9 @@ export async function analyse(a: Actor) {
   const margins = quotes.filter((q) => q.margin !== null).map((q) => Number(q.margin));
   const byStatus: Record<string, number> = {};
   for (const q of quotes) byStatus[q.status] = (byStatus[q.status] ?? 0) + 1;
-  const workflows = [];
-  for (const w of await a.dal.find<{ id: string; name: string }>('workflows')) workflows.push({ name: w.name, ...(await workflowAccuracy(a.dal, w.id)) });
   return {
     recommendations: made,
-    report: { priceMoves: moves, quotes: { byStatus, averageMargin: margins.length ? margins.reduce((s, m) => s + m, 0) / margins.length : null }, workflows },
+    report: { priceMoves: moves, quotes: { byStatus, averageMargin: margins.length ? margins.reduce((s, m) => s + m, 0) / margins.length : null } },
   };
 }
 

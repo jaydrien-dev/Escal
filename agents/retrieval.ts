@@ -2,6 +2,7 @@ import type { Actor } from '../accounts/accounts.ts';
 import type { Storage } from '../extraction/extract.ts';
 import { indexSome } from '../ingestion/chunks.ts';
 import { isExpired, listItems, type Item } from '../memory/memory.ts';
+import { privacyOn } from '../memory/privacy.ts';
 
 // Finding the right context for a request (founder, 11 Nov 2026: "top-tier context"). Instead of handing a helper the first twenty facts, the request
 // is turned into search terms and ranked against everything the business has: facts and observations (by key, field and value), prices (by item),
@@ -50,7 +51,7 @@ export async function retrieve(a: Actor, st: Storage | undefined, text: string, 
       const [d] = await a.dal.find<{ filename: string | null }>('source_documents', { id: c.document_id });
       const items = await a.dal.find<{ status: string; type: string; restricted: boolean; author: string }>('memory_items', { document_id: c.document_id });
       // An archived or withheld document is not used, and a restricted one only by whoever may see it (the same rule as listing it).
-      names.set(c.document_id, { name: d?.filename ?? 'a document', ok: !items.some((i) => i.type === 'document' && (['retired', 'withheld', 'rejected'].includes(i.status) || (i.restricted && a.role !== 'admin' && i.author !== a.profileId))) });
+      names.set(c.document_id, { name: d?.filename ?? 'a document', ok: !items.some((i) => i.type === 'document' && (['retired', 'withheld', 'rejected'].includes(i.status) || (privacyOn() && i.restricted && a.role !== 'admin' && i.author !== a.profileId))) });
     }
     const doc = names.get(c.document_id)!;
     if (!doc.ok) continue;

@@ -8,7 +8,7 @@ import { PASSWORD, SCENARIOS, USER, startScenarioSite } from '../evals/portal/sc
 import { ingest } from '../ingestion/ingest.ts';
 import { addPortal, setPortalsOn } from '../portals/portals.ts';
 import { runPortal, type Machine } from '../portals/runner.ts';
-import { viewFor, viewInput, viewShot } from '../portals/takeover.ts';
+import { drive, takeOver } from '../portals/screens.ts';
 import { formCards } from '../web/formcard.ts';
 import { storage } from './fixtures.ts';
 import { allowPrivacy, appDb, disciplined, org } from './helpers.ts';
@@ -105,14 +105,14 @@ test.skipIf(!findBrowser())('the full take-over: the helper meets a check only a
     for (let i = 0; i < 200; i++) {
       const [f] = await openForms(s.a, thread);
       if (f?.spec.takeover) {
-        const shot = await viewShot(s.a, thread, f.id);
-        expect(shot.jpeg.subarray(0, 2).toString('hex')).toBe('ffd8');
+        const screen = f.spec.takeover.runId;
+        await takeOver(s.a, screen); // what clicking the chat's own screen does: at once, no question
         expect(session.takeover).toBe(true);
         const box = (await session.page.locator('input[type=checkbox]').boundingBox())!;
-        await viewInput(s.a, thread, f.id, { kind: 'click', x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) });
-        await viewInput(s.a, thread, f.id, { kind: 'type', text: 'a-secret-typed-by-the-person' });
+        await drive(s.a, screen, { kind: 'click', x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) });
+        await drive(s.a, screen, { kind: 'type', text: 'a-secret-typed-by-the-person' });
         const card = formCards(C, [f]);
-        expect(card).toContain(`/chat/t/${thread}/takeover/${f.id}`); expect(card).toContain('Hand back'); expect(card).toContain('Open the live view');
+        expect(card).toContain('Hand back'); expect(card).toContain(`data-takeover-screen="${screen}"`); expect(card).not.toContain('/takeover/'); expect(card).not.toContain('Open the live view'); // no page of its own: the chat's screen is the view
         await answerForm(s.a, f.id, {}, false); // hand back
         return f.id;
       }
@@ -122,14 +122,13 @@ test.skipIf(!findBrowser())('the full take-over: the helper meets a check only a
   })();
   try {
     const out = await runPortal(s.a, { machine, st: s.st, decide }, { portal: p.name, goal: 'Get the delivery status', requestedBy: 'agent:admin', threadId: thread });
-    const formId = await person;
+    await person;
     expect(out.status).toBe('done'); expect(out.answer).toContain('status page');
     expect(site.ctx.log).toContain('captcha-click'); // the person's click really reached the page
     expect(session.takeover).toBe(false);
-    await expect(viewFor(s.a, thread, formId)).rejects.toThrow('not open any more'); // the view is closed
-    const ended = (await s.a.dal.find<{ after: { inputs: number } }>('audit_log', { action: 'portal.takeover_ended' }))[0];
+    const ended = (await s.a.dal.find<{ after: { inputs: number } }>('audit_log', { action: 'screen.takeover_ended' }))[0];
     expect(ended.after.inputs).toBe(2); // a count of what they did
-    expect(await s.a.dal.find('audit_log', { action: 'portal.takeover_started' })).toHaveLength(1);
+    expect(await s.a.dal.find('audit_log', { action: 'screen.takeover_started' })).toHaveLength(1);
     expect(JSON.stringify(await s.a.dal.find('audit_log'))).not.toContain('a-secret-typed-by-the-person'); // never what was typed
     expect(JSON.stringify(await s.a.dal.find('form_requests'))).not.toContain('a-secret-typed-by-the-person');
   } finally { await site.close(); }

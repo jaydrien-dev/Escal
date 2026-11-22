@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import {
-  acceptInvite, acceptRoleOffer, adminWarning, assign, authenticate, changeRole, CONFIG, confirmMfa, invite, login,
-  logout, logoutEverywhere, reinstate, signUp, startMfa, suspend, visibleAssignments,
+  acceptInvite, acceptRoleOffer, adminWarning, authenticate, changeRole, CONFIG, confirmMfa, invite, login,
+  logout, logoutEverywhere, reinstate, signUp, startMfa, suspend,
 } from '../accounts/accounts.ts';
 import { totpNow } from '../accounts/crypto.ts';
 import { listAudit } from '../audit/audit.ts';
@@ -85,27 +85,13 @@ test('each account change appears in the audit log', async () => {
   const db = await appDb();
   const { actor } = await org(db);
   const emp = await addMember(db, actor, 'e@x.test', 'employee');
-  await assign(actor, emp.profileId, 'step_type', 'extract');
   await changeRole(actor, emp.profileId, 'admin');
   await acceptRoleOffer(await authenticate(db, emp.token));
   await suspend(actor, emp.profileId);
   await reinstate(actor, emp.profileId);
   const actions = (await listAudit(actor.dal)).map((r) => (r as { action: string }).action);
   for (const a of ['org.created', 'profile.joined', 'mfa.enabled', 'invitation.created', 'invitation.accepted',
-    'assignment.added', 'role.offered', 'role.changed', 'profile.suspended', 'profile.reinstated']) expect(actions).toContain(a);
-});
-
-test('employees see only what is assigned; step types are validated', async () => {
-  const db = await appDb();
-  const { actor } = await org(db);
-  const e1 = await addMember(db, actor, 'e1@x.test', 'employee');
-  const e2 = await addMember(db, actor, 'e2@x.test', 'employee');
-  await assign(actor, e1.profileId, 'step_type', 'draft');
-  await assign(actor, e2.profileId, 'workflow', 'wf-1');
-  await expect(assign(actor, e1.profileId, 'step_type', 'delete_everything')).rejects.toThrow(/unknown step type/);
-  expect(await visibleAssignments(await authenticate(db, e1.token))).toEqual([{ kind: 'step_type', ref: 'draft' }]);
-  expect(await visibleAssignments(actor)).toBeNull();
-  await expect(assign(await authenticate(db, e1.token), e1.profileId, 'step_type', 'send')).rejects.toThrow(/admin only/);
+    'role.offered', 'role.changed', 'profile.suspended', 'profile.reinstated']) expect(actions).toContain(a);
 });
 
 test('sessions: idle timeout and device logout', async () => {

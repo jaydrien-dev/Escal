@@ -4,7 +4,7 @@ import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts
 import { appendAudit } from '../audit/audit.ts';
 import { MAX_NEW_ALERTS_PER_RUN, SNOOZE_DAYS, STOP_AFTER_FAILURES } from '../config/asks.ts';
 import type { TenantDal } from '../tenancy/dal.ts';
-import { mayRunAutomatically } from '../workflows/usage.ts';
+import { mayRunAutomatically } from '../config/usage.ts';
 import type { Agent } from './capabilities.ts';
 import { allPaused, pausedAgents } from './core.ts';
 
@@ -37,7 +37,7 @@ export interface Finding {
 // What a loop may read, in plain words. Memory, documents and anything a privacy rule keeps out are not on this list, so no loop can read them.
 export const READABLE: Record<string, string> = {
   counterparties: 'clients and suppliers', chat_threads: 'chats', chat_messages: 'chat messages', quotes: 'quotes', prices: 'the price book',
-  meeting_actions: 'meeting action items', workflows: 'workflows', approvals: 'approval cards', agent_tasks: 'helpers\' jobs', mailboxes: 'mailbox connection status', organisations: 'organisation settings',
+  meeting_actions: 'meeting action items', workflows: 'workflows', approvals: 'approval cards', agent_tasks: 'helpers\' jobs', mailboxes: 'mailbox connection status', organisations: 'organisation settings', agent_outputs: 'what the helpers have prepared', deadlines: 'deadlines', workplace_accounts: 'files and calendar connection status',
 };
 
 export interface Scope {
@@ -103,13 +103,16 @@ export async function setLoopOn(a: Actor, id: string, on: boolean): Promise<void
   await appendAudit(a.dal, { actor: a.profileId, action: 'loop.switched', entity: `loop:${id}`, after: { on } });
 }
 
-export interface AlertRow { id: string; loop: string; agent: string; key: string; summary: string; reason: string; source: string; link: string | null; draft: string | null; lane: 'decide' | 'work' | 'notes'; urgent: boolean; status: 'open' | 'done' | 'dismissed'; snooze_until: Date | string | null; raised_at: Date | string; resolved_at: Date | string | null }
+export interface AlertRow { bumped_at?: Date | string | null; times?: number; id: string; loop: string; agent: string; key: string; summary: string; reason: string; source: string; link: string | null; draft: string | null; lane: 'decide' | 'work' | 'notes'; urgent: boolean; status: 'open' | 'done' | 'dismissed'; snooze_until: Date | string | null; raised_at: Date | string; resolved_at: Date | string | null }
 
-// Alerts a person should see now: open, and not snoozed. Urgent first, then the oldest.
+/** When this alert last asked for attention: first raised, brought up again, or woken from a snooze. The newest of those decides where it sits. */
+export const alertAt = (x: Pick<AlertRow, 'raised_at' | 'bumped_at' | 'snooze_until'>, now = new Date()) => Math.max(ms(x.raised_at), ms(x.bumped_at ?? null), ms(x.snooze_until) <= now.getTime() ? ms(x.snooze_until) : 0);
+
+// Alerts a person should see now: open, and not snoozed. Urgent first, then the one that asked for attention most recently (a repeat brings the original up, it does not make a new one).
 export async function alertsFor(a: Actor, now = new Date()): Promise<AlertRow[]> {
   return (await a.dal.find<AlertRow>('loop_alerts', { status: 'open' }))
     .filter((x) => ms(x.snooze_until) <= now.getTime())
-    .sort((x, y) => Number(y.urgent) - Number(x.urgent) || ms(x.raised_at) - ms(y.raised_at));
+    .sort((x, y) => Number(y.urgent) - Number(x.urgent) || alertAt(y, now) - alertAt(x, now));
 }
 
 // Done closes it; snooze hides it for a few days; "not useful" closes it and mutes that finding for good (step 5, compounding memory). Anyone may; audited.
@@ -123,7 +126,7 @@ export async function resolveAlert(a: Actor, id: string, verb: 'done' | 'snooze'
 
 // --- the checker: plain code, no model -------------------------------------------------------------------------------------------------------
 const SOURCES: Record<string, [string, string]> = {
-  counterparty: ['counterparties', 'id'], price: ['prices', 'id'], quote: ['quotes', 'id'], agent_task: ['agent_tasks', 'id'], meeting_action: ['meeting_actions', 'id'], mailbox: ['mailboxes', 'connection_id'], workflow: ['workflows', 'id'], source_document: ['source_documents', 'id'], goal: ['goals', 'id'], filing: ['filing_codes', 'id'],
+  counterparty: ['counterparties', 'id'], price: ['prices', 'id'], quote: ['quotes', 'id'], agent_task: ['agent_tasks', 'id'], meeting_action: ['meeting_actions', 'id'], mailbox: ['mailboxes', 'connection_id'], workflow: ['workflows', 'id'], source_document: ['source_documents', 'id'], goal: ['goals', 'id'], agent_output: ['agent_outputs', 'id'], deadline: ['deadlines', 'id'], money_record: ['money_records', 'id'], connection: ['integration_connections', 'id'], filing: ['filing_codes', 'id'],
 };
 async function problem(dal: TenantDal, f: Finding): Promise<string | null> {
   if (!f.key?.trim() || !f.summary?.trim() || !f.reason?.trim() || !f.source?.trim()) return 'a finding needs a key, a summary, a reason and a source';
@@ -141,11 +144,21 @@ async function insertAlert(dal: TenantDal, l: { id: string; agent: Agent }, f: F
   return id;
 }
 
+/** The same finding came up again: the original alert is brought back and to the top, with its words refreshed. No second alert is made. */
+async function bumpAlert(dal: TenantDal, row: AlertRow, f: Finding, now: Date, who: { id: string; agent: Agent }): Promise<string> {
+  await dal.update('loop_alerts', { status: 'open', resolved_at: null, resolved_by: null, snooze_until: null, summary: f.summary.trim().slice(0, 300), reason: f.reason.trim().slice(0, 300), link: f.link ?? null, draft: f.draft ?? null, urgent: !!f.urgent, bumped_at: now.toISOString(), times: (row.times ?? 1) + 1 }, { id: row.id });
+  await appendAudit(dal, { actor: `agent:${who.agent}`, action: 'loop.raised', entity: `loop_alert:${row.id}`, source: f.source, after: { loop: who.id, key: f.key, again: true } });
+  return row.id;
+}
+
 // For a check that is triggered by an event (a mail arriving) instead of a timer: the same checker and the same one-alert-per-thing rule, no pass of its own.
 export async function raiseAlert(dal: TenantDal, who: { id: string; agent: Agent }, f: Finding): Promise<string | null> {
   const why = await problem(dal, f);
   if (why) throw new Error(why);
-  if ((await dal.find<AlertRow>('loop_alerts', { loop: who.id })).some((x) => x.key === f.key)) return null;
+  const same = (await dal.find<AlertRow>('loop_alerts', { loop: who.id })).filter((x) => x.key === f.key);
+  const open = same.find((x) => x.status === 'open');
+  if (open) { await bumpAlert(dal, open, f, new Date(), who); return null; } // already there: brought to the top, nothing new
+  if (same.length) return null;
   return insertAlert(dal, who, f);
 }
 
@@ -215,7 +228,8 @@ export async function runLoops(dal: TenantDal, deps: unknown, now = new Date()):
         if (seen.has(f.key) || !wanted(l, mine, f, now)) continue;
         seen.add(f.key);
         if (ids.length >= MAX_NEW_ALERTS_PER_RUN) { await appendAudit(dal, { actor: `agent:${l.agent}`, action: 'loop.capped', entity: `loop:${l.id}`, after: { found: found.length, raised: ids.length } }); break; }
-        ids.push(await insertAlert(dal, l, f));
+        const before = mine.filter((x) => x.key === f.key).sort((x, y) => ms(y.raised_at) - ms(x.raised_at))[0];
+        ids.push(before ? await bumpAlert(dal, before, f, now, l) : await insertAlert(dal, l, f)); // a done alert that is due again is reopened, not copied
       }
       stepDone('hand over', `${ids.length} new alert${ids.length === 1 ? '' : 's'}`);
       // 4. verify: read them back. This is the proof; the loop's own count is not.

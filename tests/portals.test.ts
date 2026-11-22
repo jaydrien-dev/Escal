@@ -10,7 +10,7 @@ import { addPortal, decideRecipe, ensureSitePortal, listPortals, listRecipes, se
 import { formatDate, paramize, parseDateWord, rangeOf, recipeFromSteps, replay, resolveParams } from '../portals/recipes.ts';
 import { runPortal, type Machine } from '../portals/runner.ts';
 import { portalService } from '../portals/service.ts';
-import { setDailyLimit } from '../workflows/usage.ts';
+import { setDailyLimit } from '../config/usage.ts';
 import { storage } from './fixtures.ts';
 import { addMember, appDb, org } from './helpers.ts';
 
@@ -66,6 +66,7 @@ test('it is off until an admin turns it on; a paused portal and the pause-everyt
   const p = await add(s.a);
   let started = 0;
   const counting: Machine = { start: async (...x) => { started++; return machine.start(...x); } };
+  await setPortalsOn(s.a, false); // on by default while testing; an admin can switch it off
   await expect(runPortal(s.a, { machine: counting, st: s.st, decide: driver }, { portal: p.name, goal: 'download the price list', requestedBy: 'agent:admin' })).rejects.toThrow('switched off');
   await setPortalsOn(s.a, true);
   await setPortalStatus(s.a, p.id, 'paused');
@@ -258,10 +259,10 @@ test('recipes: a run is cleaned to what worked, found again by kind and words (t
   expect(few.ok).toBe(false); expect(few.reason).toContain('Expected 1 file');
 });
 
-test('helpers: only the Builder, Sales and Admin helpers are given the portal tools, and the service words the result with refs a helper can cite', async () => {
+test('helpers: every role is given the portal tools, and the service words the result with refs a helper can cite', async () => {
   const names = (a: keyof typeof SPECS) => SPECS[a].tools.map((t) => t.spec.name);
-  for (const a of ['builder', 'sales', 'admin'] as const) expect(names(a)).toEqual(expect.arrayContaining(['list_portals', 'use_portal']));
-  for (const a of ['research', 'secretary', 'marketing'] as const) expect(names(a)).not.toContain('use_portal');
+  for (const a of ['sales', 'admin'] as const) expect(names(a)).toEqual(expect.arrayContaining(['list_portals', 'use_portal']));
+  for (const a of ['research', 'secretary', 'marketing'] as const) expect(names(a)).toContain('use_portal'); // one agent in six roles
   const s = await setup();
   const p = await add(s.a);
   await setPortalsOn(s.a, true);

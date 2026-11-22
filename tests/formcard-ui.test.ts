@@ -20,7 +20,7 @@ test.skipIf(!findBrowser())('the form card in a real browser: placement, scrolli
   mkdirSync(SHOTS, { recursive: true });
   const db = await appDb(); const o = await org(db);
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   const browser = await chromium.launch({ executablePath: findBrowser()!, headless: true });
   try {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -88,7 +88,7 @@ test.skipIf(!findBrowser())('the form card in a real browser: placement, scrolli
 test.skipIf(!findBrowser())('what a person has typed in the card survives a live update (another question arriving), and the new card appears', async () => {
   const db = await appDb(); const o = await org(db);
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   const browser = await chromium.launch({ executablePath: findBrowser()!, headless: true });
   try {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

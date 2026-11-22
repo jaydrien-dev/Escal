@@ -9,7 +9,7 @@ import { runComputer, runComputerAgent, setComputerOn, type ComputerDeps } from 
 import { requestStop } from '../portals/runner.ts';
 import { portalService } from '../portals/service.ts';
 import { inside, type Workspace, type WorkspaceMaker } from '../portals/workspace.ts';
-import { setDailyLimit } from '../workflows/usage.ts';
+import { setDailyLimit } from '../config/usage.ts';
 import { jobCards, jobsView, stepLabel } from '../web/jobcards.ts';
 import { storage } from './fixtures.ts';
 import { allowPrivacy, appDb, disciplined, org } from './helpers.ts';
@@ -41,6 +41,7 @@ function brain(replies: ((m: ChatMsg[]) => ModelTurn)[]): Brain { let n = 0; ret
 test('off until an admin switches it on; the pause and the daily ceiling stop a job before any computer starts', async () => {
   const s = await setup(); const f = fake();
   const d: ComputerDeps = { workspace: f.maker, st: s.st, decide: async () => json({ action: 'done', answer: 'x' }) };
+  await setComputerOn(s.a, false); // on by default while testing; an admin can switch it off
   await expect(runComputer(s.a, d, { goal: 'Sum the numbers', requestedBy: 'agent:admin' })).rejects.toThrow('switched off');
   await setComputerOn(s.a, true);
   await setAllPaused(s.a, true);
@@ -134,7 +135,7 @@ test('a helper uses it: use_computer hands over documents by id, waits for the j
     () => call('use_computer', { goal: 'Make out.txt from the prices', files: [doc.id, 'not-an-id'] }),
     (m) => { const ref = /\[source_document:([0-9a-f-]+)\] out\.txt/.exec(lastTool(m))?.[1] ?? 'none'; return call('report', { summary: lastTool(m), steps: [{ n: 1, outcome: 'found', refs: [`source_document:${ref}`] }], evidence: [{ ref: `source_document:${ref}`, note: 'made on the computer' }] }); },
   ]);
-  const id = await startTask(s.a, 'builder', 'Make out.txt', { threadId: crypto.randomUUID() });
+  const id = await startTask(s.a, 'admin', 'Make out.txt', { threadId: crypto.randomUUID() });
   const t = await runTask(s.a, { brain: b, st: s.st, jev, portals: svc } as TeamDeps, id);
   expect(t.status).toBe('done'); expect(t.result?.summary).toContain('The job on the computer is done'); expect(t.result?.summary).toContain('out.txt');
   expect(f.files.has('/home/user/work/inputs/prices.csv')).toBe(true); // the valid id was handed over; the invalid one was ignored
@@ -144,10 +145,21 @@ test('a helper uses it: use_computer hands over documents by id, waits for the j
 test('Settings shows the computer switch with its warning (off by default), and an admin turns it on and off; the flag is audited', async () => {
   const { portalsPage, portalsView } = await import('../web/portals.ts');
   const s = await setup();
+  await setComputerOn(s.a, false); // on by default while testing
   const off = portalsPage(C, await portalsView(s.a));
   expect(off).toContain('Computer for helpers'); expect(off).toContain('/settings/computer/switch'); expect(off).toContain('another company');
   await setComputerOn(s.a, true);
   expect(portalsPage(C, await portalsView(s.a))).toContain('The computer for helpers is on.');
   await setComputerOn(s.a, false);
-  expect((await s.a.dal.find('audit_log', { action: 'flag.set' })).length).toBe(2);
+  expect((await s.a.dal.find('audit_log', { action: 'flag.set' })).length).toBe(3);
+});
+
+test('mid-run "Do it": the helper asks with exactly what it will do; only a yes lets it go on, and with nobody to ask it is a no', async () => {
+  const f = fake(); const ws = await f.maker.start();
+  const script = () => { let k = 0; return async () => (k++ === 0 ? json({ action: 'confirm', what: 'Submit the form on example.test' }) : json({ action: 'done', answer: 'ok' })); };
+  const asked: string[] = [];
+  const yes = await runComputerAgent(ws, 'g', script(), 5, { confirm: async (w) => { asked.push(w); return true; } });
+  expect(asked).toEqual(['Submit the form on example.test']); expect(yes.steps[0].result).toMatch(/^Approved/);
+  expect((await runComputerAgent(ws, 'g', script(), 5, { confirm: async () => false })).steps[0].result).toMatch(/^NOT approved/);
+  expect((await runComputerAgent(ws, 'g', script(), 5)).steps[0].result).toMatch(/^NOT approved/);
 });

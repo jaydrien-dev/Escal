@@ -27,7 +27,7 @@ test('no raw queries outside tenancy/', () => {
       return statSync(p).isDirectory() ? walk(p) : [p];
     });
   const dirs = ['audit', 'config', 'accounts', 'ingestion', 'extraction', 'decisions', 'memory',
-    'approvals', 'workflows', 'agents', 'strategy', 'integrations', 'evals'];
+    'approvals', 'agents', 'strategy', 'integrations', 'evals'];
   const offenders = dirs
     .flatMap(walk)
     .filter((f) => f.endsWith('.ts') && /\.(query|exec)\(/.test(readFileSync(f, 'utf8')));

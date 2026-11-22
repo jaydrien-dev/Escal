@@ -1,12 +1,14 @@
-import { expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
-import { createWorkflow } from '../approvals/approvals.ts';
 import { listAudit } from '../audit/audit.ts';
 import type { Jev, JevQuestion } from '../decisions/jev.ts';
 import { addItem, approveItem, correct, getFact, listCurrent, listItems, uploadDocument } from '../memory/memory.ts';
 import { addRule, removeRule, rescan, setCategories, SWITCHABLE } from '../memory/privacy.ts';
-import { addMember, appDb, asApp, asOwner, org } from './helpers.ts';
+import { addMember, appDb, org } from './helpers.ts';
 import { fixture, storage } from './fixtures.ts';
+
+// These tests cover the privacy layer, which is OFF by default (founder, 15 Nov 2026); they run with it switched on (PRIVACY_RULES=1).
+beforeAll(() => { process.env.PRIVACY_RULES = '1'; }); afterAll(() => { delete process.env.PRIVACY_RULES; });
 
 // Stands in for Jev. The privacy question is the one with an "allowed" option: a value containing BANK- is a bank detail,
 // DRUGS- is a drug, SECRET- is covered by the organisation's first own rule. Anything else is allowed. `asked` records each option list.
@@ -88,14 +90,9 @@ test('harmful categories cannot be switched off; a confidential one can, and is 
 
 test('when Jev cannot tell, a person decides: the item waits for approval and is never accepted automatically', async () => {
   const s = await setup();
-  const wf = await createWorkflow(s.admin, 'Notes');
-  await asOwner(s.db);
-  await s.db.exec('ALTER TABLE workflows DISABLE TRIGGER workflows_mode'); // as the memory tests do: no approval path to exception-only mode yet
-  await s.db.exec(`UPDATE workflows SET approval_mode = 'exception_only' WHERE id = '${wf}'`);
-  await asApp(s.db);
   for (const jev of [down, jevFor(0.5)]) {
-    const r = await addItem(s.admin, jev, fact(`f${asked.length}${Math.random()}`, 1), { workflowId: wf });
-    expect(r.status).toBe('proposed'); // a sure "allowed" in exception-only mode would have been accepted at once
+    const r = await addItem(s.admin, jev, fact(`f${asked.length}${Math.random()}`, 1));
+    expect(r.status).toBe('proposed');
     const [card] = await s.admin.dal.find<{ id: string; detail: { tier_note: string } }>('inbox_items', { id: r.inboxId });
     expect(card.detail.tier_note).toContain('Privacy check');
   }

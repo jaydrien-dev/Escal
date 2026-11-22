@@ -23,12 +23,12 @@ const say = (a: Awaited<ReturnType<typeof setup>>['a'], threadId: string, role: 
   a.dal.insert('chat_messages', { id: randomUUID(), role, author, content, thread_id: threadId, agent: role === 'agent' ? 'sales' : null });
 
 test('what the standing checks are: nine, none uses the model, none reads memory or documents, and the helpers with nothing standing say so', () => {
-  expect(STANDING.map((l) => l.id)).toEqual(['unanswered_mail', 'quiet_clients', 'price_ends', 'mailbox_health', 'overdue_actions', 'failed_jobs', 'trust_offer', 'suggest_quotes', 'reorders']);
+  expect(STANDING.map((l) => l.id)).toEqual(['unanswered_mail', 'quiet_clients', 'price_ends', 'mailbox_health', 'overdue_actions', 'failed_jobs', 'suggest_quotes', 'reorders', 'unconfirmed_posts', 'deadlines_due', 'calendar_health']);
   expect(STANDING.every((l) => !l.usesModel)).toBe(true);
   expect(STANDING.flatMap((l) => l.reads).every((t) => t in READABLE)).toBe(true);
   expect(STANDING.flatMap((l) => l.reads)).not.toContain('memory_items');
   expect(STANDING.flatMap((l) => l.reads)).not.toContain('source_documents');
-  expect(new Set(STANDING.map((l) => l.agent))).toEqual(new Set(['sales', 'admin', 'secretary', 'builder']));
+  expect(new Set(STANDING.map((l) => l.agent))).toEqual(new Set(['sales', 'admin', 'secretary', 'marketing', 'accounting']));
   expect(STANDING.every((l) => l.goal && l.title)).toBe(true);
 });
 
@@ -103,7 +103,7 @@ test('Admin: a mailbox that could not be read is flagged as urgent with the reas
     await runLoops(s.a.dal, null, new Date());
     const rows = await ofLoop(s.a, 'mailbox_health');
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ agent: 'admin', source: `mailbox:${bad}`, urgent: true, link: '/settings' });
+    expect(rows[0]).toMatchObject({ agent: 'admin', source: `mailbox:${bad}`, urgent: true, link: '/organisation/settings' });
     expect(rows[0].reason).toContain('password was refused');
   } finally { s.done(); }
 });
@@ -124,7 +124,7 @@ test('Secretary: an open meeting action item past its date is flagged; one not y
   } finally { s.done(); }
 });
 
-test('Builder: a helper job that failed recently is flagged; one that worked, and one handed over inside another job, are not', async () => {
+test('Admin: a helper job that failed recently is flagged; one that worked, and one handed over inside another job, are not', async () => {
   const s = await setup();
   try {
     const failed = await startTask(s.a, 'research', 'Look up the supplier website and report what it says.');
@@ -136,7 +136,7 @@ test('Builder: a helper job that failed recently is flagged; one that worked, an
     await runLoops(s.a.dal, null, new Date());
     const rows = await ofLoop(s.a, 'failed_jobs');
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ agent: 'builder', source: `agent_task:${failed}` });
+    expect(rows[0]).toMatchObject({ agent: 'admin', source: `agent_task:${failed}` });
     expect(rows[0].reason).toContain('Nothing was changed');
   } finally { s.done(); }
 });

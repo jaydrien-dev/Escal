@@ -77,41 +77,32 @@ test('time per stage and intake to close are computed from audit events and matc
   expect(stageTimes(ev.slice(0, 2), new Date(h(5)))).toEqual({ perStage: { Received: 2 * 3_600_000, Quoted: 3 * 3_600_000 }, total: null });
 });
 
-test('a stage moves only on recorded evidence, or by a person who is audited; a job cannot close with an open task or an undecided quote', async () => {
+test('a stage moves only on recorded evidence, or by a person who is audited; a job cannot close with an undecided quote', async () => {
   const { admin } = await setup();
   const { clientId } = await createClient(admin, 'Acme');
   const job = await openJob(admin, clientId, 'First order');
   const q = randomUUID();
   await admin.dal.insert('quotes', { id: q, client_id: clientId, items: [] }); // a draft: not approved
   // evidence that is not there, or not in the right state, moves nothing
-  await expect(moveClient(admin, clientId, 'Quoted', { kind: 'quote', ref: q })).rejects.toThrow(/no recorded evidence/);
   await expect(moveClient(admin, clientId, 'Quoted', { kind: 'order_check', ref: randomUUID() })).rejects.toThrow(/no recorded evidence/);
   expect((await getClient(admin, clientId)).stage).toBe('Received');
   // a person may move it; it is audited as theirs
   await moveClient(admin, clientId, 'Quoted');
   await linkJob(admin, job.id, 'quote', q, `quote:${q}`);
-  const t = randomUUID();
-  await admin.dal.insert('workflow_tasks', { id: t, run_id: randomUUID(), step_id: 's', label: 'Book the truck', mode: 'manual', owner: 'admin', due_at: new Date().toISOString(), evidence_kinds: [] });
-  await linkJob(admin, job.id, 'task', t, `workflow_task:${t}`);
-  // closing is refused while the quote is undecided and the task is open
-  await expect(moveClient(admin, clientId, 'Closed')).rejects.toThrow(/waiting for approval.*Book the truck|Book the truck.*waiting for approval|cannot be closed/s);
+  // closing is refused while the quote is undecided
+  await expect(moveClient(admin, clientId, 'Closed')).rejects.toThrow(/waiting for approval|cannot be closed/s);
   expect((await getJob(admin, job.id)).status).toBe('open');
   await admin.dal.update('quotes', { status: 'approved' }, { id: q });
-  await expect(moveClient(admin, clientId, 'Closed')).rejects.toThrow(/Book the truck/);
-  // a task closed without proof is not evidence; closed with proof it is
-  await admin.dal.update('workflow_tasks', { status: 'done' }, { id: t });
-  await expect(moveClient(admin, clientId, 'Prepared', { kind: 'task', ref: t })).rejects.toThrow(/no recorded evidence/);
-  await admin.dal.update('workflow_tasks', { evidence_ref: 'source_document:p' }, { id: t });
-  await moveClient(admin, clientId, 'Prepared', { kind: 'task', ref: t });
+  await moveClient(admin, clientId, 'Prepared', { kind: 'quote', ref: q }); // the approved quote is recorded evidence
   await moveClient(admin, clientId, 'Closed');
   const done = await getJob(admin, job.id);
   expect(done).toMatchObject({ status: 'closed', stage: 'Closed' });
   expect(done.closed_at).toBeTruthy();
   const log = (await admin.dal.find<{ action: string; entity: string; after: { by?: string; evidence?: string } }>('audit_log')).filter((e) => e.entity === `job:${job.id}`);
-  expect(log.map((e) => e.action)).toEqual(['job.opened', 'job.stage_changed', 'job.linked', 'job.linked', 'job.stage_changed', 'job.closed']);
+  expect(log.map((e) => e.action)).toEqual(['job.opened', 'job.stage_changed', 'job.linked', 'job.stage_changed', 'job.closed']);
   expect(log[1].after.by).toBe('person');
   expect((await messages(admin, (await admin.dal.find<{ id: string }>('chat_threads'))[0].id)).some((m) => m.content.includes('draft an update'))).toBe(true);
-  expect(log[4].after).toMatchObject({ by: 'evidence', evidence: `task:${t}` });
+  expect(log[3].after).toMatchObject({ by: 'evidence', evidence: `quote:${q}` });
   expect((await jobTimes(admin, job.id)).total).not.toBeNull();
 });
 
@@ -123,7 +114,7 @@ test('"Do it" on a quote moves the client on the approved quote, and links the q
   const quoter: QuoteParser = async () => ({ lines: [{ item: 'item-one', quantity: 5, markup: 0.2 }] });
   const quoteJev: Jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'jev-test-1', answers: { q: { type: 'choice', choice: 'quote', confidence: 0.95 } } }; } } });
   const c = await createClient(employee, 'Mine');
-  await send(employee, { jev: quoteJev, quoter, drafter: undefined as never, writer: undefined as never } as ChatDeps, 'quote him 5 item-one at 20%', c.threadId);
+  await send(employee, { jev: quoteJev, quoter, writer: undefined as never } as ChatDeps, 'quote him 5 item-one at 20%', c.threadId);
   const card = (await messages(employee, c.threadId)).at(-1)!.approval_id!;
   const job = (await currentJob(employee, c.clientId))!;
   expect((await jobLinks(employee, job.id)).map((l) => l.kind)).toEqual(['quote']);

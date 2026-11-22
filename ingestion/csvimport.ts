@@ -1,11 +1,9 @@
-import { randomUUID } from 'node:crypto';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { createApproval, onApproved, type ApprovalRow } from '../approvals/approvals.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { createClient } from '../chat/clients.ts';
 import { createPriceCard, type PriceRow } from '../extraction/priceproposal.ts';
 import type { Storage } from '../extraction/extract.ts';
-import type { TenantDal } from '../tenancy/dal.ts';
 import { ingest } from './ingest.ts';
 
 // Bring in a spreadsheet by pasting it (copy the cells from Excel or Sheets, or paste a CSV). No model reads it: the columns are matched by their headings,
@@ -86,13 +84,6 @@ export function parsePrices(text: string, documentId: string): Parsed<PriceRow> 
 }
 
 const CLIENT_STEP = 'client_import';
-async function importWorkflow(dal: TenantDal): Promise<string> {
-  const [w] = await dal.find<{ id: string }>('workflows', { name: 'Import agent' });
-  if (w) return w.id;
-  const id = randomUUID();
-  await dal.insert('workflows', { id, name: 'Import agent' }); // ends in "agent": a helper's own, not a workflow the business built
-  return id;
-}
 const skippedText = (s: Skipped[]) => (s.length ? ` ${s.length} row${s.length === 1 ? ' was' : 's were'} skipped (${s.slice(0, 4).map((x) => `line ${x.line}: ${x.why}`).join('; ')}${s.length > 4 ? '; ...' : ''}).` : '');
 
 // Stores the pasted text as a source document (so every row has a place to point at), then makes the one card. Returns what the person should be told.
@@ -113,7 +104,7 @@ export async function importPasted(a: Actor, st: Storage, kind: 'clients' | 'pri
   const p = parseClients(text, known);
   if (!p.rows.length) throw new AccountError(`No new clients found.${skippedText(p.skipped)}`);
   const approval = await createApproval(a.dal, {
-    workflowId: await importWorkflow(a.dal), step: CLIENT_STEP, stepType: 'update_record', createdBy: 'agent:admin', modelVersion: 'none', promptVersion: 'csv-import-v1',
+    step: CLIENT_STEP, createdBy: 'agent:admin', modelVersion: 'none', promptVersion: 'csv-import-v1',
     proposal: {
       change: `Add ${p.rows.length} client${p.rows.length > 1 ? 's' : ''} from "${filename}"?${skippedText(p.skipped)}`,
       before: null, after: Object.fromEntries(p.rows.slice(0, 20).map((r) => [r.name, r.email ?? 'no email yet'])), source: { type: 'document', ref: `source_document:${doc.id}`, link: `/sources/${doc.id}` },

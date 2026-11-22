@@ -7,7 +7,7 @@ import { messages } from '../chat/chat.ts';
 import { createClient } from '../chat/clients.ts';
 import { intakeClientMail } from '../chat/intake.ts';
 import type { Jev } from '../decisions/jev.ts';
-import { usageToday } from '../workflows/usage.ts';
+import { usageToday } from '../config/usage.ts';
 import { addMember, allowPrivacy, appDb, org } from './helpers.ts';
 
 const MATERIAL = 'On record:\n- WIDGET-A price: 3.80 USD per unit [verified]\n- WIDGET-A lead time: 10 working days [verified]\nTheir email:\nHow many days for 1,200 units?';

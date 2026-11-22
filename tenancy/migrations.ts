@@ -9,7 +9,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       ALTER TABLE workflows ADD COLUMN IF NOT EXISTS is_main boolean NOT NULL DEFAULT false;
       CREATE UNIQUE INDEX IF NOT EXISTS one_main_workflow ON workflows (tenant_id) WHERE is_main;
       ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_label_check;
-      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_label_check CHECK (label IN ('unverified', 'question', 'complete'));`,
+      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_label_check CHECK (label IN ('unverified', 'question', 'complete', 'summary', 'state'));`,
   },
   {
     name: 'nothing is lost or deleted, 5 Nov 2026',
@@ -146,9 +146,9 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       UPDATE chat_messages SET agent = 'sales' WHERE agent = 'customer_service';
       UPDATE agent_outputs SET agent = 'builder' WHERE agent = 'ops';
       UPDATE agent_outputs SET agent = 'sales' WHERE agent = 'customer_service';
-      ALTER TABLE chat_threads ADD CONSTRAINT chat_threads_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy'));
-      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy'));
-      ALTER TABLE agent_outputs ADD CONSTRAINT agent_outputs_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'marketing', 'research', 'strategy'));`,
+      ALTER TABLE chat_threads ADD CONSTRAINT chat_threads_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy'));
+      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy'));
+      ALTER TABLE agent_outputs ADD CONSTRAINT agent_outputs_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy'));`,
   },
   {
     name: 'helpers with their own work, 7 Nov 2026',
@@ -298,7 +298,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
     name: 'compacting a chat, 10 Nov 2026',
     sql: `
       ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_label_check;
-      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_label_check CHECK (label IN ('unverified', 'question', 'complete', 'summary'));
+      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_label_check CHECK (label IN ('unverified', 'question', 'complete', 'summary', 'state'));
       CREATE TABLE IF NOT EXISTS chat_summaries (
         id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), thread_id uuid NOT NULL, upto_seq bigint NOT NULL,
         content text NOT NULL CHECK (content <> ''), tokens_before integer NOT NULL DEFAULT 0, tokens_after integer NOT NULL DEFAULT 0,
@@ -608,8 +608,196 @@ GRANT UPDATE (username) ON portals TO escal_app;
       ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS started_at timestamptz;`,
   },
   {
+    name: 'artifacts: diagrams and documents the helpers make, 16 Nov 2026',
+    sql: `
+CREATE TABLE IF NOT EXISTS artifacts (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  kind text NOT NULL CHECK (kind IN ('diagram', 'document')),
+  title text NOT NULL CHECK (title <> ''),
+  summary text,
+  source_lang text NOT NULL CHECK (source_lang IN ('mermaid', 'markdown')),
+  source text NOT NULL,
+  files jsonb NOT NULL DEFAULT '[]',
+  note text,
+  made_by text NOT NULL CHECK (made_by <> ''),
+  thread_id uuid,
+  task_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON artifacts TO escal_app;
+CREATE INDEX IF NOT EXISTS artifacts_by_tenant ON artifacts (tenant_id, created_at);`,
+  },
+  {
     name: 'repeat rules: same day of the month, 14 Nov 2026',
     sql: `ALTER TABLE repeat_rules ADD COLUMN IF NOT EXISTS month_day integer CHECK (month_day BETWEEN 1 AND 31);`,
+  },
+  {
+    name: 'organisations: join code, personal space, join requests, 17 Nov 2026',
+    sql: `
+      ALTER TABLE tenants ADD COLUMN IF NOT EXISTS join_code text UNIQUE;
+      ALTER TABLE tenants ADD COLUMN IF NOT EXISTS personal boolean NOT NULL DEFAULT false;
+      GRANT UPDATE (name, join_code, personal) ON tenants TO escal_app;
+      CREATE TABLE IF NOT EXISTS join_requests (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), profile_id uuid NOT NULL, from_tenant_id uuid NOT NULL REFERENCES tenants(id),
+        name text NOT NULL, email text NOT NULL, status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'declined')),
+        created_at timestamptz NOT NULL DEFAULT now(), decided_at timestamptz, decided_by uuid);
+      CREATE UNIQUE INDEX IF NOT EXISTS join_requests_one_open ON join_requests (profile_id) WHERE status = 'pending';
+      GRANT SELECT, INSERT ON join_requests TO escal_app;
+      GRANT UPDATE (status, decided_at, decided_by) ON join_requests TO escal_app;`,
+  },
+  {
+    name: 'a join request can be cancelled, 17 Nov 2026',
+    sql: `
+      ALTER TABLE join_requests DROP CONSTRAINT IF EXISTS join_requests_status_check;
+      ALTER TABLE join_requests ADD CONSTRAINT join_requests_status_check CHECK (status IN ('pending', 'approved', 'declined', 'cancelled'));`,
+  },
+  {
+    name: 'an alert that comes up again is brought to the top, not made twice, 17 Nov 2026',
+    sql: `
+      ALTER TABLE loop_alerts ADD COLUMN IF NOT EXISTS bumped_at timestamptz;
+      ALTER TABLE loop_alerts ADD COLUMN IF NOT EXISTS times integer NOT NULL DEFAULT 1;
+      GRANT UPDATE (summary, reason, link, draft, urgent, bumped_at, times) ON loop_alerts TO escal_app;`,
+  },
+  {
+    name: 'the accounting helper, its deadlines and money records, 17 Nov 2026',
+    sql: `
+      ALTER TABLE chat_threads DROP CONSTRAINT IF EXISTS chat_threads_agent_check;
+      ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_agent_check;
+      ALTER TABLE agent_outputs DROP CONSTRAINT IF EXISTS agent_outputs_agent_check;
+      ALTER TABLE chat_threads ADD CONSTRAINT chat_threads_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy', 'accounting'));
+      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy', 'accounting'));
+      ALTER TABLE agent_outputs ADD CONSTRAINT agent_outputs_agent_check CHECK (agent IN ('builder', 'sales', 'admin', 'secretary', 'marketing', 'research', 'strategy', 'accounting'));
+      CREATE TABLE IF NOT EXISTS deadlines (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), title text NOT NULL,
+        kind text NOT NULL CHECK (kind IN ('tax', 'licence', 'bill', 'utility', 'subscription', 'payment', 'other')),
+        due_on date NOT NULL, owed_to text, amount_minor bigint CHECK (amount_minor IS NULL OR amount_minor >= 0), currency text,
+        source text NOT NULL, status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dismissed')),
+        decided_by text, decided_at timestamptz, note text, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+      CREATE INDEX IF NOT EXISTS deadlines_by_due ON deadlines (tenant_id, status, due_on);
+      GRANT SELECT, INSERT ON deadlines TO escal_app;
+      GRANT UPDATE (status, decided_by, decided_at, note) ON deadlines TO escal_app;
+      CREATE TABLE IF NOT EXISTS money_records (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
+        kind text NOT NULL CHECK (kind IN ('payment_in', 'refund', 'payout', 'fee', 'cost', 'bill')),
+        amount_minor bigint NOT NULL CHECK (amount_minor >= 0), currency text NOT NULL, occurred_on date NOT NULL, party text, note text,
+        source text NOT NULL, ext_id text, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+      CREATE UNIQUE INDEX IF NOT EXISTS money_records_ext ON money_records (tenant_id, ext_id) WHERE ext_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS money_records_by_day ON money_records (tenant_id, occurred_on);
+      GRANT SELECT, INSERT ON money_records TO escal_app;`,
+  },
+  {
+    // Must stay AFTER every migration that re-adds these checks: the Builder is gone (founder, 17 Nov 2026), so what it made and said now belongs to the Admin, and the checks no longer allow it.
+    name: 'the Builder helper is removed: its chats, messages and outputs go to the Admin, 17 Nov 2026',
+    sql: `
+      ALTER TABLE chat_threads DROP CONSTRAINT IF EXISTS chat_threads_agent_check;
+      ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_agent_check;
+      ALTER TABLE agent_outputs DROP CONSTRAINT IF EXISTS agent_outputs_agent_check;
+      UPDATE chat_threads SET agent = 'admin' WHERE agent = 'builder';
+      UPDATE chat_messages SET agent = 'admin' WHERE agent = 'builder';
+      UPDATE agent_outputs SET agent = 'admin' WHERE agent = 'builder';
+      ALTER TABLE chat_threads ADD CONSTRAINT chat_threads_agent_check CHECK (agent IN ('sales', 'admin', 'secretary', 'marketing', 'research', 'strategy', 'accounting'));
+      ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_agent_check CHECK (agent IN ('sales', 'admin', 'secretary', 'marketing', 'research', 'strategy', 'accounting'));
+      ALTER TABLE agent_outputs ADD CONSTRAINT agent_outputs_agent_check CHECK (agent IN ('sales', 'admin', 'secretary', 'marketing', 'research', 'strategy', 'accounting'));`,
+  },
+  {
+    // The workflow engine was removed (founder, 17 Nov 2026): a new approval or output has no workflow. The old workflow tables are kept as they are (history; nothing is deleted); nothing writes to them.
+    name: 'approvals and outputs no longer need a workflow, 17 Nov 2026',
+    sql: `
+      ALTER TABLE approvals ALTER COLUMN workflow_id DROP NOT NULL;
+      ALTER TABLE agent_outputs ALTER COLUMN workflow_id DROP NOT NULL;`,
+  },
+  {
+    name: 'law and rules research: requirements and flags, 17 Nov 2026',
+    sql: `
+      CREATE TABLE IF NOT EXISTS requirements (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), country text NOT NULL, topic text NOT NULL, what text NOT NULL,
+        source_url text NOT NULL, read_on date NOT NULL, not_known text, status text NOT NULL DEFAULT 'unconfirmed' CHECK (status IN ('unconfirmed', 'confirmed', 'dismissed')),
+        decided_by text, decided_at timestamptz, note text, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+      CREATE INDEX IF NOT EXISTS requirements_by_country ON requirements (tenant_id, country, status);
+      GRANT SELECT, INSERT ON requirements TO escal_app;
+      GRANT UPDATE (status, decided_by, decided_at, note) ON requirements TO escal_app;
+      CREATE TABLE IF NOT EXISTS requirement_flags (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), requirement_id uuid NOT NULL REFERENCES requirements(id),
+        item text NOT NULL, why text NOT NULL, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+      GRANT SELECT, INSERT ON requirement_flags TO escal_app;`,
+  },
+  {
+    name: 'lessons for seeds (session 20)',
+    sql: `CREATE TABLE IF NOT EXISTS lessons (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
+        tried text NOT NULL, result text NOT NULL CHECK (result IN ('worked', 'failed')), advice text NOT NULL CHECK (advice IN ('repeat', 'avoid')),
+        origin text NOT NULL DEFAULT 'own' CHECK (origin IN ('own', 'seed')), created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+      GRANT SELECT, INSERT ON lessons TO escal_app;`,
+  },
+  {
+    name: 'real address for a linked profile (session 21)',
+    sql: `ALTER TABLE profiles ADD COLUMN IF NOT EXISTS contact_email text;`,
+  },
+  {
+    name: 'one owner, many businesses (session 21)',
+    sql: `CREATE TABLE IF NOT EXISTS owner_links (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
+  profile_id uuid NOT NULL, other_tenant_id uuid NOT NULL REFERENCES tenants(id), other_profile_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (tenant_id, profile_id, other_tenant_id)
+);
+GRANT SELECT, INSERT ON owner_links TO escal_app;`,
+  },
+  {
+    name: 'objectives and moves (session 23)',
+    sql: `CREATE TABLE IF NOT EXISTS objectives (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id),
+  title text NOT NULL, due_on date NOT NULL, status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'met', 'dropped')),
+  created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON objectives TO escal_app;
+GRANT UPDATE (status) ON objectives TO escal_app;
+CREATE TABLE IF NOT EXISTS moves (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), objective_id uuid NOT NULL REFERENCES objectives(id),
+  task_id uuid, client_id uuid, what text NOT NULL, why text, window_days int NOT NULL,
+  result text CHECK (result IS NULL OR result IN ('worked', 'failed')), said_by text, said text, decided_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS moves_by_objective ON moves (tenant_id, objective_id);
+GRANT SELECT, INSERT ON moves TO escal_app;
+GRANT UPDATE (result, said_by, said, decided_at) ON moves TO escal_app;`,
+  },
+  {
+    name: 'helper jobs: retries (session 26)',
+    sql: `ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
+ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS not_before timestamptz;
+ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS heartbeat_at timestamptz;`,
+  },
+  {
+    name: 'moves know their client (session 23)',
+    sql: `ALTER TABLE moves ADD COLUMN IF NOT EXISTS client_id uuid;`,
+  },
+  {
+    name: 'a move can belong to a client case with no objective (20 Nov 2026)',
+    sql: `ALTER TABLE moves ALTER COLUMN objective_id DROP NOT NULL;`,
+  },
+  {
+    name: 'a session can be deleted: hidden, never erased (22 Nov 2026)',
+    sql: `ALTER TABLE chat_threads ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+GRANT UPDATE (deleted_at) ON chat_threads TO escal_app;`,
+  },
+  {
+    name: 'the briefing room (21 Nov 2026)',
+    sql: `-- The briefing room (founder, 21 Nov 2026): when the owner calls a briefing each helper reads the goal and either has a question (asking) or is clear. One row per question; the newest row of a helper is where it stands.
+CREATE TABLE IF NOT EXISTS briefing_items (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  thread_id uuid NOT NULL,
+  agent text NOT NULL,
+  question text NOT NULL DEFAULT '',
+  answer text,
+  status text NOT NULL DEFAULT 'working' CHECK (status IN ('working', 'asking', 'answered', 'clear', 'failed')),
+  closed boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON briefing_items TO escal_app;
+GRANT UPDATE (question, answer, status, closed) ON briefing_items TO escal_app;
+`,
   },
 ];
 

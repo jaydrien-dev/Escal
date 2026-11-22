@@ -1,36 +1,30 @@
 {
-  "at": "2026-11-13T05:59:32.909Z",
+  "at": "2026-11-20T04:55:19.875Z",
+  "model": "anthropic/claude-haiku-5.5",
   "threshold": 0.7,
   "report": [
     {
       "suite": "routing: which helper takes a message",
-      "total": 56,
-      "answered": 56,
-      "errors": 0,
-      "accuracy": 0.9821428571428571,
-      "sure": 56,
-      "accuracyWhenSure": 0.9821428571428571,
-      "unsureShare": 0,
-      "ece": 0.015357142857143121,
-      "wrong": [
-        {
-          "text": "Can you check if the delivery order matches the quote?",
-          "want": "builder",
-          "got": "sales",
-          "confidence": 0.82
-        }
-      ]
-    },
-    {
-      "suite": "builder: build a workflow, or day-to-day work",
-      "total": 12,
-      "answered": 12,
+      "total": 73,
+      "answered": 73,
       "errors": 0,
       "accuracy": 1,
-      "sure": 12,
+      "sure": 71,
       "accuracyWhenSure": 1,
-      "unsureShare": 0,
-      "ece": 0.015000000000000013,
+      "unsureShare": 0.0273972602739726,
+      "ece": 0.028082191780821865,
+      "wrong": []
+    },
+    {
+      "suite": "team: one helper alone, or several together",
+      "total": 22,
+      "answered": 22,
+      "errors": 0,
+      "accuracy": 1,
+      "sure": 20,
+      "accuracyWhenSure": 1,
+      "unsureShare": 0.09090909090909094,
+      "ece": 0.07909090909090902,
       "wrong": []
     },
     {
@@ -42,8 +36,27 @@
       "sure": 19,
       "accuracyWhenSure": 1,
       "unsureShare": 0.050000000000000044,
-      "ece": 0.05600000000000006,
+      "ece": 0.04999999999999998,
       "wrong": []
+    },
+    {
+      "suite": "chat: is it work to go and do, or just a question or talk",
+      "total": 18,
+      "answered": 18,
+      "errors": 0,
+      "accuracy": 0.9444444444444444,
+      "sure": 17,
+      "accuracyWhenSure": 0.9411764705882353,
+      "unsureShare": 0.05555555555555558,
+      "ece": 0.0855555555555554,
+      "wrong": [
+        {
+          "text": "which supplier is cheapest for item-two?",
+          "want": "chat",
+          "got": "job",
+          "confidence": 0.72
+        }
+      ]
     },
     {
       "suite": "client chat: what is being asked for",
@@ -51,10 +64,10 @@
       "answered": 29,
       "errors": 0,
       "accuracy": 1,
-      "sure": 26,
+      "sure": 27,
       "accuracyWhenSure": 1,
-      "unsureShare": 0.10344827586206895,
-      "ece": 0.06793103448275874,
+      "unsureShare": 0.06896551724137934,
+      "ece": 0.061379310344827645,
       "wrong": []
     },
     {
@@ -66,8 +79,39 @@
       "sure": 26,
       "accuracyWhenSure": 1,
       "unsureShare": 0.1333333333333333,
-      "ece": 0.09366666666666673,
+      "ece": 0.09866666666666687,
       "wrong": []
+    },
+    {
+      "suite": "plan: does the message change the direction of the business",
+      "total": 30,
+      "answered": 30,
+      "errors": 0,
+      "accuracy": 0.9,
+      "sure": 27,
+      "accuracyWhenSure": 1,
+      "unsureShare": 0.09999999999999998,
+      "ece": 0.05333333333333327,
+      "wrong": [
+        {
+          "text": "Let us drop the weekend service and become a full-time company",
+          "want": "change",
+          "got": "detail",
+          "confidence": 0.6
+        },
+        {
+          "text": "Forget what I said about the problem, the real problem is delivery times",
+          "want": "change",
+          "got": "detail",
+          "confidence": 0.52
+        },
+        {
+          "text": "New idea: let us build an app instead of doing it by hand",
+          "want": "change",
+          "got": "detail",
+          "confidence": 0.16
+        }
+      ]
     },
     {
       "suite": "client mail: what does it need from us",
@@ -90,7 +134,7 @@
       "sure": 16,
       "accuracyWhenSure": 1,
       "unsureShare": 0,
-      "ece": 0.03375000000000006,
+      "ece": 0.03749999999999998,
       "wrong": []
     },
     {
@@ -130,18 +174,6 @@
       "wrong": []
     },
     {
-      "suite": "execution: who does a workflow step",
-      "total": 18,
-      "answered": 18,
-      "errors": 0,
-      "accuracy": 1,
-      "sure": 17,
-      "accuracyWhenSure": 1,
-      "unsureShare": 0.05555555555555558,
-      "ece": 0.0999999999999999,
-      "wrong": []
-    },
-    {
       "suite": "privacy: may this go in memory",
       "total": 20,
       "answered": 20,
@@ -150,7 +182,7 @@
       "sure": 20,
       "accuracyWhenSure": 1,
       "unsureShare": 0,
-      "ece": 0.02400000000000004,
+      "ece": 0.018000000000000016,
       "wrong": []
     }
   ]

@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { answerWithTools } from '../agents/chatloop.ts';
 import { lessonsBlock, LESSONS } from '../agents/discipline.ts';
 import type { Brain, ChatMsg, ModelTurn } from '../agents/llm.ts';
-import { runQueued, runTask, startTask, taskText, type PlanStep, type TeamDeps } from '../agents/team.ts';
+import { deadLetters, runQueued, runTask, startTask, taskText, type PlanStep, type TeamDeps } from '../agents/team.ts';
 import type { Jev, JevQuestion } from '../decisions/jev.ts';
 import { addItem, approveItem } from '../memory/memory.ts';
 import { storage } from './fixtures.ts';
@@ -167,7 +167,7 @@ test('a chat answer reads the same learned rules, and a tool call that failed tw
 test('a job left running by a restart is closed as failed instead of staying stuck', async () => {
   const s = await setup();
   const id = randomUUID();
-  await s.admin.dal.insert('agent_tasks', { id, agent: 'research', goal: 'Old job', created_by: s.admin.profileId, status: 'running' });
+  await s.admin.dal.insert('agent_tasks', { id, agent: 'research', goal: 'Old job', created_by: s.admin.profileId, status: 'running', attempts: 2 }); // its last try
   expect(await runQueued(s.admin.dal, s.deps(script([() => call('ask_person', { question: '?' })]).brain))).toBe(0);
   expect((await row(s, id)).status).toBe('running'); // just started: left alone
   await s.admin.dal.update('agent_tasks', { status: 'running' }, { id });
@@ -178,4 +178,48 @@ test('a job left running by a restart is closed as failed instead of staying stu
   const after = (await s.admin.dal.find<{ status: string; result: { summary: string } }>('agent_tasks', { id }))[0];
   expect(after.status).toBe('failed');
   expect(after.result.summary).toContain('restarted or stopped');
+});
+
+// Session 26: retries, the dead-letter list and fairness.
+const insertJob = (s: Awaited<ReturnType<typeof setup>>, extra: object = {}) => { const id = randomUUID(); return s.admin.dal.insert('agent_tasks', { id, agent: 'research', goal: 'A job', created_by: s.admin.profileId, ...extra }).then(() => id); };
+const full = async (s: Awaited<ReturnType<typeof setup>>, id: string) => (await s.admin.dal.find<{ status: string; attempts: number; not_before: string | null }>('agent_tasks', { id }))[0];
+
+test('a job the server left running goes back in its list, waits, and a second one is not lost', async () => {
+  const s = await setup();
+  const id = await insertJob(s, { status: 'running' });
+  const real = Date.now;
+  Date.now = () => real() + 31 * 60_000;
+  try { await runQueued(s.admin.dal, s.deps(script([() => call('ask_person', { question: '?' })]).brain)); } finally { Date.now = real; }
+  const after = await full(s, id);
+  expect(after.status).toBe('queued');
+  expect(after.attempts).toBe(1);
+  expect(new Date(after.not_before!).getTime()).toBeGreaterThan(real() + 30 * 60_000); // the clock was moved on, so it waits one minute from then
+});
+
+test('a job whose model is down is tried again, then lands in the dead-letter list with an audit entry', async () => {
+  const s = await setup();
+  const down: Brain = async () => { throw new Error('down'); };
+  const id = await insertJob(s);
+  for (let i = 0; i < 3; i++) {
+    await s.admin.dal.update('agent_tasks', { not_before: null }, { id }); // skip the wait
+    await runQueued(s.admin.dal, s.deps(down));
+  }
+  const dead = await full(s, id);
+  expect(dead.status).toBe('failed');
+  expect(dead.attempts).toBe(3);
+  expect((await deadLetters(s.admin.dal)).map((t) => t.id)).toEqual([id]);
+  expect((await s.admin.dal.find<{ action: string }>('audit_log')).filter((e) => e.action === 'agent_task.dead')).toHaveLength(1);
+});
+
+test('a retry does not start before its wait is over', async () => {
+  const s = await setup();
+  const id = await insertJob(s, { attempts: 1, not_before: new Date(Date.now() + 60 * 60_000).toISOString() });
+  expect(await runQueued(s.admin.dal, s.deps(script([() => call('ask_person', { question: '?' })]).brain))).toBe(0);
+  expect((await full(s, id)).status).toBe('queued');
+});
+
+test('one business starts only its share per pass', async () => {
+  const s = await setup();
+  for (let i = 0; i < 5; i++) await insertJob(s, { agent: (['research', 'admin', 'sales', 'marketing', 'secretary'] as const)[i] });
+  expect(await runQueued(s.admin.dal, s.deps(script([() => call('ask_person', { question: '?' })]).brain))).toBe(3);
 });

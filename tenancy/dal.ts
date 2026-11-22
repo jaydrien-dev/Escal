@@ -9,9 +9,10 @@ const TABLES: Record<string, string[]> = {
   feature_flags: ['flag', 'enabled'],
   profiles: [
     'id', 'name', 'email', 'phone', 'language', 'status', 'password_hash',
-    'mfa_secret', 'mfa_enabled', 'notice_version', 'consented_at',
+    'mfa_secret', 'mfa_enabled', 'notice_version', 'consented_at', 'contact_email',
   ],
   memberships: ['profile_id', 'role'],
+  join_requests: ['id', 'profile_id', 'from_tenant_id', 'name', 'email', 'status', 'decided_at', 'decided_by'],
   invitations: ['id', 'email', 'role', 'token_hash', 'invited_by', 'expires_at', 'accepted_at'],
   role_offers: ['id', 'profile_id', 'role', 'offered_by', 'expires_at', 'accepted_at'],
   sessions: ['id', 'profile_id', 'mfa_verified', 'last_seen', 'revoked'],
@@ -30,36 +31,41 @@ const TABLES: Record<string, string[]> = {
   quotes: ['id', 'client_id', 'items', 'margin', 'status'],
   glossary_entries: ['id', 'term', 'meaning', 'language', 'origin', 'status', 'proposed_by', 'reviewed_by', 'source_reference'],
   source_documents: ['id', 'type', 'filename', 'parent_id', 'file_path', 'extracted_content', 'processing', 'text_hash', 'duplicate_of', 'content_hash', 'received_at', 'transcript'],
-  workflows: ['id', 'name', 'active_version_id', 'approval_mode', 'dry_run'],
-  workflow_versions: ['id', 'workflow_id', 'version', 'definition', 'created_by', 'approved_by', 'status'],
-  runs: ['id', 'workflow_version_id', 'trigger', 'steps', 'status', 'outputs', 'sandbox', 'dry_run', 'model_calls', 'cost'],
   approvals: [
-    'id', 'kind', 'run_id', 'workflow_id', 'workflow_version_id', 'step', 'step_type', 'proposal', 'payload',
+    'id', 'kind', 'step', 'proposal', 'payload',
     'deadline', 'escalate_to', 'status', 'escalated_at', 'decided_by', 'decision', 'reason', 'edited_after', 'decided_at',
     'via_delegation', 'applied_at', 'created_by', 'model_version', 'prompt_version',
   ],
-  auto_approval_rules: ['id', 'workflow_id', 'step_type', 'counterparty_id', 'min_value', 'max_value', 'enabled'],
   strategy_recommendations: ['id', 'evidence', 'recommendation', 'approval_id', 'node_id', 'status'],
-  strategy_nodes: ['id', 'kind', 'origin', 'label', 'status', 'workflow_id', 'evidence', 'grounding', 'links', 'draft'],
+  strategy_nodes: ['id', 'kind', 'origin', 'label', 'status', 'evidence', 'grounding', 'links', 'draft'],
   chat_messages: ['id', 'role', 'author', 'content', 'label', 'node_id', 'agent', 'thread_id', 'approval_id'],
   goals: ['id', 'kind', 'target', 'active', 'created_by', 'created_at'],
+  deadlines: ['id', 'title', 'kind', 'due_on', 'owed_to', 'amount_minor', 'currency', 'source', 'status', 'decided_by', 'decided_at', 'note', 'created_by'],
+  requirements: ['id', 'country', 'topic', 'what', 'source_url', 'read_on', 'not_known', 'status', 'decided_by', 'decided_at', 'note', 'created_by'],
+  requirement_flags: ['id', 'requirement_id', 'item', 'why', 'created_by'],
+  owner_links: ['id', 'profile_id', 'other_tenant_id', 'other_profile_id'],
+  lessons: ['id', 'tried', 'result', 'advice', 'origin', 'created_by'],
+  objectives: ['id', 'title', 'due_on', 'status', 'created_by'],
+  moves: ['id', 'objective_id', 'task_id', 'client_id', 'what', 'why', 'window_days', 'result', 'said_by', 'said', 'decided_at'],
+  money_records: ['id', 'kind', 'amount_minor', 'currency', 'occurred_on', 'party', 'note', 'source', 'ext_id', 'created_by'],
   portals: ['id', 'connection_id', 'name', 'url', 'username', 'extra_origins', 'status', 'created_by', 'created_at'],
   portal_runs: ['id', 'portal_id', 'kind', 'recipe_id', 'goal', 'requested_by', 'task_id', 'thread_id', 'status', 'how', 'answer', 'steps', 'document_ids', 'blocked', 'model_calls', 'sandbox_seconds', 'error', 'created_at', 'finished_at'],
   portal_recipes: ['id', 'portal_id', 'name', 'goal', 'steps', 'files_expected', 'params', 'status', 'source_run_id', 'approved_by', 'approved_at', 'runs', 'failures', 'last_ok_at', 'created_at'],
   snoozes: ['id', 'kind', 'ref_id', 'until', 'created_by', 'created_at'],
   filing_codes: ['id', 'kind', 'year', 'seq', 'code', 'ref', 'title', 'folder', 'filed_by'],
   repeat_rules: ['id', 'client_id', 'every_days', 'month_day', 'next_on', 'status', 'created_by', 'created_at'],
+  briefing_items: ['id', 'thread_id', 'agent', 'question', 'answer', 'status', 'closed', 'created_at'],
   form_requests: ['id', 'run_id', 'thread_id', 'title', 'spec', 'status', 'answered_by', 'answered_at', 'created_at'],
   supplier_orders: ['id', 'client_id', 'quote_id', 'supplier_id', 'items', 'total', 'currency', 'status', 'approval_id', 'created_at', 'approved_at', 'paid_at', 'paid_by'],
   loop_runs: ['id', 'seq', 'loop', 'status', 'steps', 'found', 'raised', 'error', 'started_at', 'ended_at'],
-  loop_alerts: ['id', 'loop', 'agent', 'key', 'summary', 'reason', 'source', 'link', 'draft', 'lane', 'urgent', 'status', 'snooze_until', 'raised_at', 'resolved_at', 'resolved_by'],
+  artifacts: ['id', 'kind', 'title', 'summary', 'source_lang', 'source', 'files', 'note', 'made_by', 'thread_id', 'task_id'],
+  loop_alerts: ['id', 'loop', 'agent', 'key', 'summary', 'reason', 'source', 'link', 'draft', 'lane', 'urgent', 'status', 'snooze_until', 'raised_at', 'resolved_at', 'resolved_by', 'bumped_at', 'times'],
   meeting_actions: ['id', 'thread_id', 'document_id', 'task', 'owner_said', 'owner_profile_id', 'due_said', 'due_on', 'source_lines', 'status', 'created_at', 'done_at', 'done_by'],
   document_chunks: ['id', 'document_id', 'seq', 'first_line', 'body'],
   chat_summaries: ['id', 'thread_id', 'upto_seq', 'content', 'tokens_before', 'tokens_after', 'auto', 'calls', 'created_at'],
-  chat_threads: ['id', 'title', 'agent', 'client_id', 'workflow_id', 'created_by'],
-  agent_tasks: ['id', 'thread_id', 'agent', 'goal', 'parent_id', 'status', 'context', 'transcript', 'result', 'turns', 'model_calls', 'tools_used', 'plan', 'node_id', 'priority', 'worker', 'started_at', 'created_by', 'finished_at'],
+  chat_threads: ['id', 'title', 'agent', 'client_id', 'created_by', 'deleted_at'],
+  agent_tasks: ['id', 'thread_id', 'agent', 'goal', 'parent_id', 'status', 'context', 'transcript', 'result', 'turns', 'model_calls', 'tools_used', 'plan', 'node_id', 'priority', 'worker', 'attempts', 'not_before', 'heartbeat_at', 'started_at', 'created_by', 'finished_at'],
   research_jobs: ['id', 'topic', 'node_id', 'status', 'summary', 'created_by'],
-  observations: ['id', 'workflow_id', 'workflow_version_id', 'issue_type', 'key', 'evidence', 'explanation', 'proposed_fix', 'status'],
   integration_connections: ['id', 'provider', 'scopes', 'secret_hash', 'status'],
   connection_secrets: ['connection_id', 'ciphertext', 'updated_at'],
   mailboxes: ['connection_id', 'auth', 'host', 'port', 'username', 'folders', 'cursors', 'last_pull_at', 'last_error', 'sent_folders'],
@@ -78,16 +84,12 @@ const TABLES: Record<string, string[]> = {
   privacy_rules: ['id', 'rule', 'active', 'created_by', 'created_at'],
   web_sites: ['id', 'host', 'active', 'needs_person', 'added_by', 'last_read_at', 'last_error', 'created_at'],
   digest_links: ['id', 'token_hash', 'profile_id', 'action', 'target_id', 'expires_at', 'used_at', 'created_at'],
-  workflow_tasks: ['id', 'run_id', 'step_id', 'label', 'mode', 'owner', 'due_at', 'evidence_kinds', 'prepared', 'status', 'evidence_ref', 'candidate_ref', 'override_reason', 'closed_by', 'closed_at', 'reminded_owner_at', 'reminded_admin_at', 'created_at'],
-  step_reviews: ['id', 'workflow_version_id', 'step_id', 'evidence', 'sources', 'answer', 'answered_at'],
-  shadow_runs: ['id', 'workflow_version_id', 'run_id', 'thread_key', 'proposal', 'status', 'human_ref', 'resolution', 'created_at', 'compared_at'],
-  done_by_hand: ['id', 'source_ref', 'thread_key', 'normal', 'created_at'],
   inbox_items: [
     'id', 'kind', 'memory_item_id', 'ref_id', 'other_item_id', 'detail', 'suggested_action', 'status', 'resolution', 'decided_by', 'decided_at',
   ],
   jev_predictions: ['id', 'kind', 'question', 'state', 'label', 'confidence', 'answer', 'model', 'sdk_version', 'human_label'],
   agent_outputs: [
-    'id', 'agent', 'kind', 'content', 'model_version', 'prompt_version', 'workflow_id', 'workflow_version_id', 'approval_id', 'created_by',
+    'id', 'agent', 'kind', 'content', 'model_version', 'prompt_version', 'approval_id', 'created_by',
   ],
   // dataset_snapshots and model_registry are schema only until Stage C: not reachable from the DAL.
   audit_log: [
@@ -95,6 +97,7 @@ const TABLES: Record<string, string[]> = {
     'model_version', 'prompt_version', 'workflow_version',
   ],
 };
+export const columnsOf = (table: string): string[] | undefined => TABLES[table];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Row = Record<string, unknown>;
@@ -211,7 +214,25 @@ export async function listTenantIds(db: Queryable): Promise<string[]> {
 }
 
 // The tenants table is the tenant root, not tenant-scoped.
-export async function createTenant(db: Queryable, name: string): Promise<string> {
-  const r = await db.query<{ id: string }>('INSERT INTO tenants (name) VALUES ($1) RETURNING id', [name]);
+export async function createTenant(db: Queryable, name: string, personal = false): Promise<string> {
+  const r = await db.query<{ id: string }>('INSERT INTO tenants (name, personal) VALUES ($1, $2) RETURNING id', [name, personal]);
   return r.rows[0].id;
+}
+
+// Organisation roots, read and set by id or by join code (17 Nov 2026). Like findLogin these start from something other than a tenant, so they live here and return only what the caller needs.
+export interface TenantInfo { id: string; name: string; join_code: string | null; personal: boolean }
+export async function tenantInfo(db: Queryable, id: string): Promise<TenantInfo | undefined> {
+  return (await db.query<TenantInfo>('SELECT id, name, join_code, personal FROM tenants WHERE id = $1', [id])).rows[0];
+}
+export async function tenantByCode(db: Queryable, code: string): Promise<{ id: string } | undefined> {
+  return (await db.query<{ id: string }>('SELECT id FROM tenants WHERE join_code = $1 AND NOT personal', [code])).rows[0];
+}
+export async function setTenant(db: Queryable, id: string, patch: { name?: string; join_code?: string; personal?: boolean }): Promise<void> {
+  const keys = (['name', 'join_code', 'personal'] as const).filter((k) => patch[k] !== undefined);
+  if (!keys.length) return;
+  await db.query(`UPDATE tenants SET ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [id, ...keys.map((k) => patch[k])]);
+}
+// The asker's side of a join request: their own latest ones, wherever they were sent.
+export async function requestsBy(db: Queryable, profileId: string): Promise<{ id: string; tenant_id: string; status: string }[]> {
+  return (await db.query<{ id: string; tenant_id: string; status: string }>('SELECT id, tenant_id, status FROM join_requests WHERE profile_id = $1 ORDER BY created_at DESC LIMIT 5', [profileId])).rows;
 }

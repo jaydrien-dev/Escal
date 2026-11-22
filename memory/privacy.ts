@@ -12,6 +12,14 @@ import { decide, type Jev, type JevQuestion } from '../decisions/jev.ts';
 // behaves as if it never saw it. The audit log records only the category, never the value. Where Jev cannot tell, a
 // person decides through the normal approval, and nothing is accepted automatically.
 
+// THE SWITCH (founder, 15 Nov 2026: "remove all the privacy settings... we start from no guardrails first, then add privacy things as we go along"). OFF unless PRIVACY_RULES=1.
+// Off means: no content check on what memory takes in, nothing is hidden because it was marked restricted, and uploaded documents and prices are no longer admins-only. The code, the rules page and
+// the data stay, so each piece can be switched back on later. Not part of this switch (these are security, not privacy settings): who may approve, sign-in and two-step, the audit log, one business never
+// seeing another, and the last-admin rule.
+export const privacyOn = () => process.env.PRIVACY_RULES === '1';
+/** A memory item that privacy hides from some people: only when the privacy rules are on. */
+export const hiddenByPrivacy = (i: { restricted?: boolean | null }) => privacyOn() && !!i.restricted;
+
 export const ALWAYS: Record<string, string> = {
   drugs: 'Illegal drugs, or buying, selling or using them',
   sexual: 'Sexual or adult content',
@@ -73,6 +81,7 @@ export interface Screenable { type: string; entity_key?: string | null; field?: 
 // One Jev question with every rule that applies as an option. The value goes to Jev but not into the log: the audit trail
 // and Jev's record keep only what kind of thing it was.
 export async function screen(a: Actor, jev: Jev, item: Screenable): Promise<Screen> {
+  if (!privacyOn()) return { verdict: 'allowed' }; // no content check while the privacy rules are off
   const custom = (await listRules(a)).filter((r) => r.active);
   const q = privacyQuestion(await switchedOff(a), custom);
   const d = await decide(a, jev, 'classification', q, item, { type: item.type });

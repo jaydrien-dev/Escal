@@ -6,3 +6,12 @@ storage/
 
 # A real-portal trial keeps downloaded files and step logs here; they are real documents and are never committed
 evals/runs/portal-real/
+
+# The id of the browser snapshot and its first token (portals/snapshot.ts): never committed
+.warm-snapshot.json
+
+# Database backups (ops/backup.ts): real data, never committed
+backups/
+
+# stray empty file
+riter talks#module talks#

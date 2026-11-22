@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { AccountError, requireAdmin, type Actor } from '../accounts/accounts.ts';
 import { sha256 } from '../accounts/crypto.ts';
 import { appendAudit } from '../audit/audit.ts';
-import { createApproval, createWorkflow } from '../approvals/approvals.ts';
+import { createApproval } from '../approvals/approvals.ts';
 import { isEnabled, type Flag } from '../config/flags.ts';
 import type { Assist, Storage } from '../extraction/extract.ts';
 import { receive, type Router } from '../ingestion/pipeline.ts';
@@ -20,6 +20,8 @@ export const PROVIDERS = {
   mailbox: { flag: null, scopes: ['imap.read'], stub: false }, // a customer's own mailbox, read only (Session 13A); made by connectMailbox, not `connect`
   web_page: { flag: null, scopes: ['read'], stub: false }, // public pages that need no login, from an allow-list (Session 13E); made by addSite
   whatsapp: { flag: 'whatsapp', scopes: ['messages'], stub: false },
+  stripe: { flag: 'accounting', scopes: ['read'], stub: false }, // a business's own read-only Stripe key (accounting helper); made by saveStripeKey, not `connect`
+  stripe_webhook: { flag: 'accounting', scopes: ['read'], stub: false }, // the signing secret of the endpoint the admin made in Stripe; it only wakes a read, it is never trusted for a figure
   accounting: { flag: 'accounting', scopes: ['read'], stub: true },
   e_invoicing: { flag: 'e_invoicing', scopes: ['submit'], stub: true },
 } as const satisfies Record<string, { flag: Flag | null; scopes: readonly string[]; stub: boolean }>;
@@ -41,6 +43,7 @@ export async function connect(a: Actor, provider: string, scopes?: string[]): Pr
   const p = known(provider), def = PROVIDERS[p];
   if (def.stub) fail('This connection is not in this build.');
   if (p === 'mailbox') fail('Use the mailbox form to connect a mailbox.');
+  if (p === 'stripe') fail('Add the Stripe key on the Money page.');
   if (p === 'google_workspace' || p === 'microsoft_365') fail('Use the files and calendar form to connect this.');
   if (def.flag && !(await isEnabled(a.dal, def.flag))) fail('This connection is switched off for your organisation.');
   const want = scopes?.length ? scopes : [def.scopes[0]];
@@ -116,15 +119,13 @@ export async function receiveForwarded(db: Queryable, st: Storage, assist: Assis
 export const driveReference = (a: Actor, net: Net, fileId: string) => callOut(a, net, 'google_drive', 'drive.readonly', 'get', { fileId });
 
 export interface DriveExport { filename: string; content: string }
-const EXPORT_WORKFLOW = 'Drive export';
 
 export const requestDriveExport = (a: Actor, e: DriveExport, sourceRef: string): Promise<string> => requestWrite(a, `Save "${e.filename}" to your Google Drive`, e, sourceRef);
 
 // Asks for an approval to send something outside (a person chose it). Drive exports and the Session 13B writes both come through here.
 export async function requestWrite(a: Actor, change: string, after: unknown, sourceRef: string): Promise<string> {
-  const wf = (await a.dal.find<{ id: string; name: string }>('workflows')).find((w) => w.name === EXPORT_WORKFLOW);
   return createApproval(a.dal, {
-    workflowId: wf?.id ?? await createWorkflow(a, EXPORT_WORKFLOW), step: 'export', stepType: 'send', createdBy: a.profileId,
+    step: 'export', createdBy: a.profileId,
     proposal: {
       change, before: null, after,
       source: { type: 'export', ref: sourceRef, link: sourceRef }, confidence: { score: 'pending', reason: 'A person chose to export this.' }, suggested_action: 'approve',

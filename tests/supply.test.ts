@@ -127,11 +127,11 @@ test('the chain: Confirmed prepares the supplier orders, Delivered prepares the 
   await moveClient(s.a, s.c.clientId, 'Waiting'); await moveClient(s.a, s.c.clientId, 'Confirmed');
   expect(await s.a.dal.find('supplier_orders')).toHaveLength(2);
   await moveClient(s.a, s.c.clientId, 'Delivered');
-  const request = (await messages(s.a, s.c.threadId)).filter((m) => m.content.includes('Here is the payment request'));
+  const request = (await messages(s.a, s.c.threadId)).filter((m) => m.content.includes('Here is the invoice'));
   expect(request).toHaveLength(1);
-  expect(request[0].content).toContain('Payment of');
+  expect(request[0].content).toMatch(/Invoice PAY-\d{4}-\d{4}\nWhen you pay, please put the reference PAY-\d{4}-\d{4} in the payment so we can match it\.\nYour order has been delivered\. Amount due: /); // its filing code is its number, and the payer is asked to quote it
   await moveClient(s.a, s.c.clientId, 'Prepared'); await moveClient(s.a, s.c.clientId, 'Delivered');
-  expect((await messages(s.a, s.c.threadId)).filter((m) => m.content.includes('Here is the payment request'))).toHaveLength(1);
+  expect((await messages(s.a, s.c.threadId)).filter((m) => m.content.includes('Here is the invoice'))).toHaveLength(1);
   const later = (days: number) => new Date(Date.now() + days * 86_400_000);
   expect(await sweepChain(s.a.dal, later(3))).toBe(0); // too soon for a reminder
   expect(await sweepChain(s.a.dal, later(15))).toBe(1);
@@ -178,7 +178,7 @@ test('the Money page: admins only, shows both sides and the plain note, and "We 
   const first = (await s.a.dal.find<{ approval_id: string; id: string }>('supplier_orders'))[0];
   await doIt(s.a, s.c.threadId, first.approval_id);
   const jev = allowPrivacy({ threshold: 0.7, client: { async call() { return { model: 'j', answers: { q: { type: 'choice', choice: 'other', confidence: 0.9 } } }; } } });
-  const server = await listen(s.db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
+  const server = await listen(s.db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' } });
   try {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const login = async (email: string, code?: string) => {
@@ -196,8 +196,8 @@ test('the Money page: admins only, shows both sides and the plain note, and "We 
     expect(page).toContain('Owed to you');
     expect(page).toContain('Acme');
     expect(page).toContain('You owe');
-    expect(page).toContain('No payment service is connected');
-    expect((await admin('/settings')).text).toContain('href="/settings/money"');
+    expect(page).toContain('not read from a payment service');
+    expect((await admin('/organisation/settings')).text).toContain('href="/settings/money"');
     expect((await admin(`/settings/money/paid/${first.id}`, {})).res.status).toBe(303);
     expect((await s.a.dal.find<{ status: string }>('supplier_orders', { id: first.id }))[0].status).toBe('paid');
     await addMember(s.db, s.a, 'e@x.test', 'employee');
@@ -213,7 +213,7 @@ test('in the chat, Jev reads "ask the suppliers", "who is cheapest" and "order t
     const q = qs.q as { criteria?: Record<string, string> };
     return { model: 'j', answers: { q: { type: 'choice', choice: q.criteria && label.v in q.criteria ? label.v : 'other', confidence: 0.95 } } };
   } } });
-  const deps = { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' }, rfqReader: reader } as never;
+  const deps = { jev, writer: { model: 'x', promptVersion: 'x', write: async () => 'ok' }, rfqReader: reader } as never;
   await send(s.a, deps, 'ask the suppliers for 500 widget-a', s.c.threadId);
   expect((await messages(s.a, s.c.threadId)).at(-1)!.content).toContain('request for a price on WIDGET-A');
   label.v = 'compare';

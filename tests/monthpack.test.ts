@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test } from 'vitest';
 import { authenticate } from '../accounts/accounts.ts';
 import { fileOutput, filingCsv, monthPackAlert, monthView, previousMonth } from '../agents/filing.ts';
 import type { AlertRow } from '../agents/loops.ts';
 import { addMember, appDb, org } from './helpers.ts';
+
+// These tests cover the privacy layer, which is OFF by default (founder, 15 Nov 2026); they run with it switched on (PRIVACY_RULES=1).
+beforeAll(() => { process.env.PRIVACY_RULES = '1'; }); afterAll(() => { delete process.env.PRIVACY_RULES; });
 
 // The month's pack: what was filed in a month, by kind, as a page and a spreadsheet; and in the first days of the next month one alert says it is ready.
 async function setup() {

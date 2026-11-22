@@ -107,3 +107,47 @@ An admin lets the platform approve a defined kind of preview by itself, for one 
 | Dynamic cards for more situations (choice chips, job strip, file card, compare card, drop card, snooze chips) | A tailored screen for each situation without building a screen each time | Form card | See docs/ui-patterns.md |
 | **Site memory**: what an agent learns about a site (where things are, how the menus work, quirks it hit, which login boxes exist) kept as business memory and read at the start of the next job on that site, so a different job on a known site does not start from nothing. Recorded with its source run, a trust label and the privacy check, like any other memory; a recipe stays the exact-replay layer on top | Agents work like a person who remembers the site | Portals, recipes, shared memory, the run record | Founder: later (13 Nov 2026). Needs a rule for what is safe to remember about a site and how stale knowledge is retired |
 
+
+## Screens, streaming and where the machines run (15 Nov 2026)
+| Idea | Why it is lazy | Builds on | Blockers |
+|---|---|---|---|
+| **Kubernetes** (founder, 15 Nov 2026: "put it as a future thing"): run our own copies of the server, or our own machines for the helpers, on many servers that restart and scale themselves | Only matters when one server is not enough, or when the business wants its own system on its own hardware (the "ownable system" idea) | The deploy in docs/DEPLOY.md; E2B already runs the helpers' machines, so nothing needs it today | Founder: later; needs the self-hosting decision first |
+| A smoother screen: the helper's browser pushes frames (Chrome's screencast) instead of a picture a few times a second | The wow effect without more clicks | Helper screens (docs/handoff/S-screens.md) | The machine image must be rebuilt; the cursor needs the same rebuild |
+| A full desktop stream (VNC) for helpers that use desktop programs | Only if a helper ever needs one | The machine's image | It would sit outside the browser guard; needs its own rules first |
+| Replay of a finished job (a short film of what a helper did) | Check a job after the fact | Helper screens | Founder: no recording yet; needs storage and privacy rules |
+| A take-over of the computer's terminal (type commands as the helper) | Finish what a helper cannot | The computer | Needs rules for what a person may run there |
+| What a person submitted while driving copied into the audit entry | Closes a small audit gap | Take-over (the machine already lists it) | None |
+
+## From a study of a competitor's screens (15 Nov 2026, from the founder's screenshots)
+**Worth adding** (each keeps every Escal rule: approval by default, nothing sent without a person, honest labels)
+| Idea | Why | Escal version |
+|---|---|---|
+| A thumbnail of the thing itself on every approval card | A person decides faster by seeing the quote, message or document than by reading a description | A small picture of the actual quote or draft on the card, beside the button |
+| One queue called "Needs your OK" with one Review button | One place, one verb | The Inbox already does this; add the thumbnail and keep one button per card |
+| Name the button by what it does, not "Looks good" | "Looks good" does not say that something will happen | Keep "Do it", "Send", "Approve quote": the verb says the consequence |
+| Empty states that say what comes next and give one button ("Your first sale will show here" / "Set up payments") | A blank card teaches nothing | Every empty card on the Inbox, Helpers and owner view names its first step and offers it |
+| Honest status badges on what was made ("Not live yet") | The person never wonders whether something is real | Drafts, previews and unsent messages carry a plain badge; nothing is called sent or live without a recorded check |
+| Suggested next jobs with a + to queue them | Nobody has to think of the next job | A short "Next jobs" list on the Helpers tab from real records, one tap to queue; every one still waits for Do it, counted against the daily limit |
+| Activity, Made, Runs as three views of what a helper did | Separates what happened, what was produced and what ran (with time and cost) | On the Helpers tab: Activity (what it did), Made (the files and drafts), Runs (each job with its time and cost) |
+| A big Stop on whatever is running | Control is always one tap away | Already on the job strip; keep it as large on the screen panel |
+| Jobs titled as outcomes with a count ("Email 5 tutors about referring learners") | A person understands the job without reading steps | Job titles in the Helpers tab written as the result and the number |
+| Time-range chips (7D, 30D, 90D, 12M) on a number card | One tap to change the window | On the owner view numbers, from real records only |
+| A help pill ("Need help?") and a way to reach a person | Trust | A "Talk to a person" button that opens SUPPORT_EMAIL, on every tab |
+| One search box for everything | Finding beats browsing | Search over clients, documents, memory and jobs |
+| Text the helper from a phone | The helpers live where people already are | Needs the WhatsApp decision (on hold); the email digest covers it meanwhile |
+
+**Left out on purpose**
+- A dock of 13 app icons (Research, Browser, Outreach, Social, Ads, Videos...): a toolbox that makes a non-technical person choose a tool. Escal keeps four tabs and lets the person say what they want.
+- A faded rising line behind an empty revenue card: it looks like data when there is none. Escal shows dashes or the first step, never a picture of a result.
+- A decorative globe, a gift icon (rewards), a "Free run" badge: decoration.
+- Suggested first emails to people who have never heard from the business: spam-adjacent. Escal prepares messages to existing clients and suppliers, and only on Do it.
+- A dark-only theme: the Ledger tokens are light only until the founder decides.
+- One persona for everything ("Ted"): six helpers with their own icons and names are clearer about who did what.
+
+## Law and regulation (founder, 17 Nov 2026: "I will not incorporate compliance and regulations at all in the code base, YET")
+Nothing in the code states, checks or tracks a legal, tax or licensing rule. Which taxes and deadlines the Accounting helper covers is left open: a person types each deadline and its source. First slice built later the same day (Session 19, see docs/handoff/S19.md); the rows below that are not built yet remain ideas.
+| Idea | Why it is lazy | Builds on | Blockers |
+|---|---|---|---|
+| The Admin has Research look up what applies to this business and country (registration, licences, tax registration, consumer, data-protection and advertising rules), each with the page really read and the date read | Nobody has to know which rules exist | Research, the plan, `save_deadline` | Founder decision to start; never a rule from the model's memory; the page must say "no rule found in these sources", never "compliant"; a person or professional confirms |
+| Every message, post or quote a helper prepares is checked against that list and flagged when it may break a rule | Mistakes caught before they leave | The list above, approval cards | The list above |
+| Deadlines for taxes and renewals filled from the sourced list instead of typed | Nothing to remember | Accounting helper, the list above | The list above; which taxes to cover first (Malaysia, then the United States) |

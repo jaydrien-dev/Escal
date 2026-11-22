@@ -24,6 +24,27 @@ async function setup() { const db = await appDb(), { actor: a } = await org(db);
 const deps = (st: ReturnType<typeof storage>) => ({ machine: e2bMachine, st });
 
 describe.skipIf(!on)('real runs: E2B, the real model, public practice sites', { timeout: 600_000 }, () => {
+  test('the chat request as a person types it: "research agent, find the price of ..." opens a screen, and the answer comes back into the SAME chat', async () => {
+    const { a, st } = await setup();
+    const { agentChat } = await import('../agents/chat.ts');
+    const { messages, newThread } = await import('../chat/chat.ts');
+    const { screensFor } = await import('../portals/screens.ts');
+    const thread = await newThread(a, { title: 'Prices', agent: null });
+    const svc = portalService(deps(st));
+    const reply = await agentChat(a, 'research', 'research agent please go to https://books.toscrape.com and find the price of "Its Only the Himalayas"', { model: 'x', promptVersion: 'x', write: async () => 'ok' }, [], { brain: llmBrain, st, jev, portals: svc }, thread);
+    console.log('reply:', reply);
+    let sawScreen = '';
+    for (let i = 0; i < 240; i++) {
+      const open = screensFor(a, thread); if (open.length && !sawScreen) { sawScreen = `${open[0].kind} / ${open[0].agent} / ${open[0].title}`; console.log('SCREEN OPEN:', sawScreen); }
+      if ((await messages(a, thread)).some((m) => m.agent === 'research')) break;
+      await new Promise((ok) => setTimeout(ok, 1000));
+    }
+    const said = (await messages(a, thread)).filter((m) => m.agent === 'research').at(-1)?.content ?? '';
+    console.log('posted in the chat:', said.slice(0, 400));
+    expect(sawScreen, 'a screen was open while it worked').toBeTruthy();
+    expect(said).toMatch(/45.17/);
+  });
+
   test('an unseen site: the model explores it, the platform proposes a recipe, and once approved the same job replays on a fresh computer with no model', async () => {
     const { a, st } = await setup();
     const portal = await ensureSitePortal(a, 'https://books.toscrape.com/');

@@ -1,5 +1,6 @@
 import type { Actor } from '../accounts/accounts.ts';
 import { LOST, stageList } from '../chat/clients.ts';
+import { briefingBlock } from '../chat/briefing.ts';
 import { lessonsBrief } from './lessons.ts';
 
 // What every helper is given on every call (founder, 10 Nov 2026): how to think, and where the business's work stands. The stage list is read
@@ -58,4 +59,4 @@ export async function platformBrief(a: Actor, threadId?: string | null): Promise
     + 'A text you draft yourself in the chat is only a draft and has no button: when the person wants it approved, tell them the one-line request that makes the real preview, and name what is still missing for it (the item must have a price on record; a supplier if two have one; a price or a markup).';
 }
 
-export const brief = async (a: Actor, threadId?: string | null) => [REASONING, FORMAT, await stageBrief(a, threadId), await platformBrief(a, threadId), await lessonsBrief(a)].filter(Boolean).join('\n');
+export const brief = async (a: Actor, threadId?: string | null) => [REASONING, FORMAT, await stageBrief(a, threadId), await platformBrief(a, threadId), await lessonsBrief(a), await briefingBlock(a.dal, threadId)].filter(Boolean).join('\n');

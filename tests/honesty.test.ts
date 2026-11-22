@@ -1,8 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { guardClaims, HONEST, llmWriter, NOT_DONE } from '../agents/writer.ts';
-import { createWorkflow } from '../approvals/approvals.ts';
-import { createDraft, requestWorkflowActivation, sandboxRun } from '../workflows/engine.ts';
-import { appDb, org } from './helpers.ts';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
@@ -28,15 +25,3 @@ test('every model-written text is told it only writes text, and its claims are c
   expect(out.endsWith(NOT_DONE)).toBe(true);
 });
 
-test('the activation card does not say a test on made-up data shows the workflow is right', async () => {
-  const db = await appDb();
-  const { actor: admin } = await org(db);
-  const wf = await createWorkflow(admin, 'W');
-  const r = await createDraft(admin.dal, wf, { name: 'Read requests', summary: 'Read a request.', trigger: { type: 'manual', label: 'You start it' }, steps: [{ id: 's1', type: 'extract', label: 'Read the request' }] }, 'agent:builder');
-  await sandboxRun(admin.dal, r.versionId!);
-  const id = await requestWorkflowActivation(admin, r.versionId!);
-  const [card] = await admin.dal.find<{ proposal: { confidence: { reason: string } } }>('approvals', { id });
-  expect(card.proposal.confidence.reason).toContain('ran without errors');
-  expect(card.proposal.confidence.reason).toContain('does not show it is right for your real work');
-  expect(card.proposal.confidence.reason).not.toMatch(/\bpassed\b/);
-});

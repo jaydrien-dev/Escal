@@ -8,6 +8,7 @@ import { SCHEMA } from '../tenancy/schema.ts';
 import { migrate } from '../tenancy/migrations.ts';
 import { listen } from '../web/server.ts';
 import { startBackups } from './backup.ts';
+import { openPostgres, type Db } from './postgres.ts';
 
 // `npm start`: the real app on your own computer, with a database that is kept between runs (founder, 11 Nov 2026: to try Google and Microsoft sign-in
 // on http://localhost:3000). The database is an in-process Postgres kept in DATA_DIR (default ./data), so there is nothing to install; the files
@@ -15,20 +16,24 @@ import { startBackups } from './backup.ts';
 //
 // First run only: set FIRST_ADMIN_EMAIL, FIRST_ADMIN_PASSWORD (at least 12 characters) and optionally ORG_NAME. The first admin is created, two-step
 // sign-in is switched on, and its secret is printed once so you can add it to an authenticator app. Remove the password from .env afterwards.
-// ponytail: one process, one database folder. Moving to a managed Postgres (DATABASE_URL) is a change of driver here, not of the app.
+// ponytail: one process, one database folder. Moving to a managed Postgres (POSTGRES_URL) is a change of driver here, not of the app.
 export async function openDatabase(dir: string): Promise<PGlite> {
   mkdirSync(dir, { recursive: true });
   const db = new PGlite(dir);
   await db.waitReady;
+  await prepare(db);
+  return db;
+}
+// Tables made if there are none, migrations run (safe every time), then the app drops to its restricted role. Works for the built-in database and for POSTGRES_URL.
+export async function prepare(db: Db | PGlite): Promise<void> {
   await db.exec('RESET ROLE');
   const fresh = (await db.query<{ t: string | null }>("SELECT to_regclass('public.tenants')::text AS t")).rows[0].t === null;
   if (fresh) await db.exec(SCHEMA);
   await migrate(db); // safe to run every time
   await db.exec('SET ROLE escal_app'); // the app never runs as the owner, like production
-  return db;
 }
 
-export async function firstAdmin(db: PGlite, f: { email: string; password: string; orgName: string }): Promise<{ created: boolean; secret?: string }> {
+export async function firstAdmin(db: Db | PGlite, f: { email: string; password: string; orgName: string }): Promise<{ created: boolean; secret?: string }> {
   await db.exec('RESET ROLE');
   const any = (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM tenants')).rows[0].n > 0;
   await db.exec('SET ROLE escal_app');
@@ -41,7 +46,10 @@ export async function firstAdmin(db: PGlite, f: { email: string; password: strin
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const db = await openDatabase(process.env.DATA_DIR ?? './data');
+  // POSTGRES_URL: a real Postgres, shared with `npm run worker` (docs/run-locally.md). Without it the built-in database in DATA_DIR, one process only.
+  const url = process.env.POSTGRES_URL;
+  const db = url ? openPostgres(url, process.env.POSTGRES_ADMIN_URL) : await openDatabase(process.env.DATA_DIR ?? './data');
+  if (url) await prepare(db);
   const email = process.env.FIRST_ADMIN_EMAIL, password = process.env.FIRST_ADMIN_PASSWORD;
   if (email && password) {
     const r = await firstAdmin(db, { email, password, orgName: process.env.ORG_NAME ?? 'My business' });
@@ -55,7 +63,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   registerStandingLoops(); // the helpers' standing checks; each puts alerts in the Inbox and does nothing else
   const server = await listen(db, { root }, Number(process.env.PORT ?? 3000));
   const hours = Number(process.env.BACKUP_HOURS ?? 24);
-  if (hours > 0) startBackups(db, process.env.BACKUP_DIR ?? './backups', hours, Number(process.env.BACKUP_KEEP ?? 7));
+  if (hours > 0 && !url) startBackups(db as PGlite, process.env.BACKUP_DIR ?? './backups', hours, Number(process.env.BACKUP_KEEP ?? 7));
   // A host stops the app with SIGTERM: finish the request in hand, close the database cleanly, then exit.
   for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => { server.close(() => void db.close().finally(() => process.exit(0))); setTimeout(() => process.exit(0), 10_000).unref(); });
   console.log(`Escal is running at http://localhost:${(server.address() as { port: number }).port}  (data in ${process.env.DATA_DIR ?? './data'}, files in ${root})`);

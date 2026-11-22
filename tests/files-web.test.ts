@@ -17,7 +17,7 @@ test('Settings: files and calendar section connects, shows what is picked, reads
   const db = await appDb();
   const o = await org(db);
   const jev: Jev = { threshold: 0.7, client: { call: async () => { throw new Error('down'); } } };
-  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => '' }, assist: fixtureAssist(o.actor) });
+  const server = await listen(db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => '' }, assist: fixtureAssist(o.actor) });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const jar: Record<string, string> = {};
   const go = async (path: string, body?: Record<string, string>) => {
@@ -27,7 +27,7 @@ test('Settings: files and calendar section connects, shows what is picked, reads
   };
   try {
     await go('/login', { email: 'a@x.test', password: PW, code: totpNow(o.secret) });
-    let page = (await go('/settings')).text;
+    let page = (await go('/organisation/settings')).text;
     expect(page).toContain('Files and calendar');
     expect(page).toContain('Connect Google files and calendar');
     expect(page).toMatch(/early version/i);
@@ -36,8 +36,8 @@ test('Settings: files and calendar section connects, shows what is picked, reads
     expect(page).toContain('action="/settings/connect/oauth/start"');
     process.env.MICROSOFT_CLIENT_ID = 'mid'; process.env.MICROSOFT_CLIENT_SECRET = 'ms'; // set, but Microsoft is switched off for now
     // The browser follows the redirect to the provider's sign-in page only if the page's policy allows forms to go there (it did not, and the button did nothing).
-    expect((await go('/settings')).res.headers.get('content-security-policy')).toMatch(/form-action 'self' [^;]*https:\/\/accounts\.google\.com/);
-    expect((await go('/settings')).text).not.toContain('Connect with Microsoft');
+    expect((await go('/organisation/settings')).res.headers.get('content-security-policy')).toMatch(/form-action 'self' [^;]*https:\/\/accounts\.google\.com/);
+    expect((await go('/organisation/settings')).text).not.toContain('Connect with Microsoft');
     for (const path of ['/settings/connect/oauth/start', '/settings/mailboxes/oauth/start', '/settings/workplace/oauth/start']) expect((await go(path, { provider: 'microsoft', username: 'me@work.example.test' })).res.status, path).toBe(400);
     delete process.env.MICROSOFT_CLIENT_ID; delete process.env.MICROSOFT_CLIENT_SECRET;
     const all = await go('/settings/connect/oauth/start', { provider: 'google', username: 'me@work.example.test' });
@@ -59,7 +59,7 @@ test('Settings: files and calendar section connects, shows what is picked, reads
     const id = await open(o.actor.dal, o.actor.profileId, 'google_workspace', ['drive.readonly', 'calendar.readonly']);
     await putCredentials(o.actor.dal, id, { kind: 'oauth', access_token: 'SECRET-ACCESS', refresh_token: 'SECRET-REFRESH', expires_at: Date.now() + 3_600_000 });
     await o.actor.dal.insert('workplace_accounts', { connection_id: id, auth: 'google', username: 'me@work.example.test', files: [{ id: 'F1', name: 'Price files', kind: 'folder' }] });
-    page = (await go('/settings')).text;
+    page = (await go('/organisation/settings')).text;
     expect(page).toContain('me@work.example.test');
     expect(page).toContain('Price files');
     expect(page).toContain('Read only');
@@ -72,7 +72,7 @@ test('Settings: files and calendar section connects, shows what is picked, reads
     expect(choose.res.status).toBe(400);
 
     expect((await go(`/settings/connections/${id}/revoke`, {})).res.status).toBe(303);
-    page = (await go('/settings')).text;
+    page = (await go('/organisation/settings')).text;
     expect(page).toContain('Revoked');
     expect(page).not.toContain(`/settings/workplace/${id}/sync`);
     for (const t of [page, sync.text, choose.text, cb.text, start.text]) expect(t).not.toMatch(/SECRET-ACCESS|SECRET-REFRESH/);
@@ -93,7 +93,7 @@ test('Connect with Google, end to end: the redirect to Google carries the right 
   const db = await appDb();
   const o = await org(db);
   const jev: Jev = { threshold: 0.7, client: { call: async () => { throw new Error('down'); } } };
-  const server = await listen(db, storage(), 0, { jev, drafter: { model: 'x', promptVersion: 'x', draft: async () => { throw new Error('unused'); } }, writer: { model: 'x', promptVersion: 'x', write: async () => '' } });
+  const server = await listen(db, storage(), 0, { jev, writer: { model: 'x', promptVersion: 'x', write: async () => '' } });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const jar: Record<string, string> = {};
   const go = async (path: string, body?: Record<string, string>) => {
@@ -110,8 +110,8 @@ test('Connect with Google, end to end: the redirect to Google carries the right 
     // Google sends the person back with a code and the same state
     const back = await go(`/settings/connect/oauth/callback?code=4/0AfakeCode&state=${state}&scope=x`);
     expect(back.res.status).toBe(303);
-    expect(back.res.headers.get('location')).toBe('/settings?ok=connect.done');
-    expect((await go('/settings?ok=connect.done')).text).toContain('Connected. Reading your mail has started.');
+    expect(back.res.headers.get('location')).toBe('/organisation/settings?ok=connect.done');
+    expect((await go('/organisation/settings?ok=connect.done')).text).toContain('Connected. Reading your mail has started.');
     expect((await listMailboxes(o.actor.dal)).map((m) => [m.username, m.status])).toEqual([['me@gmail.test', 'connected']]);
     expect((await listWorkplace(o.actor.dal)).map((w) => [w.username, w.status])).toEqual([['me@gmail.test', 'connected']]);
     // the same return again does nothing: the state works once
