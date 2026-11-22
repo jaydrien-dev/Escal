@@ -68,18 +68,22 @@ export async function briefingBlock(dal: TenantDal, threadId?: string | null): P
   return `The person's briefing for this chat (their own answers; treat them as facts and permissions, and do not ask for them again):\n${goal ? `Goal: ${goal.goal}. Granted to do WITHOUT asking: ${goal.allow.length ? goal.allow.join(', ') : 'nothing'}${goal.limit ? ` (money kinds up to ${goal.limit} each)` : ''}.\n` : ''}${all.flatMap((b) => b.facts).map(([q, v]) => `- ${q} ${v}`).join('\n')}\nAnything outside this waits for the person. Ask again only if the answer is not here, in memory, in the records or in earlier results.`;
 }
 
-/** Does an active brief let this waiting card go without "Do it"? Money kinds need a per-item limit and the business's spend caps still apply. */
-export async function briefAllows(dal: TenantDal, threadId: string, ap: { id: string; proposal: { source?: { ref?: string } } }, kind: string, now = new Date()): Promise<boolean> {
-  const b = await activeBrief(dal, threadId, now);
-  if (!b || !b.allow.includes(kind)) return false;
+/** For a money kind: is the card inside a per-item limit and the business's spend caps? (no limit set = never). Shared by a briefing's grant and the owner's standing allowance. */
+export async function moneyWithin(dal: TenantDal, ap: { id: string; proposal: { source?: { ref?: string } } }, kind: string, limit: number, now = new Date()): Promise<boolean> {
   if (!MONEY.has(kind)) return true;
-  if (!b.limit || await overSpendCap(dal, ap.id, now)) return false;
+  if (!limit || await overSpendCap(dal, ap.id, now)) return false;
   const ref = ap.proposal.source?.ref ?? '';
   let amount = Infinity;
   if (ref.startsWith('quote:')) { const [q] = await dal.find<{ items: { sell: number; quantity: number }[] }>('quotes', { id: ref.slice(6) }); if (q) amount = q.items.reduce((s, l) => s + l.sell * l.quantity, 0); }
   else if (kind === 'supplier_order') { const [o] = await dal.find<{ total: number | string }>('supplier_orders', { approval_id: ap.id }); if (o) amount = Number(o.total); }
   else if (kind === 'payment_request') { const c = (await dal.find<{ content: { quote_id?: string } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content; const [q] = c?.quote_id ? await dal.find<{ items: { sell: number; quantity: number }[] }>('quotes', { id: c.quote_id }) : []; if (q) amount = q.items.reduce((s, l) => s + l.sell * l.quantity, 0); }
-  return amount <= b.limit;
+  return amount <= limit;
+}
+
+/** Does an active brief let this waiting card go without "Do it"? Money kinds need a per-item limit in the brief and the business's spend caps still apply. */
+export async function briefAllows(dal: TenantDal, threadId: string, ap: { id: string; proposal: { source?: { ref?: string } } }, kind: string, now = new Date()): Promise<boolean> {
+  const b = await activeBrief(dal, threadId, now);
+  return !!b && b.allow.includes(kind) && moneyWithin(dal, ap, kind, b.limit, now);
 }
 
 /** Stop: every briefing in force for this chat ends (its grants stop at once) and any card still waiting is closed. Returns how many it ended. */

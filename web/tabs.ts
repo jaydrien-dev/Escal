@@ -24,7 +24,7 @@ import { draftText, addJob, addNote, bulkWaiting, prepareMessage, doAll, doIt, s
 import { deleteSession, messages, newThread, send, sessions, startSession, thread, type ChatDeps } from '../chat/chat.ts';
 import { activeRepeat, setRepeat, stopRepeat } from '../chat/repeat.ts';
 import { FLAGS, isEnabled } from '../config/flags.ts';
-import { autopilotList, autopilotOn, setAutopilot, setKindRevoked } from '../chat/autopilot.ts';
+import { allowance, autopilotList, autopilotOn, setAllowance, setAutopilot, setKindRevoked } from '../chat/autopilot.ts';
 import { listConnections, revoke } from '../integrations/integrations.ts';
 import { availableFolders, connectMailbox, finishMailboxOAuth, listMailboxes, addTestMail, pullMailbox, pullOlder, setFolders, setSentFolders, type MailDeps } from '../integrations/mailbox.ts';
 import { browse, finishConnectOAuth, startConnectOAuth, finishWorkplaceOAuth, listWorkplace, pickById, setPicks, startWorkplaceOAuth, syncAccount, type FilesDeps } from '../integrations/files.ts';
@@ -212,7 +212,7 @@ async function settingsView(a: Actor, mfaSecret?: string, choosing?: { id: strin
     admin: a.role === 'admin', mfaEnabled: a.mfaEnabled, mfaSecret, warning: await adminWarning(a.dal),
     members: (await a.dal.find<{ id: string; name: string; email: string; status: string }>('profiles')).map((p) => ({ ...p, role: roles.get(p.id) ?? 'employee', me: p.id === a.profileId })),
     memoryAccess: s.memory_approval ?? 'any_employee', margin: s.margin_threshold ?? null, priceMove: s.price_move_threshold ?? null,
-    languages: (org?.languages as string[] | undefined) ?? ['en'], dailyLimit: await dailyLimit(a.dal), spendCaps: a.role === 'admin' ? await spendCaps(a.dal) : undefined, computerMinutes: await computerLimit(a.dal), alertEmail: a.role === 'admin' ? (await alertEmail(a.dal)) ?? '' : undefined, utcHours: (await utcOffsetMinutes(a.dal)) / 60, company: a.role === 'admin' ? await getCompany(a) : undefined, fx: a.role === 'admin' ? Object.values(Object.fromEntries((await listFx(a)).map((r) => [`${r.from}${r.to}`, r]))) : [], stages: await stageList(a), paymentsNeedCheck: await paymentsNeedCheck(a), sendingOn: await sendingOn(a), autopilotOn: await autopilotOn(a.dal), bill: a.role === 'admin' ? await billFor(a.dal, new Date().toISOString().slice(0, 7)) : undefined, otherAdmins: a.role === 'admin' ? (await orgMembers(a)).filter((m) => m.role === 'admin' && m.status === 'active' && !m.me).map((m) => ({ id: m.id, name: m.name })) : [], autopilotKinds: await autopilotList(a.dal), connectors: await connectorStatuses(a.dal),
+    languages: (org?.languages as string[] | undefined) ?? ['en'], dailyLimit: await dailyLimit(a.dal), spendCaps: a.role === 'admin' ? await spendCaps(a.dal) : undefined, computerMinutes: await computerLimit(a.dal), alertEmail: a.role === 'admin' ? (await alertEmail(a.dal)) ?? '' : undefined, utcHours: (await utcOffsetMinutes(a.dal)) / 60, company: a.role === 'admin' ? await getCompany(a) : undefined, fx: a.role === 'admin' ? Object.values(Object.fromEntries((await listFx(a)).map((r) => [`${r.from}${r.to}`, r]))) : [], stages: await stageList(a), paymentsNeedCheck: await paymentsNeedCheck(a), sendingOn: await sendingOn(a), autopilotOn: await autopilotOn(a.dal), allowance: await allowance(a.dal), bill: a.role === 'admin' ? await billFor(a.dal, new Date().toISOString().slice(0, 7)) : undefined, otherAdmins: a.role === 'admin' ? (await orgMembers(a)).filter((m) => m.role === 'admin' && m.status === 'active' && !m.me).map((m) => ({ id: m.id, name: m.name })) : [], autopilotKinds: await autopilotList(a.dal), connectors: await connectorStatuses(a.dal),
     connections: await listConnections(a.dal),
     away: await awayView(a),
     profile: await (async () => { const [p] = await a.dal.find<{ name: string; email: string; phone: string | null }>('profiles', { id: a.profileId }); return p ? { name: p.name, email: p.email, phone: p.phone } : undefined; })(),
@@ -538,6 +538,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     if (p === '/settings/offer/accept') { await acceptRoleOffer(a); return { to: '/inbox?ok=members.offerAccepted' }; }
     if (p === '/settings/stages') { await setStages(a, ((await r.form()).get('stages') ?? '').split(/\r?\n/)); return done('/settings', 'settings.saved'); }
     if (p === '/settings/autopilot/kind') { const f = await r.form(); await setKindRevoked(a, String(f.get('kind')), f.get('stop') === '1'); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/allowance') { const f = await r.form(); await setAllowance(a, f.getAll('kind').map(String), Number(f.get('limit') || 0)); return done('/settings', 'settings.saved'); }
     if (p === '/settings/autopilot') { await setAutopilot(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/sending') { await setSending(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/away') {

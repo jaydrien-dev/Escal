@@ -111,3 +111,26 @@ test('the daily limit holds: nothing over it goes by itself', async () => {
   expect(await sweepAutopilot(a.dal, new Date(Date.now() + 3_600_000))).toBe(0);
   expect(await status(a, waiting)).toBe('pending');
 });
+
+test('the owner\'s standing allowance: named kinds go with no warm-up, money kinds only under the per-item limit; nothing is set by default', async () => {
+  const a = await setup();
+  const { allowance, setAllowance } = await import('../chat/autopilot.ts');
+  expect(await allowance(a.dal)).toEqual({ kinds: [], limit: 0 });
+  const c = await client(a, 'Ledger'); // its quote is approved by a person
+  await prepareMessage(a, c.threadId, 'reminder'); // no history: it would normally wait
+  const reminder = await lastApproval(a, c.threadId);
+  const d = await createClient(a, 'Other', { email: 'other@client.example.test' });
+  await prepareQuote(a, parse, d.threadId, 'quote 100 WIDGET-A at 20%'); // 480 in total
+  const quote = await lastApproval(a, d.threadId);
+  expect(await sweepAutopilot(a.dal, later)).toBe(0); // nothing granted yet
+  await setAllowance(a, ['reminder', 'quote', 'reply'], 100); // a written reply can never be granted: dropped
+  expect((await allowance(a.dal)).kinds).toEqual(['reminder', 'quote']);
+  expect(await sweepAutopilot(a.dal, later)).toBe(1); // the reminder goes; the quote is over 100
+  expect(await status(a, reminder)).toBe('approved');
+  expect(await status(a, quote)).toBe('pending');
+  await setAllowance(a, ['quote'], 500);
+  expect(await sweepAutopilot(a.dal, later)).toBe(1);
+  expect(await status(a, quote)).toBe('approved');
+  expect((await a.dal.find<{ after: { allowance?: boolean } }>('audit_log', { action: 'autopilot.done' })).every((e) => e.after.allowance === true)).toBe(true);
+  expect((await a.dal.find('audit_log', { action: 'allowance.set' })).length).toBe(2);
+});

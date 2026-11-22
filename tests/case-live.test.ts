@@ -22,7 +22,11 @@ test.skipIf(!live)('a real model: the Admin leads, colleagues are brought in, an
   await a.dal.insert('chat_messages', { id: randomUUID(), role: 'user', author: null, thread_id: c.threadId, agent: null, content: 'New email from Northwind Trading <buyer@northwind.example.test>\nSubject: Prices for 500 units\n\nHello, we are a new buyer and would like prices for 500 units of item-one, delivered next month. Who handles this on your side?' });
   const st = storage(), real = realDeps(st).team!; // the same wiring the server uses: browser machines included
   expect(await sweepCases(a.dal, { ...real, jev, extra: (x, th) => caseTools(x, th, { quoter: llmQuoter }) })).toBe(1);
-  for (let i = 0; i < 840 && (await a.dal.find<{ status: string }>('agent_tasks')).some((t) => t.status === 'queued' || t.status === 'running'); i++) {
+  // The swarm is fire-and-forget: wait until it has made a task, then until nothing is queued or running for 10 checks in a row (the old loop ended at once, before any task existed, and the test passed having proved nothing).
+  let quiet = 0;
+  for (let i = 0; i < 840 && quiet < 10; i++) {
+    const ts = await a.dal.find<{ status: string }>('agent_tasks');
+    quiet = ts.length > 0 && !ts.some((t) => t.status === 'queued' || t.status === 'running') ? quiet + 1 : 0;
     await new Promise((r) => setTimeout(r, 500));
     if (i % 60 === 0) console.log(`t=${i / 2}s`, (await a.dal.find<{ agent: string; status: string; tools_used: object }>('agent_tasks')).map((x) => `${x.agent}:${x.status}:${JSON.stringify(x.tools_used)}`).join(' | '));
   }
@@ -32,4 +36,5 @@ test.skipIf(!live)('a real model: the Admin leads, colleagues are brought in, an
   for (const t of await a.dal.find<{ agent: string; transcript: { role: string; content: string }[] }>("agent_tasks")) console.log(t.agent, "TOOL ERRORS:", t.transcript.filter((m) => m.role === "tool" && /^Error/i.test(m.content)).map((m) => m.content.slice(0, 160)), "CALLED:", JSON.stringify(t.transcript.flatMap((m) => ((m as unknown as { tool_calls?: { function: { name: string } }[] }).tool_calls ?? []).map((c) => c.function.name))));
   console.log(tasks.map((t) => `${t.agent} ${t.status} calls=${t.model_calls} ${t.parent_id ? '(brought in)' : '(lead)'}`).join('\n'));
   expect(tasks.find((t) => !t.parent_id)!.agent).toBe('admin');
+  expect(tasks.length).toBeGreaterThan(1); // the Admin really brought colleagues in
 }, 600_000);

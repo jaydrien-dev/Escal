@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { requireAdmin, type Actor } from '../accounts/accounts.ts';
 import { allPaused } from '../agents/core.ts';
 import { appendAudit } from '../audit/audit.ts';
@@ -6,7 +7,7 @@ import { ACTIONS } from '../approvals/actions.ts';
 import { AUTOPILOT_DELAY_MINUTES, AUTOPILOT_KINDS, AUTOPILOT_MAX_PER_DAY, AUTOPILOT_MAX_PER_RUN, AUTOPILOT_STEPS, AUTOPILOT_MIN_RATE, AUTOPILOT_MIN_SEEN } from '../config/asks.ts';
 import type { TenantDal } from '../tenancy/dal.ts';
 import { isEnabled, setFlag } from '../config/flags.ts';
-import { briefAllows } from './briefing.ts';
+import { GRANTABLE, briefAllows, moneyWithin } from './briefing.ts';
 import { doIt, sendingOn } from './session.ts';
 
 export const autopilotOn = (dal: TenantDal) => isEnabled(dal, 'autopilot');
@@ -60,6 +61,23 @@ export async function autopilotList(dal: TenantDal) {
   return allKinds().map((kind) => ({ kind, decided: trust.get(kind)?.decided ?? 0, clean: trust.get(kind)?.clean ?? 0, state: stopped.has(kind) ? 'stopped' : hasEarnedTrust(trust.get(kind)) ? 'earned' : 'learning' }));
 }
 
+// The owner's standing allowance (director's open conflict 5, docs/direction.md): an admin names the kinds the team may send by itself with no warm-up, and a per-item money limit
+// for quote, payment request and supplier order. Nothing is set by default (no kinds, no limit), so nothing changes until the owner chooses; the same pause, spend caps, daily limit and
+// sending switch apply, and the owner can take it away at any time.
+export async function allowance(dal: TenantDal): Promise<{ kinds: string[]; limit: number }> {
+  const s = ((await dal.find<{ settings: { allowance?: { kinds?: string[]; limit?: number } } | null }>('organisations'))[0]?.settings?.allowance) ?? {};
+  return { kinds: (s.kinds ?? []).filter((k) => (GRANTABLE as readonly string[]).includes(k)), limit: Math.max(0, Number(s.limit) || 0) };
+}
+export async function setAllowance(a: Actor, kinds: string[], limit: number): Promise<void> {
+  await requireAdmin(a);
+  const ok = kinds.filter((k) => (GRANTABLE as readonly string[]).includes(k));
+  if (!Number.isFinite(limit) || limit < 0) throw new Error('the limit must be zero or more');
+  const [o] = await a.dal.find<{ id: string; settings: Record<string, unknown> | null }>('organisations');
+  const settings = { ...(o?.settings ?? {}), allowance: { kinds: ok, limit } };
+  if (o) await a.dal.update('organisations', { settings }, { id: o.id }); else await a.dal.insert('organisations', { id: randomUUID(), settings });
+  await appendAudit(a.dal, { actor: `profile:${a.profileId}`, action: 'allowance.set', entity: 'organisation', after: { kinds: ok, limit } });
+}
+
 export const hasEarnedTrust = (r?: { decided: number; clean: number }) => !!r && r.decided >= AUTOPILOT_MIN_SEEN && r.clean / r.decided >= AUTOPILOT_MIN_RATE;
 
 /** Goes through what waits and does what has earned it. Returns how many it did. Never throws. */
@@ -71,7 +89,7 @@ export async function sweepAutopilot(dal: TenantDal, now = new Date()): Promise<
   const a = { dal, profileId: m.profile_id, role: 'admin', mfaEnabled: true, mfaVerified: true, sessionId: '' } as Actor;
   const trust = await trustRecord(dal), kinds = await kindsByApproval(dal);
   const thread = new Map((await dal.find<{ approval_id: string | null; thread_id: string | null }>('chat_messages')).filter((x) => x.approval_id && x.thread_id).map((x) => [x.approval_id!, x.thread_id!]));
-  const stopped = await revokedKinds(dal), today = new Date(now); today.setUTCHours(0, 0, 0, 0);
+  const allow = await allowance(dal), stopped = await revokedKinds(dal), today = new Date(now); today.setUTCHours(0, 0, 0, 0);
   const doneToday = new Map<string, number>();
   for (const e of await dal.find<{ action: string; after: { kind?: string } | null; at: Date | string }>('audit_log', { action: 'autopilot.done' })) if (new Date(e.at) >= today && e.after?.kind) doneToday.set(e.after.kind, (doneToday.get(e.after.kind) ?? 0) + 1);
   let n = 0;
@@ -80,13 +98,13 @@ export async function sweepAutopilot(dal: TenantDal, now = new Date()): Promise<
     const kind = step ? ap.step : kinds.get(ap.id), th = thread.get(ap.id);
     if (n >= AUTOPILOT_MAX_PER_RUN) break;
     // The owner's briefing for this chat can grant a kind outright (chat/briefing.ts): no earned trust needed, within the brief's own limit and days. Everything else needs earned trust as before.
-    const bk = ap.step === 'quote_review' ? 'quote' : kinds.get(ap.id), byBrief = !!(th && sending && bk && await briefAllows(dal, th, ap as never, bk, now));
+    const bk = ap.step === 'quote_review' ? 'quote' : kinds.get(ap.id), byBrief = !!(th && sending && bk && !stopped.has(bk) && ((await briefAllows(dal, th, ap as never, bk, now)) || (allow.kinds.includes(bk) && await moneyWithin(dal, ap as never, bk, allow.limit, now))));
     if (!byBrief && (!kind || (step ? false : !sending || !th || !(AUTOPILOT_KINDS as readonly string[]).includes(kind)) || !hasEarnedTrust(trust.get(kind)) || stopped.has(kind) || (doneToday.get(kind) ?? 0) >= AUTOPILOT_MAX_PER_DAY)) continue;
     if (now.getTime() - +new Date(ap.created_at) < AUTOPILOT_DELAY_MINUTES * 60_000) continue; // a person can still step in
     try {
       if (step) await approve(a, ap.id); else await doIt(a, th!, ap.id);
       const k = byBrief ? bk! : kind!;
-      await appendAudit(dal, { actor: 'system:autopilot', action: 'autopilot.done', entity: `approval:${ap.id}`, after: byBrief ? { kind: k, brief: true } : { kind: k, decided: trust.get(k)!.decided, clean: trust.get(k)!.clean } });
+      await appendAudit(dal, { actor: 'system:autopilot', action: 'autopilot.done', entity: `approval:${ap.id}`, after: byBrief ? { kind: k, brief: true, ...(allow.kinds.includes(k) && { allowance: true }) } : { kind: k, decided: trust.get(k)!.decided, clean: trust.get(k)!.clean } });
       n++; doneToday.set(k, (doneToday.get(k) ?? 0) + 1);
     } catch { /* anything odd is left for a person */ }
   }
