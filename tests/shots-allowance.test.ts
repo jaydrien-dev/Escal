@@ -31,7 +31,8 @@ test.skipIf(!findBrowser())('the allowance form (kinds, limit, currency, daily t
       await page.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
       await form.scrollIntoViewIfNeeded();
       await form.locator('xpath=ancestor::details[1]').screenshot({ path: join(SHOTS, `allowance-${name}.png`) });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      const wide = await page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1).slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.textContent?.slice(0, 40)}`));
+      expect(wide, `${name}: elements wider than the screen`).toEqual([]);
     }
   } finally { await browser.close(); server.close(); }
 }, 90000);

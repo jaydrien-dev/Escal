@@ -894,7 +894,7 @@
   "sending.setting": "TODO-TRANSLATE: Email approved quotes and messages to clients",
   "allowance.currency": "TODO-TRANSLATE: Currency",
   "allowance.daily": "TODO-TRANSLATE: Most in total per day (money, 0 = no daily total):",
-  "allowance.routine": "TODO-TRANSLATE: Allow all routine messages (not quotes, invoices or orders)",
+  "allowance.routine": "TODO-TRANSLATE: Allow routine messages",
   "onb.allowance": "TODO-TRANSLATE: Say what the team may do without asking you",
   "onb.margin": "TODO-TRANSLATE: Set the lowest margin a quote may have",
   "allowance.title": "TODO-TRANSLATE: What the team may do without asking you",

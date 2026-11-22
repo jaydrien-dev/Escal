@@ -894,7 +894,7 @@
   "sending.setting": "Email approved quotes and messages to clients",
   "allowance.currency": "Currency",
   "allowance.daily": "Most in total per day (money, 0 = no daily total):",
-  "allowance.routine": "Allow all routine messages (not quotes, invoices or orders)",
+  "allowance.routine": "Allow routine messages",
   "onb.allowance": "Say what the team may do without asking you",
   "onb.margin": "Set the lowest margin a quote may have",
   "allowance.title": "What the team may do without asking you",
