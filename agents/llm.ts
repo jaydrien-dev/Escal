@@ -53,6 +53,7 @@ export async function complete(o: { system?: string; user: string; maxTokens: nu
   // Portability guard: defaults to OpenRouter; an on-prem OpenAI-compatible server can be set later without a code change.
   const res = await fetch(`${process.env.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1'}/chat/completions`, {
     method: 'POST',
+    signal: AbortSignal.timeout(modelTimeout()), // a model call that never answers must end, not hang the job for ever (found live, 22 Nov)
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
     body: JSON.stringify({ model, max_tokens: o.maxTokens, ...(effortOf(o.effort) && { reasoning: { effort: effortOf(o.effort) } }), messages: [...(o.system ? [{ role: 'system', content: o.system }] : []), { role: 'user', content }] }),
   });
@@ -73,12 +74,14 @@ export type ChatMsg =
   | { role: 'assistant'; content: string; tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export interface ModelTurn { content: string; toolCalls: { id: string; name: string; args: Record<string, unknown>; bad?: boolean }[] }
+const modelTimeout = () => Number(process.env.LLM_TIMEOUT_MS) || 240_000;
 export type Brain = (req: { system: string; messages: ChatMsg[]; tools: ToolSpec[]; maxTokens: number }) => Promise<ModelTurn>;
 
 export const llmBrain: Brain = async ({ system, messages, tools, maxTokens }) => {
   const key = apiKey();
   const res = await fetch(`${process.env.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1'}/chat/completions`, {
     method: 'POST',
+    signal: AbortSignal.timeout(modelTimeout()), // a model call that never answers must end, not hang the job for ever (found live, 22 Nov)
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
     body: JSON.stringify({ model: modelName(), max_tokens: maxTokens, ...(effortOf() && { reasoning: { effort: effortOf() } }), messages: [{ role: 'system', content: system }, ...messages], tools: tools.map((t) => ({ type: 'function', function: t })), tool_choice: 'auto' }),
   });

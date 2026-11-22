@@ -236,3 +236,29 @@ test('the Admin chooses how the team works: "direct" hands out the pieces with n
   expect(direct).toContain('sales: doing:Work out a price for Acme'); // the work still happened, in order
   expect(group).toContain('sales: talking:admin'); // the group debated: each colleague answered the Admin
 });
+
+test('a planning call that fails once is tried again; one that keeps failing is said plainly, never silence', async () => {
+  const { CutOffError } = await import('../agents/llm.ts');
+  const run = async (breakPlan: (n: number, maxTokens: number) => 'throw' | 'cutoff' | 'junk' | null) => {
+    const a = (await org(await appDb())).actor;
+    const c = await createClient(a, 'Acme', { email: 'acme@client.example.test' });
+    await mail(a, c.threadId);
+    const deps = team();
+    const inner = deps.brain; let plans = 0, decides = 0;
+    deps.brain = async (req) => {
+      const last = String((req.messages.at(-1) as { content: string }).content);
+      if (/^Step PLAN\./.test(last)) { const how = breakPlan(++plans, req.maxTokens); if (how === 'throw') throw new Error('network'); if (how === 'junk') return { content: 'sorry, no json', toolCalls: [] }; }
+      if (/^Step DECIDE\./.test(last) && ++decides === 1 && req.maxTokens < 6000) throw new CutOffError('the model ran out of room'); // the first, small allowance is used up thinking
+      return inner(req);
+    };
+    expect(await sweepCases(a.dal, deps)).toBe(1);
+    await idle(a);
+    return { all: await chat(a, c.threadId), failed: await a.dal.find('audit_log', { action: 'swarm.plan_failed' }) };
+  };
+  const once = await run((n) => (n === 1 ? 'throw' : null));
+  expect(once.failed.length).toBe(0);
+  expect(once.all).toContain('admin: I need you on this: Please give the supplier cost'); // the retry worked, and so did the DECIDE retry with more room
+  const never = await run(() => 'throw');
+  expect(never.failed.length).toBe(1);
+  expect(never.all).toContain('I could not work out a plan just now');
+});
