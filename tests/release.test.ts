@@ -18,15 +18,15 @@ test('onboarding steps follow spec 9A.5 and are read from records', async () => 
   const db = await appDb();
   const { actor: admin } = await org(db);
   expect(await done(admin)).toEqual(['org']);
-  // Nothing about country, languages or thresholds is asked up front: setting them does not move any step.
+  // Country and languages are not asked up front: they move no step. The minimum margin is a step now (founder, 22 Nov 2026), so setting it ticks 'margin'.
   await updateOrganisation(admin, { country: 'MY', languages: ['en', 'ms'], approval_rules: { money: 'always' }, settings: { margin_threshold: 0.1 } });
-  expect(await done(admin)).toEqual(['org']);
+  expect(await done(admin)).toEqual(['org', 'margin']);
   await admin.dal.insert('integration_connections', { id: randomUUID(), provider: 'mailbox', scopes: ['read'] });
-  expect(await done(admin)).toEqual(['org', 'mailbox']);
+  expect(await done(admin)).toEqual(['org', 'mailbox', 'margin']);
   const token = await invite(admin, 'e@x.test', 'employee');
-  expect(await done(admin)).toEqual(['org', 'mailbox', 'invites']);
+  expect(await done(admin)).toEqual(['org', 'mailbox', 'invites', 'margin']);
   await acceptInvite(db, token, { name: 'E', password: PW, consent: true });
-  expect(await done(admin)).toEqual(['org', 'mailbox', 'invites', 'accepted']); // workflow stays off until an admin approves one
+  expect(await done(admin)).toEqual(['org', 'mailbox', 'invites', 'accepted', 'margin']); // workflow stays off until an admin approves one
 });
 
 test('real contact data is refused; reserved test domains are accepted', async () => {

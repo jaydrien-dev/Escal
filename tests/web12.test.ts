@@ -760,7 +760,7 @@ test('the Inbox loop is short: a count in the tab title and on the tab, one-line
     let page = (await s.go('/inbox')).text;
     expect(page).toMatch(/You(&#39;|')re done for today./);
     expect(page).toContain('2 emails read');
-    expect(page).toContain('Getting started: 1 of 4 done');
+    expect(page).toContain('Getting started: 1 of 6 done');
     expect(page).toContain('href="/settings"'); // the mailbox is the next step
     expect(page).not.toMatch(/<title>\(/);
 

@@ -24,7 +24,7 @@ import { draftText, addJob, addNote, bulkWaiting, prepareMessage, doAll, doIt, s
 import { deleteSession, messages, newThread, send, sessions, startSession, thread, type ChatDeps } from '../chat/chat.ts';
 import { activeRepeat, setRepeat, stopRepeat } from '../chat/repeat.ts';
 import { FLAGS, isEnabled } from '../config/flags.ts';
-import { allowance, autopilotList, autopilotOn, setAllowance, setAutopilot, setKindRevoked } from '../chat/autopilot.ts';
+import { allowance, allowRoutine, autopilotList, autopilotOn, setAllowance, setAutopilot, setKindRevoked } from '../chat/autopilot.ts';
 import { listConnections, revoke } from '../integrations/integrations.ts';
 import { availableFolders, connectMailbox, finishMailboxOAuth, listMailboxes, addTestMail, pullMailbox, pullOlder, setFolders, setSentFolders, type MailDeps } from '../integrations/mailbox.ts';
 import { browse, finishConnectOAuth, startConnectOAuth, finishWorkplaceOAuth, listWorkplace, pickById, setPicks, startWorkplaceOAuth, syncAccount, type FilesDeps } from '../integrations/files.ts';
@@ -538,7 +538,8 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     if (p === '/settings/offer/accept') { await acceptRoleOffer(a); return { to: '/inbox?ok=members.offerAccepted' }; }
     if (p === '/settings/stages') { await setStages(a, ((await r.form()).get('stages') ?? '').split(/\r?\n/)); return done('/settings', 'settings.saved'); }
     if (p === '/settings/autopilot/kind') { const f = await r.form(); await setKindRevoked(a, String(f.get('kind')), f.get('stop') === '1'); return done('/settings', 'settings.saved'); }
-    if (p === '/settings/allowance') { const f = await r.form(); await setAllowance(a, f.getAll('kind').map(String), Number(f.get('limit') || 0)); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/allowance/routine') { await allowRoutine(a); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/allowance') { const f = await r.form(); await setAllowance(a, f.getAll('kind').map(String), Number(f.get('limit') || 0), String(f.get('currency') || 'MYR'), Number(f.get('daily') || 0)); return done('/settings', 'settings.saved'); }
     if (p === '/settings/autopilot') { await setAutopilot(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/sending') { await setSending(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/away') {

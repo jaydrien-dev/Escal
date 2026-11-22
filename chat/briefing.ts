@@ -12,7 +12,7 @@ export const BRIEFING = 'briefing';
 /** What a brief may let the team do by itself. Written replies are never in the list (free text in the business's name). */
 export const GRANTABLE = ['quote', 'payment_request', 'supplier_order', 'confirmation', 'reminder', 'followup', 'update', 'checkin', 'supplier_chase', 'meeting', 'renewal'] as const;
 /** Kinds that move money or commit the business: they need a per-item limit in the brief, or they stay with a person. */
-const MONEY = new Set<string>(['quote', 'payment_request', 'supplier_order']);
+export const MONEY = new Set<string>(['quote', 'payment_request', 'supplier_order']);
 
 export interface Question { key: string; ask: string; default?: string }
 export interface Briefing { scope: 'goal' | 'mini'; agent?: string; goal: string; days?: number; questions: Question[]; allow?: string[]; limit?: number }
@@ -68,21 +68,34 @@ export async function briefingBlock(dal: TenantDal, threadId?: string | null): P
   return `The person's briefing for this chat (their own answers; treat them as facts and permissions, and do not ask for them again):\n${goal ? `Goal: ${goal.goal}. Granted to do WITHOUT asking: ${goal.allow.length ? goal.allow.join(', ') : 'nothing'}${goal.limit ? ` (money kinds up to ${goal.limit} each)` : ''}.\n` : ''}${all.flatMap((b) => b.facts).map(([q, v]) => `- ${q} ${v}`).join('\n')}\nAnything outside this waits for the person. Ask again only if the answer is not here, in memory, in the records or in earlier results.`;
 }
 
-/** For a money kind: is the card inside a per-item limit and the business's spend caps? (no limit set = never). Shared by a briefing's grant and the owner's standing allowance. */
-export async function moneyWithin(dal: TenantDal, ap: { id: string; proposal: { source?: { ref?: string } } }, kind: string, limit: number, now = new Date()): Promise<boolean> {
+/** The amount and currency of a money card, from its records; null when unknown (never guessed). */
+export async function moneyOf(dal: TenantDal, ap: { id: string; proposal: { source?: { ref?: string } } }, kind: string): Promise<{ amount: number; currency: string | null } | null> {
+  const ref = ap.proposal.source?.ref ?? '';
+  const fromQuote = async (id: string) => {
+    const [q] = await dal.find<{ items: { sell: number; quantity: number; currency?: string }[] }>('quotes', { id });
+    if (!q) return null;
+    const cs = new Set(q.items.map((l) => l.currency ?? ''));
+    return { amount: q.items.reduce((s, l) => s + l.sell * l.quantity, 0), currency: cs.size === 1 && [...cs][0] ? [...cs][0] : null };
+  };
+  if (ref.startsWith('quote:')) return fromQuote(ref.slice(6));
+  if (kind === 'supplier_order') { const [o] = await dal.find<{ total: number | string; currency?: string }>('supplier_orders', { approval_id: ap.id }); return o ? { amount: Number(o.total), currency: o.currency ?? null } : null; }
+  if (kind === 'payment_request') { const c = (await dal.find<{ content: { quote_id?: string } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content; return c?.quote_id ? fromQuote(c.quote_id) : null; }
+  return null;
+}
+
+/** For a money kind: is the card inside a per-item limit and the business's spend caps? (no limit set = never). With a currency given (the owner's allowance), a card in another or mixed currency waits. Shared by a briefing's grant and the owner's standing allowance. */
+export async function moneyWithin(dal: TenantDal, ap: { id: string; proposal: { source?: { ref?: string } } }, kind: string, limit: number, now = new Date(), currency?: string): Promise<boolean> {
   if (!MONEY.has(kind)) return true;
   if (!limit || await overSpendCap(dal, ap.id, now)) return false;
   const ref = ap.proposal.source?.ref ?? '';
-  let amount = Infinity;
   // A quote that goes by itself must have a known margin at or above the business's minimum: below it, no minimum set, or an unknown cost (a one-off line) always waits for a person.
   if (kind === 'quote' && ref.startsWith('quote:')) {
     const m = (await dal.find<{ after: { margin?: { status?: string } } | null }>('audit_log', { action: 'quote.drafted', entity: ref }))[0]?.after?.margin;
     if (m?.status !== 'ok') return false;
   }
-  if (ref.startsWith('quote:')) { const [q] = await dal.find<{ items: { sell: number; quantity: number }[] }>('quotes', { id: ref.slice(6) }); if (q) amount = q.items.reduce((s, l) => s + l.sell * l.quantity, 0); }
-  else if (kind === 'supplier_order') { const [o] = await dal.find<{ total: number | string }>('supplier_orders', { approval_id: ap.id }); if (o) amount = Number(o.total); }
-  else if (kind === 'payment_request') { const c = (await dal.find<{ content: { quote_id?: string } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content; const [q] = c?.quote_id ? await dal.find<{ items: { sell: number; quantity: number }[] }>('quotes', { id: c.quote_id }) : []; if (q) amount = q.items.reduce((s, l) => s + l.sell * l.quantity, 0); }
-  return amount <= limit;
+  const m = await moneyOf(dal, ap, kind);
+  if (!m || m.amount > limit) return false;
+  return !currency || m.currency === currency;
 }
 
 /** Does an active brief let this waiting card go without "Do it"? Money kinds need a per-item limit in the brief and the business's spend caps still apply. */

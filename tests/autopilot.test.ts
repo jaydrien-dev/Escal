@@ -115,7 +115,7 @@ test('the daily limit holds: nothing over it goes by itself', async () => {
 test('the owner\'s standing allowance: named kinds go with no warm-up, money kinds only under the per-item limit; nothing is set by default', async () => {
   const a = await setup();
   const { allowance, setAllowance } = await import('../chat/autopilot.ts');
-  expect(await allowance(a.dal)).toEqual({ kinds: [], limit: 0 });
+  expect(await allowance(a.dal)).toEqual({ kinds: [], limit: 0, currency: 'MYR', daily: 0 });
   const c = await client(a, 'Ledger'); // its quote is approved by a person
   await prepareMessage(a, c.threadId, 'reminder'); // no history: it would normally wait
   const reminder = await lastApproval(a, c.threadId);
@@ -123,12 +123,12 @@ test('the owner\'s standing allowance: named kinds go with no warm-up, money kin
   await prepareQuote(a, parse, d.threadId, 'quote 100 WIDGET-A at 20%'); // 480 in total
   const quote = await lastApproval(a, d.threadId);
   expect(await sweepAutopilot(a.dal, later)).toBe(0); // nothing granted yet
-  await setAllowance(a, ['reminder', 'quote', 'reply'], 100); // a written reply can never be granted: dropped
+  await setAllowance(a, ['reminder', 'quote', 'reply'], 100, 'USD'); // a written reply can never be granted: dropped
   expect((await allowance(a.dal)).kinds).toEqual(['reminder', 'quote']);
   expect(await sweepAutopilot(a.dal, later)).toBe(1); // the reminder goes; the quote is over 100
   expect(await status(a, reminder)).toBe('approved');
   expect(await status(a, quote)).toBe('pending');
-  await setAllowance(a, ['quote'], 500);
+  await setAllowance(a, ['quote'], 500, 'USD');
   expect(await sweepAutopilot(a.dal, later)).toBe(0); // inside the limit, but no margin minimum is set, so it still waits
   expect(await status(a, quote)).toBe('pending');
   const { setMarginThreshold } = await import('../agents/sales.ts');
@@ -141,4 +141,30 @@ test('the owner\'s standing allowance: named kinds go with no warm-up, money kin
   expect(await status(a, quote)).toBe('pending'); // the first quote was made before any minimum was set, so it still waits
   expect((await a.dal.find<{ after: { allowance?: boolean } }>('audit_log', { action: 'autopilot.done' })).every((e) => e.after.allowance === true)).toBe(true);
   expect((await a.dal.find('audit_log', { action: 'allowance.set' })).length).toBe(2);
+});
+
+test('the allowance has a currency and an optional daily total (off by default); one tap allows the routine kinds', async () => {
+  const a = await setup();
+  const soon = new Date(Date.now() + 11 * 60_000); // audit times are the real clock, so the daily total is tested on today's date (only wrong in the last 11 minutes of a UTC day)
+  const { allowance, setAllowance, allowRoutine } = await import('../chat/autopilot.ts');
+  const { setMarginThreshold } = await import('../agents/sales.ts');
+  await setMarginThreshold(a, 0.1);
+  expect((await allowance(a.dal)).currency).toBe('MYR');
+  await allowRoutine(a);
+  expect((await allowance(a.dal)).kinds).toEqual(expect.arrayContaining(['reminder', 'confirmation', 'followup']));
+  expect((await allowance(a.dal)).kinds).not.toContain('quote'); // money kinds are never in the one tap
+  await expect(setAllowance(a, ['quote'], 500, 'EUR')).rejects.toThrow(/listed currencies/);
+  const mk = async (n: string) => { const c = await createClient(a, n, { email: n.toLowerCase() + '@client.example.test' }); await prepareQuote(a, parse, c.threadId, 'quote 100 WIDGET-A at 20%'); return lastApproval(a, c.threadId); }; // 480 USD each
+  const q1 = await mk('Aa');
+  await setAllowance(a, ['quote'], 1000, 'MYR');
+  expect(await sweepAutopilot(a.dal, soon)).toBe(0); // the quote is in USD, the allowance is in MYR
+  await setAllowance(a, ['quote'], 1000, 'USD');
+  const q2 = await mk('Bb'), q3 = await mk('Cc');
+  await setAllowance(a, ['quote'], 1000, 'USD', 600); // a daily total of 600: one 480 quote fits, a second does not
+  expect(await sweepAutopilot(a.dal, soon)).toBe(1);
+  expect(await sweepAutopilot(a.dal, soon)).toBe(0);
+  const s = [await status(a, q1), await status(a, q2), await status(a, q3)];
+  expect(s.filter((x) => x === 'approved').length).toBe(1);
+  await setAllowance(a, ['quote'], 1000, 'USD', 0); // the daily total is off: the rest go
+  expect(await sweepAutopilot(a.dal, soon)).toBe(2);
 });

@@ -7,7 +7,7 @@ import { ACTIONS } from '../approvals/actions.ts';
 import { AUTOPILOT_DELAY_MINUTES, AUTOPILOT_KINDS, AUTOPILOT_MAX_PER_DAY, AUTOPILOT_MAX_PER_RUN, AUTOPILOT_STEPS, AUTOPILOT_MIN_RATE, AUTOPILOT_MIN_SEEN } from '../config/asks.ts';
 import type { TenantDal } from '../tenancy/dal.ts';
 import { isEnabled, setFlag } from '../config/flags.ts';
-import { GRANTABLE, briefAllows, moneyWithin } from './briefing.ts';
+import { GRANTABLE, MONEY, briefAllows, moneyOf, moneyWithin } from './briefing.ts';
 import { doIt, sendingOn } from './session.ts';
 
 export const autopilotOn = (dal: TenantDal) => isEnabled(dal, 'autopilot');
@@ -64,18 +64,37 @@ export async function autopilotList(dal: TenantDal) {
 // The owner's standing allowance (director's open conflict 5, docs/direction.md): an admin names the kinds the team may send by itself with no warm-up, and a per-item money limit
 // for quote, payment request and supplier order. Nothing is set by default (no kinds, no limit), so nothing changes until the owner chooses; the same pause, spend caps, daily limit and
 // sending switch apply, and the owner can take it away at any time.
-export async function allowance(dal: TenantDal): Promise<{ kinds: string[]; limit: number }> {
-  const s = ((await dal.find<{ settings: { allowance?: { kinds?: string[]; limit?: number } } | null }>('organisations'))[0]?.settings?.allowance) ?? {};
-  return { kinds: (s.kinds ?? []).filter((k) => (GRANTABLE as readonly string[]).includes(k)), limit: Math.max(0, Number(s.limit) || 0) };
+export const ALLOWANCE_CURRENCIES = ['MYR', 'USD'] as const;
+export interface Allowance { kinds: string[]; limit: number; currency: string; daily: number }
+export async function allowance(dal: TenantDal): Promise<Allowance> {
+  const s = ((await dal.find<{ settings: { allowance?: Partial<Allowance> } | null }>('organisations'))[0]?.settings?.allowance) ?? {};
+  return { kinds: (s.kinds ?? []).filter((k) => (GRANTABLE as readonly string[]).includes(k)), limit: Math.max(0, Number(s.limit) || 0), currency: (ALLOWANCE_CURRENCIES as readonly string[]).includes(s.currency ?? '') ? s.currency! : ALLOWANCE_CURRENCIES[0], daily: Math.max(0, Number(s.daily) || 0) };
 }
-export async function setAllowance(a: Actor, kinds: string[], limit: number): Promise<void> {
+/** daily: the most money kinds may total in one day under the allowance; 0 (the default) means no daily total, only the per-item limit (founder, 22 Nov 2026: built, but off for now). */
+export async function setAllowance(a: Actor, kinds: string[], limit: number, currency: string = ALLOWANCE_CURRENCIES[0], daily = 0): Promise<void> {
   await requireAdmin(a);
   const ok = kinds.filter((k) => (GRANTABLE as readonly string[]).includes(k));
-  if (!Number.isFinite(limit) || limit < 0) throw new Error('the limit must be zero or more');
+  if (!Number.isFinite(limit) || limit < 0 || !Number.isFinite(daily) || daily < 0) throw new Error('the limits must be zero or more');
+  if (!(ALLOWANCE_CURRENCIES as readonly string[]).includes(currency)) throw new Error('pick one of the listed currencies');
   const [o] = await a.dal.find<{ id: string; settings: Record<string, unknown> | null }>('organisations');
-  const settings = { ...(o?.settings ?? {}), allowance: { kinds: ok, limit } };
+  const settings = { ...(o?.settings ?? {}), allowance: { kinds: ok, limit, currency, daily } };
   if (o) await a.dal.update('organisations', { settings }, { id: o.id }); else await a.dal.insert('organisations', { id: randomUUID(), settings });
-  await appendAudit(a.dal, { actor: `profile:${a.profileId}`, action: 'allowance.set', entity: 'organisation', after: { kinds: ok, limit } });
+  await appendAudit(a.dal, { actor: `profile:${a.profileId}`, action: 'allowance.set', entity: 'organisation', after: { kinds: ok, limit, currency, daily } });
+}
+/** One tap at the start: the routine kinds may go by themselves with no warm-up. Money settings are kept as they were (nothing set = money kinds wait). */
+export async function allowRoutine(a: Actor): Promise<void> {
+  const cur = await allowance(a.dal);
+  await setAllowance(a, [...new Set([...cur.kinds, ...(AUTOPILOT_KINDS as readonly string[])])], cur.limit, cur.currency, cur.daily);
+}
+
+/** The optional daily total under the allowance (0 = off): money kinds sent by it today, plus this one, must stay at or under it. */
+async function withinDaily(dal: TenantDal, ap: { id: string; proposal: { source?: { ref?: string } } }, kind: string, allow: Allowance, now: Date): Promise<boolean> {
+  if (!MONEY.has(kind) || !allow.daily) return true;
+  const m = await moneyOf(dal, ap, kind);
+  if (!m) return false;
+  const day = now.toISOString().slice(0, 10);
+  const spent = (await dal.find<{ at: Date | string; after: { allowance?: boolean; amount?: number } | null }>('audit_log', { action: 'autopilot.done' })).filter((e) => e.after?.allowance && new Date(e.at).toISOString().slice(0, 10) === day).reduce((n, e) => n + (e.after?.amount ?? 0), 0);
+  return spent + m.amount <= allow.daily;
 }
 
 export const hasEarnedTrust = (r?: { decided: number; clean: number }) => !!r && r.decided >= AUTOPILOT_MIN_SEEN && r.clean / r.decided >= AUTOPILOT_MIN_RATE;
@@ -98,13 +117,14 @@ export async function sweepAutopilot(dal: TenantDal, now = new Date()): Promise<
     const kind = step ? ap.step : kinds.get(ap.id), th = thread.get(ap.id);
     if (n >= AUTOPILOT_MAX_PER_RUN) break;
     // The owner's briefing for this chat can grant a kind outright (chat/briefing.ts): no earned trust needed, within the brief's own limit and days. Everything else needs earned trust as before.
-    const bk = ap.step === 'quote_review' ? 'quote' : kinds.get(ap.id), byBrief = !!(th && sending && bk && !stopped.has(bk) && ((await briefAllows(dal, th, ap as never, bk, now)) || (allow.kinds.includes(bk) && await moneyWithin(dal, ap as never, bk, allow.limit, now))));
+    const bk = ap.step === 'quote_review' ? 'quote' : kinds.get(ap.id), byBrief = !!(th && sending && bk && !stopped.has(bk) && ((await briefAllows(dal, th, ap as never, bk, now)) || (allow.kinds.includes(bk) && await moneyWithin(dal, ap as never, bk, allow.limit, now, allow.currency) && await withinDaily(dal, ap as never, bk, allow, now))));
     if (!byBrief && (!kind || (step ? false : !sending || !th || !(AUTOPILOT_KINDS as readonly string[]).includes(kind)) || !hasEarnedTrust(trust.get(kind)) || stopped.has(kind) || (doneToday.get(kind) ?? 0) >= AUTOPILOT_MAX_PER_DAY)) continue;
     if (now.getTime() - +new Date(ap.created_at) < AUTOPILOT_DELAY_MINUTES * 60_000) continue; // a person can still step in
+    const amount = byBrief && bk && allow.kinds.includes(bk) && MONEY.has(bk) ? (await moneyOf(dal, ap as never, bk))?.amount : undefined;
     try {
       if (step) await approve(a, ap.id); else await doIt(a, th!, ap.id);
       const k = byBrief ? bk! : kind!;
-      await appendAudit(dal, { actor: 'system:autopilot', action: 'autopilot.done', entity: `approval:${ap.id}`, after: byBrief ? { kind: k, brief: true, ...(allow.kinds.includes(k) && { allowance: true }) } : { kind: k, decided: trust.get(k)!.decided, clean: trust.get(k)!.clean } });
+      await appendAudit(dal, { actor: 'system:autopilot', action: 'autopilot.done', entity: `approval:${ap.id}`, after: byBrief ? { kind: k, brief: true, ...(allow.kinds.includes(k) && { allowance: true, ...(amount != null && { amount }) }) } : { kind: k, decided: trust.get(k)!.decided, clean: trust.get(k)!.clean } });
       n++; doneToday.set(k, (doneToday.get(k) ?? 0) + 1);
     } catch { /* anything odd is left for a person */ }
   }
