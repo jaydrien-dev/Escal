@@ -51,6 +51,7 @@ test('one briefing at a time; once answered, the team reads it and the Workspace
 
 test('a briefing can let a quote go by itself, only under its limit, only for its days, and only for that chat', async () => {
   const a = await setup(), c = await createClient(a, 'Ann', { email: 'ann@client.example.test' }), d = await createClient(a, 'Bo', { email: 'bo@client.example.test' });
+  await (await import('../agents/sales.ts')).setMarginThreshold(a, 0.1); // a quote only goes by itself with a known margin at or above the minimum
   const q = await quoteCard(a, c.threadId), r = await quoteCard(a, d.threadId); // each quote is 480 USD
   expect(await sweepAutopilot(a.dal, later)).toBe(0); // no briefing: a quote waits
   const cb = await card(a, c.threadId, { allow: ['quote'], limit: 100 }); await approve(a, cb); // over its limit

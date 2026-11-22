@@ -74,6 +74,11 @@ export async function moneyWithin(dal: TenantDal, ap: { id: string; proposal: { 
   if (!limit || await overSpendCap(dal, ap.id, now)) return false;
   const ref = ap.proposal.source?.ref ?? '';
   let amount = Infinity;
+  // A quote that goes by itself must have a known margin at or above the business's minimum: below it, no minimum set, or an unknown cost (a one-off line) always waits for a person.
+  if (kind === 'quote' && ref.startsWith('quote:')) {
+    const m = (await dal.find<{ after: { margin?: { status?: string } } | null }>('audit_log', { action: 'quote.drafted', entity: ref }))[0]?.after?.margin;
+    if (m?.status !== 'ok') return false;
+  }
   if (ref.startsWith('quote:')) { const [q] = await dal.find<{ items: { sell: number; quantity: number }[] }>('quotes', { id: ref.slice(6) }); if (q) amount = q.items.reduce((s, l) => s + l.sell * l.quantity, 0); }
   else if (kind === 'supplier_order') { const [o] = await dal.find<{ total: number | string }>('supplier_orders', { approval_id: ap.id }); if (o) amount = Number(o.total); }
   else if (kind === 'payment_request') { const c = (await dal.find<{ content: { quote_id?: string } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content; const [q] = c?.quote_id ? await dal.find<{ items: { sell: number; quantity: number }[] }>('quotes', { id: c.quote_id }) : []; if (q) amount = q.items.reduce((s, l) => s + l.sell * l.quantity, 0); }

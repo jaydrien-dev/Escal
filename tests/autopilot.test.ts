@@ -129,8 +129,16 @@ test('the owner\'s standing allowance: named kinds go with no warm-up, money kin
   expect(await status(a, reminder)).toBe('approved');
   expect(await status(a, quote)).toBe('pending');
   await setAllowance(a, ['quote'], 500);
-  expect(await sweepAutopilot(a.dal, later)).toBe(1);
-  expect(await status(a, quote)).toBe('approved');
+  expect(await sweepAutopilot(a.dal, later)).toBe(0); // inside the limit, but no margin minimum is set, so it still waits
+  expect(await status(a, quote)).toBe('pending');
+  const { setMarginThreshold } = await import('../agents/sales.ts');
+  await setMarginThreshold(a, 0.1); // a minimum of 10% over cost; the next quote is made at 20%
+  const e = await createClient(a, 'Third', { email: 'third@client.example.test' });
+  await prepareQuote(a, parse, e.threadId, 'quote 100 WIDGET-A at 20%');
+  const good = await lastApproval(a, e.threadId);
+  expect(await sweepAutopilot(a.dal, later)).toBe(1); // known margin, at or above the minimum, inside the limit: it goes
+  expect(await status(a, good)).toBe('approved');
+  expect(await status(a, quote)).toBe('pending'); // the first quote was made before any minimum was set, so it still waits
   expect((await a.dal.find<{ after: { allowance?: boolean } }>('audit_log', { action: 'autopilot.done' })).every((e) => e.after.allowance === true)).toBe(true);
   expect((await a.dal.find('audit_log', { action: 'allowance.set' })).length).toBe(2);
 });
