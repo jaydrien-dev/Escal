@@ -16,7 +16,7 @@ export const ROOM_SCRIPT = `${MIC}(()=>{
 const R=document.querySelector('.room');if(!R)return;
 const $=(s,r)=>(r||R).querySelector(s),$$=(s,r)=>[...(r||R).querySelectorAll(s)],D=R.dataset,base=D.base;
 const post=(p,o)=>fetch(base+'/room/'+p,{method:'POST',credentials:'same-origin',body:o instanceof URLSearchParams?o:new URLSearchParams(o||{})}).then(r=>r.json());
-let st=null,pick=null,timer=0,rec=null;
+let st=null,pick=null,timer=0,rec=null,granted=false;
 const say=m=>{$('.room-note').textContent=m||''};
 const show=(sel,on)=>{$(sel).hidden=!on};
 function draw(s){
@@ -26,14 +26,15 @@ st=s;say('');
 show('.room-start',!s.open);show('.room-live',s.open);
 $('.room-goal').textContent=s.goal||'';
 s.agents.forEach(a=>{const b=$('.room-agent[data-agent='+a.agent+']');b.dataset.state=a.state;$('.room-cap',b).textContent=D[a.state]});
-if(pick){const a=s.agents.find(x=>x.agent===pick);if(!a||a.state!=='asking')pick=null}
+if(pick){const a=s.agents.find(x=>x.agent===pick);if(!a||a.state==='working')pick=null}
 const ask=s.agents.find(a=>a.agent===pick);
-show('.room-ask',!!ask);if(ask){$('.room-who').textContent=ask.name;$('.room-q').textContent=ask.question}
+show('.room-ask',!!ask);if(ask){$('.room-who').textContent=ask.name;$('.room-q').textContent=ask.state==='asking'?ask.question:D.tellhint;$('.room-answer .primary').textContent=ask.state==='asking'?D.answerlbl:D.briefone}
+if(s.ready&&!granted){granted=true;const g=s.grant,f=$('.room-end'),det=$('.room-perm');if(g){$$('input[name=allow]',f).forEach(i=>{i.checked=g.allow.includes(i.value)});f.elements.limit.value=g.limit;f.elements.days.value=g.days;det.open=false;show('.room-same',true)}else{det.open=true;show('.room-same',false)}}
 show('.room-answer',!!ask);show('.room-wait',s.open&&!ask&&!s.ready);$('.room-wait').textContent=s.agents.some(a=>a.state==='asking')?D.tap:D.wait;show('.room-allclear',s.ready);show('.room-end',s.ready);
 }
 function poll(){clearTimeout(timer);if(R.hidden)return;fetch(base+'/room/state',{credentials:'same-origin'}).then(r=>r.json()).then(draw).catch(()=>{}).finally(()=>{timer=setTimeout(poll,1500)})}
 const open=()=>{R.hidden=false;document.body.style.overflow='hidden';poll()},shut=()=>{R.hidden=true;document.body.style.overflow='';clearTimeout(timer)};
-$$('.room-agent').forEach(b=>b.addEventListener('click',()=>{const a=st&&st.agents.find(x=>x.agent===b.dataset.agent);if(a&&a.state==='asking'){pick=a.agent;draw(st)}}));
+$$('.room-agent').forEach(b=>b.addEventListener('click',()=>{const a=st&&st.agents.find(x=>x.agent===b.dataset.agent);if(a&&a.state!=='working'){pick=a.agent;draw(st)}}));
 document.addEventListener('click',e=>{const o=e.target.closest('[data-room]');if(!o)return;if(o.dataset.room==='open')open();if(o.dataset.room==='close')shut()});
 function wire(form,send){
 const ta=$('textarea',form),mic_=$('.room-mic',form);
@@ -56,7 +57,7 @@ export const ROOM_CSP_HASH = `'sha256-${createHash('sha256').update(ROOM_SCRIPT)
 /** The overlay itself, hidden until Call a briefing is pressed (or open at once when a briefing is already running). */
 export function roomPanel(c: Ctx, base: string, o: { voice: boolean; open: boolean }): string {
   const L = (k: string) => esc(t(c.lang, k));
-  const attrs = `data-tap="${L('room.tap')}" data-wait="${L('room.wait')}" ` + ['working', 'asking', 'clear', 'failed'].map((s) => `data-${s}="${L(`room.state.${s}`)}"`).join(' ')
+  const attrs = `data-tap="${L('room.tap')}" data-wait="${L('room.wait')}" data-tellhint="${L('room.tellHint')}" data-answerlbl="${L('room.answer')}" data-briefone="${L('room.briefSend')}" ` + ['working', 'asking', 'clear', 'failed'].map((s) => `data-${s}="${L(`room.state.${s}`)}"`).join(' ')
     + ` data-rec="${L('chat.voiceRec')}" data-busy="${L('chat.voiceBusy')}" data-fail="${L('chat.voiceFail')}" data-denied="${L('chat.voiceDenied')}" data-novoice="${L('chat.micSoon')}"`;
   const input = (cls: string, send: string) => `<form class="${cls}"><textarea name="text" rows="3" maxlength="1000" hidden aria-label="${L('room.typeLabel')}"></textarea>`
     + `<div class="room-inputs"><button type="button" class="room-mic"${o.voice ? '' : ' disabled aria-disabled="true"'} aria-pressed="false" title="${L('room.say')}" aria-label="${L('room.say')}">${icon('mic')}<span>${L('room.say')}</span></button>`
@@ -70,5 +71,5 @@ export function roomPanel(c: Ctx, base: string, o: { voice: boolean; open: boole
     + `<div class="room-start"><p>${L('room.startHint')}</p>${input('room-start', 'room.begin').replace('<form class="room-start">', '<form class="room-start-form">')}</div>`
     + `<div class="room-live" hidden><p class="room-wait muted" hidden>${L('room.wait')}</p><div class="room-ask" hidden><p class="room-who"></p><p class="room-q"></p></div>${input('room-answer', 'room.answer')}`
     + `<p class="room-allclear" hidden>${L('room.allClear')}</p>`
-    + `<form class="room-end" hidden><p>${L('room.grant')}</p>${kinds}<label>${L('room.limit')} <input type="number" name="limit" min="0" step="any" value="0"></label><label>${L('room.days')} <input type="number" name="days" min="1" max="365" value="7"></label><button class="primary">${L('room.end')}</button></form></div></aside></div></div>`;
+    + `<form class="room-end" hidden><p class="room-same muted" hidden>${L('room.same')}</p><details class="room-perm"><summary>${L('room.change')}</summary><p>${L('room.grant')}</p>${kinds}<label>${L('room.limit')} <input type="number" name="limit" min="0" step="any" value="0"></label><label>${L('room.days')} <input type="number" name="days" min="1" max="365" value="7"></label></details><button class="primary">${L('room.end')}</button></form></div></aside></div></div>`;
 }

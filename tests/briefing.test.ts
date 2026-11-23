@@ -5,6 +5,7 @@ import { messages } from '../chat/chat.ts';
 import { sweepAutopilot, setAutopilot } from '../chat/autopilot.ts';
 import { answerRoom, closeRoom, endRoom, openRoom, roomOf, roomsAsking } from '../chat/briefroom.ts';
 import { activeBrief, answeredSince, briefingBlock, briefingsWaiting, endBriefings, raiseBriefing } from '../chat/briefing.ts';
+import { memoryOf } from '../agents/own-memory.ts';
 import { createClient } from '../chat/clients.ts';
 import { deleteSession, newThread } from '../chat/chat.ts';
 import { sweepCases } from '../chat/case.ts';
@@ -101,6 +102,30 @@ test('the Admin opens the briefing room before a long goal, does no work until i
   expect(systems.at(-1)).toContain('Alpha, 30 days'); // the helpers are shown what was answered
 });
 
+// Founder, 23 Nov 2026: the room does not ask for every permission again, and tapping a helper briefs it on its own.
+test('the room remembers last time\'s permissions, and a helper can be briefed on its own', async () => {
+  const a = await setup(), c = await createClient(a, 'Ann', { email: 'ann@client.example.test' }), c2 = await createClient(a, 'Bob', { email: 'bob@client.example.test' });
+  const said: string[] = [];
+  const brain = async (req: { system: string; messages: { content: unknown }[] }) => {
+    const who = /^You are the (.*?)(?:,| of a business)/.exec(req.system)?.[1] ?? '';
+    if (who.startsWith('Sales')) said.push(String(req.messages.at(-1)!.content));
+    return { content: '{"ask":""}', toolCalls: [] };
+  };
+  const deps = { brain, st: undefined, jev: undefined } as never;
+  await openRoom(a, deps, c.threadId, 'First goal');
+  expect((await settle(a, c.threadId)).grant).toBeNull(); // the very first time nothing is remembered
+  expect(await endRoom(a, c.threadId, { allow: ['reminder', 'followup'], limit: 50, days: 5 })).toBe(true);
+  await openRoom(a, deps, c2.threadId, 'Second goal');
+  expect((await settle(a, c2.threadId)).grant).toEqual({ allow: ['reminder', 'followup'], limit: 50, days: 5 }); // the next briefing starts from it
+  await answerRoom(a, deps, c2.threadId, 'sales', 'Offer free delivery above 500.'); // a helper that is clear can still be briefed on its own
+  const r = await settle(a, c2.threadId);
+  expect(r.agents.find((x) => x.agent === 'sales')!.state).toBe('clear');
+  expect(said.at(-1)).toContain('The owner briefed the Sales and service agent alone: '); // it read it again
+  expect((await memoryOf(a.dal, 'sales')).notes.map((n) => n.text).join()).toContain('free delivery'); // and keeps it
+  expect(await endRoom(a, c2.threadId, { allow: [], limit: 0, days: 7 })).toBe(true);
+  expect((await activeBrief(a.dal, c2.threadId))!.facts.flat().join(' ')).toContain('free delivery'); // it is part of the brief
+});
+
 // The briefing room: each helper either has a question (it pulses) or is clear (green); an answer gets a fresh look; ending makes the brief with the permissions the owner ticked.
 
 test('the briefing room: helpers ask or are clear, an answer is read again, a helper that cannot be reached is never shown as clear, and ending makes the brief', async () => {
@@ -120,7 +145,7 @@ test('the briefing room: helpers ask or are clear, an answer is read again, a he
   expect(state('research')).toMatchObject({ state: 'asking', question: expect.stringContaining('Alpha') });
   expect(state('sales').state).toBe('clear'); expect(state('accounting').state).toBe('failed'); // not reached: not green
   expect(r1.ready).toBe(false); expect(await endRoom(a, c.threadId, { allow: [], limit: 0, days: 7 })).toBe(false); // someone is still asking
-  await answerRoom(a, deps, c.threadId, 'sales', 'ignored'); // sales is not asking: nothing happens
+  await answerRoom(a, deps, c.threadId, 'nobody', 'ignored'); // not a helper: nothing happens
   await answerRoom(a, deps, c.threadId, 'research', 'Alpha, please');
   const r2 = await settle(a, c.threadId);
   expect(r2.agents.find((x) => x.agent === 'research')!.state).toBe('clear'); expect(r2.ready).toBe(true);

@@ -20,7 +20,7 @@ const idle = async (a: A) => { for (let i = 0; i < 150 && ((await a.dal.find<{ s
 const chat = async (a: A, threadId: string) => (await a.dal.find<{ seq: number | string; agent: string | null; content: string }>('chat_messages', { thread_id: threadId })).filter((m) => m.agent).sort((x, y) => Number(x.seq) - Number(y.seq)).map((m) => `${m.agent}: ${m.content}`).join('\n');
 
 // One script for the whole team. A single model call is a "voice" (no tools) or a job (with tools); voices say which step they are on.
-function team(seen: { systems: string[] } = { systems: [] }): TeamDeps {
+function team(seen: { systems: string[] } = { systems: [] }, plan?: object): TeamDeps {
   let researchDebates = 0;
   const raw: Brain = async (req: { system: string; messages: ChatMsg[]; tools: unknown[] }) => {
     const who = /^You are the (.*?)(?:,| of a business)/.exec(req.system)?.[1] ?? '';
@@ -28,6 +28,7 @@ function team(seen: { systems: string[] } = { systems: [] }): TeamDeps {
     seen.systems.push(`${who}|${req.system}`);
     if (req.tools.length) return call('report', { summary: who.startsWith('Research') ? 'Acme is a small buyer; nothing public.' : 'A price needs a supplier cost, which is not on record.' });
     const step = /^Step (\w+)\./.exec(last)?.[1];
+    if (step === 'PLAN' && plan) return say(plan);
     if (step === 'PLAN') return say({ note: 'We need to know who Acme is and what to charge.', tasks: [{ agent: 'research', task: 'Find out who Acme is' }, { agent: 'sales', task: 'Work out a price for Acme' }, { agent: 'builder', task: 'Not a valid colleague for tasks' }], needs_person: '' });
     if (step === 'DEBATE') return who.startsWith('Research') && researchDebates++ === 0 ? say({ stance: 'object', say: 'A public lookup is pointless for a test domain.', change: 'Check our own records only.' }) : say({ stance: 'agree', say: 'This is right for my part.' });
     if (step === 'REVISE') return say({ note: 'Research will only check our own records.', tasks: [{ agent: 'research', task: 'Check our records for Acme' }, { agent: 'sales', task: 'Work out a price for Acme' }] });
@@ -85,6 +86,22 @@ test('each colleague keeps its own memory, the Admin keeps an overview of the bu
   expect(mine).toContain('Your own memory');
   expect(mine).toContain('Acme uses a test domain');
   expect(mine).not.toContain('price needs a supplier cost');
+});
+
+// Founder, 23 Nov 2026: colleagues talk like people: nobody is given the same piece twice, and each remembers the talk it had with the others.
+test('the same piece is never handed to two colleagues in other words, and each colleague remembers what it said and was told', async () => {
+  const a = (await org(await appDb())).actor;
+  const c = await createClient(a, 'Acme', { email: 'acme@client.example.test' });
+  await mail(a, c.threadId);
+  const dup = { note: 'Find out about Acme.', tasks: [{ agent: 'research', task: 'Find out who Acme is and what they usually buy' }, { agent: 'sales', task: 'Find out who Acme is and what they usually buy.' }], needs_person: '' };
+  await sweepCases(a.dal, team({ systems: [] }, dup));
+  await idle(a);
+  const all = await chat(a, c.threadId);
+  expect(all).toContain('research: doing:'); expect(all).not.toContain('sales: doing:'); // the second wording of the same piece is dropped
+  const research = (await memoryOf(a.dal, 'research')).talks.map((t) => t.text).join(' | ');
+  expect(research).toContain('I told Admin agent'); expect(research).toContain('Admin agent told the team'); // its side of the talk
+  expect(await memoryBlock(a.dal, 'research')).toContain('What you talked over with your colleagues');
+  expect((await memoryOf(a.dal, 'sales')).talks).toEqual([]); // it was given nothing and said nothing: nothing is made up
 });
 
 test('a client added by hand starts the swarm too, but only while the chat is new; an old chat with no new mail is left alone', async () => {

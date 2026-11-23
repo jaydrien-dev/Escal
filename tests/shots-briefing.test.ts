@@ -64,7 +64,11 @@ test.skipIf(!findBrowser())('the workspace and the briefing room, in a real brow
       await page.screenshot({ path: join(SHOTS, `briefing-${name}-3-answer.png`) });
       await page.click('.room-answer button.primary');
       await page.waitForSelector('.room-end', { state: 'visible', timeout: 15000 });
-      await page.check('.room-end input[value=reminder]');
+      await page.click('.room-agent[data-agent=sales]'); // a helper that is clear can be briefed on its own
+      expect(await page.textContent('.room-q')).toContain('Brief this helper on its own'); expect(await page.textContent('.room-answer .primary')).toBe('Brief it');
+      await page.screenshot({ path: join(SHOTS, `briefing-${name}-3b-brief-one.png`) });
+      if (name === 'phone') { expect(await page.isVisible('.room-same')).toBe(true); expect(await page.isChecked('.room-end input[value=reminder]')).toBe(true); } // the second briefing starts from last time's permissions
+      else await page.check('.room-end input[value=reminder]');
       await page.screenshot({ path: join(SHOTS, `briefing-${name}-4-done.png`) });
       await page.click('.room-end button.primary');
       await page.waitForSelector('.room', { state: 'hidden', timeout: 15000 });
