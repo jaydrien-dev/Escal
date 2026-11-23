@@ -252,7 +252,14 @@ test('Money page: deadlines show at the top of the Inbox; an admin saves a read-
   const s = await boot();
   try {
     await s.signIn('a@x.test', totpNow(s.o.secret));
-    expect((await s.go('/settings/money')).text).toContain('Accounting is switched off');
+    const off = (await s.go('/settings/money')).text;
+    expect(off).toContain('Accounting is switched off');
+    expect(off).toContain('Turn accounting on'); // there has to be a way to switch it on (found 23 Nov: there was none)
+    const sw = await s.go('/settings/money/accounting', { method: 'POST', body: {} });
+    expect(sw.res.headers.get('location')).toBe('/settings/money');
+    expect((await s.go('/settings/money')).text).toContain('Read-only Stripe key');
+    const { setFlag: reset } = await import('../config/flags.ts');
+    await reset(s.o.actor.dal, 'accounting', false, 'test'); // back to off for the rest of this test
     const { setFlag } = await import('../config/flags.ts'), { addDeadline } = await import('../accounting/accounting.ts');
     await setFlag(s.o.actor.dal, 'accounting', true, 'test');
     await addDeadline(s.o.actor, { title: 'Licence renewal', kind: 'licence', dueOn: new Date(Date.now() + 86_400_000).toISOString().slice(0, 10), source: 'chat_message:x', by: 'test' });

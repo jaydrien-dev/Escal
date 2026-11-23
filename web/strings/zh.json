@@ -1095,6 +1095,7 @@
   "money.seen.line": "TODO-TRANSLATE: 进 {in}，出 {out}",
   "money.seen.none": "TODO-TRANSLATE: 还没有记录。",
   "money.seen.note": "TODO-TRANSLATE: 仅来自记录：从支付服务读取的付款（只读）和您告诉我们的成本。退款、手续费、成本和账单算作支出；提现到银行不计算在内。",
+  "money.accOn": "TODO-TRANSLATE: Turn accounting on",
   "money.accOff": "TODO-TRANSLATE: 会计功能已关闭，因此不追踪截止日期和付款。管理员可以开启。",
   "money.stripe.title": "TODO-TRANSLATE: 来自 Stripe 的付款（只读）",
   "money.stripe.intro": "TODO-TRANSLATE: 请在 Stripe 中创建一个只能读取的受限密钥，并粘贴到这里。它以 rk_ 开头。能转移资金的密钥会被拒绝。密钥会加密保存，之后不再显示。",

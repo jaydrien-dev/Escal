@@ -1095,6 +1095,7 @@
   "money.seen.line": "in {in}, out {out}",
   "money.seen.none": "Nothing recorded yet.",
   "money.seen.note": "From records only: payments read from the payment service (read only) and costs you told us about. Refunds, fees, costs and bills count as out; payouts to the bank are not counted.",
+  "money.accOn": "Turn accounting on",
   "money.accOff": "Accounting is switched off, so deadlines and payments are not tracked. An admin can switch it on.",
   "money.stripe.title": "Payments from Stripe (read only)",
   "money.stripe.intro": "In Stripe, make a restricted key that can only read, and paste it here. It starts with rk_. A key that can move money is refused. It is stored sealed and never shown again.",

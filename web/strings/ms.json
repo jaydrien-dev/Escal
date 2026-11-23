@@ -1095,6 +1095,7 @@
   "money.seen.line": "TODO-TRANSLATE: masuk {in}, keluar {out}",
   "money.seen.none": "TODO-TRANSLATE: Belum ada yang direkodkan.",
   "money.seen.note": "TODO-TRANSLATE: Daripada rekod sahaja: pembayaran yang dibaca daripada perkhidmatan pembayaran (baca sahaja) dan kos yang anda beritahu kami. Bayaran balik, yuran, kos dan bil dikira sebagai keluar; pengeluaran ke bank tidak dikira.",
+  "money.accOn": "TODO-TRANSLATE: Turn accounting on",
   "money.accOff": "TODO-TRANSLATE: Perakaunan dimatikan, jadi tarikh akhir dan pembayaran tidak dijejaki. Seorang admin boleh menghidupkannya.",
   "money.stripe.title": "TODO-TRANSLATE: Pembayaran daripada Stripe (baca sahaja)",
   "money.stripe.intro": "TODO-TRANSLATE: Dalam Stripe, buat kunci terhad yang hanya boleh membaca, dan tampalkannya di sini. Ia bermula dengan rk_. Kunci yang boleh memindahkan wang ditolak. Ia disimpan termeterai dan tidak ditunjukkan lagi.",

@@ -23,7 +23,7 @@ import { LOST, broughtInBy, getClient, peopleWithAccess, pickUp, setClientEmail,
 import { draftText, addJob, addNote, bulkWaiting, prepareMessage, doAll, doIt, sendingOn, setSending, finishJob, listJobs, listNotes, listPayments, markPayment, checkPayment, notThis, paymentsNeedCheck, promoteNote, setPaymentsNeedCheck, waitingApprovals, markSupplierPaid } from '../chat/session.ts';
 import { deleteSession, messages, newThread, send, sessions, startSession, thread, type ChatDeps } from '../chat/chat.ts';
 import { activeRepeat, setRepeat, stopRepeat } from '../chat/repeat.ts';
-import { FLAGS, isEnabled } from '../config/flags.ts';
+import { FLAGS, isEnabled, setFlag } from '../config/flags.ts';
 import { allowance, allowRoutine, autopilotList, autopilotOn, setAllowance, setAutopilot, setKindRevoked } from '../chat/autopilot.ts';
 import { listConnections, revoke } from '../integrations/integrations.ts';
 import { availableFolders, connectMailbox, finishMailboxOAuth, listMailboxes, addTestMail, pullMailbox, pullOlder, setFolders, setSentFolders, type MailDeps } from '../integrations/mailbox.ts';
@@ -292,6 +292,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     } catch (e) { if (e instanceof AccountError) return r.post ? { status: 400, html: jobPage(c, await jobView(a, jobUrl[1]), { error: e.message }) } : { to: '/chat' }; throw e; }
   }
   if (!r.post && p === '/settings/money') { const ok = url.searchParams.get('ok') ?? ''; return a.role === 'admin' ? { status: 200, html: moneyPage(c, await moneyView(a), /^(money\.paid|money\.stripe\.(saved|removed)|money\.stripe\.read:\d{1,6})$/.test(ok) ? ok : undefined, (url.searchParams.get('err') ?? '').slice(0, 300) || undefined) } : { to: '/settings' }; }
+  if (r.post && p === '/settings/money/accounting') { await requireAdmin(a); await setFlag(a.dal, 'accounting', true, a.profileId); return { to: '/settings/money' }; }
   if (r.post && (p === '/settings/money/stripe' || p === '/settings/money/stripe/remove' || p === '/settings/money/stripe/read' || p === '/settings/money/stripe/hook' || p === '/settings/money/stripe/hook/remove')) {
     try {
       if (p === '/settings/money/stripe/hook') { await saveWebhookSecret(a, (await r.form()).get('secret') ?? ''); return { to: '/settings/money?ok=money.hook.savedok' }; }
