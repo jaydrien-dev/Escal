@@ -5,7 +5,8 @@ Everything the platform thinks and prepares has been run live with a real model.
 ## What is needed from a person
 - A spare mailbox the business will read (Gmail or Microsoft), connected in Settings > Connections (Google sign-in is configured in `.env`).
 - A mail server login for sending (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` in `.env`), or the connected mailbox used to send (integrations/send.ts).
-- A Stripe TEST key that is read only (`rk_test_...`) on the Money page, and the webhook signing secret if you want the instant wake-up.
+- A Stripe key the platform will accept: a restricted read-only key (starts `rk_`, Developers > API keys > Create restricted key, Read on Charges, Payment Intents, Balance transactions, Refunds) made in TEST mode. A full secret key (`sk_live_...`) is refused on purpose. Put it in `STRIPE_API_KEY` in `.env` or on the Money page (an admin; the Accounting switch in Settings must be on). Optionally the webhook signing secret for the instant wake-up.
+- The Google redirect URLs added to your Google app (OAuth client): `<OAUTH_REDIRECT_BASE_URL>/settings/mailboxes/oauth/callback` and `.../settings/connect/oauth/callback`, and your Gmail address added as a test user on the consent screen.
 - A second address you control to play the client.
 
 ## The run
