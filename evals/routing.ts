@@ -9,6 +9,7 @@ import { APPROVAL_QUESTION } from '../chat/approve.ts';
 import { DIRECTION_QUESTION } from '../plan/direction.ts';
 import { JEV_CONFIG, restClient, type JevQuestion } from '../decisions/jev.ts';
 import { privacyQuestion } from '../memory/privacy.ts';
+import { SAME_TASK } from '../agents/similar.ts';
 import { calibrate } from './calibration.ts';
 
 // Jev accuracy on the typed decisions this platform asks every day (spec D8/D9): which helper takes a message, whether a request is a team job,
@@ -32,6 +33,7 @@ const suites: Suite[] = [
   { name: 'meetings: is this file a transcript', question: TRANSCRIPT, state: (t) => ({ filename: 'upload', start: t }), examples: data.transcript as [string, string][] },
   { name: 'mail: is it from a client (with the words of the mail)', question: CLIENT_MAIL, state: (t) => JSON.parse(t), examples: data.client_mail as [string, string][] },
   { name: 'mail: asks to change where we pay (fraud guard)', question: PAYMENT_CHANGE, state: (t) => JSON.parse(t), examples: data.payment_change as [string, string][] },
+  { name: 'swarm: do two instructions ask for the same piece of work', question: SAME_TASK, state: (t) => JSON.parse(t), examples: data.same_task as [string, string][] },
   { name: 'privacy: may this go in memory', question: privacyQuestion([]), state: (t) => ({ type: 'fact', entity_key: 'supplier-a', field: 'note', value: t }), examples: data.privacy as [string, string][] },
 ];
 

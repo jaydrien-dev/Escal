@@ -11,7 +11,7 @@ import { CutOffError } from './llm.ts';
 import { lessonsBrief } from './lessons.ts';
 import { recordMove } from './objectives.ts';
 import { memoryBlock, remember } from './own-memory.ts';
-import { same } from './similar.ts';
+import { same, sameWork } from './similar.ts';
 import { claimWorker, postState, ROSTER, runTask, startTask, TERSE, type StateKind, type TeamDeps } from './team.ts';
 
 // The swarm (founder, 16 Nov 2026: the organisation works and learns together). The Admin always delegates; the colleagues named in the plan say whether it is the right thing and debate it
@@ -69,7 +69,17 @@ export async function runSwarm(a: Actor, deps: TeamDeps, threadId: string, trigg
     const ts = (await a.dal.find<{ id: string; agent: string; goal: string; status: string; result: { summary?: string } | null }>('agent_tasks', { thread_id: threadId })).filter((t) => t.id !== root && !t.goal.startsWith('Coordinate the team')).slice(-10);
     return ts.length ? `Work already done or underway in this chat (never give it out again):\n${ts.map((t) => `- ${AGENT_NAME[t.agent as Agent] ?? t.agent} (${t.status}): ${t.goal.split('\n')[0].slice(0, 100)}${t.result?.summary ? ` -> ${t.result.summary.slice(0, 150)}` : ''}`).join('\n')}\n` : '';
   };
-  const fresh = (ts: PlanTask[]) => ts.filter((t, i) => !tried.has(`${t.agent}|${t.task}`) && ![...tried].some((k) => same(k.slice(k.indexOf('|') + 1), t.task)) && !ts.slice(0, i).some((u) => same(u.task, t.task)));
+  // Never the same piece twice, even in other words: against what was already given out and against the others in this very list.
+  const fresh = async (ts: PlanTask[]) => {
+    const out: PlanTask[] = [], before = [...tried].map((k) => k.slice(k.indexOf('|') + 1));
+    for (const t of ts) {
+      if (tried.has(`${t.agent}|${t.task}`)) continue;
+      let dup = false;
+      for (const other of [...before, ...out.map((o) => o.task)]) if (await sameWork(a, deps.jev, other, t.task)) { dup = true; break; }
+      if (!dup) out.push(t);
+    }
+    return out;
+  };
   const talk = async () => (await worked()) + (await a.dal.find<{ seq: number | string; role: string; agent: string | null; content: string; label?: string | null }>('chat_messages', { thread_id: threadId })).filter((m) => m.label !== 'state').sort((x, y) => Number(x.seq) - Number(y.seq)).slice(-8)
     .map((m) => `${m.role === 'user' ? 'Client or team member' : AGENT_NAME[m.agent as Agent] ?? 'A colleague'}: ${m.role === 'user' ? fence(m.content.slice(0, 2000)) : m.content.slice(0, 600)}`).concat(board.slice(-12)).join('\n');
   const [th] = await a.dal.find<{ client_id: string | null }>('chat_threads', { id: threadId });
@@ -111,7 +121,7 @@ export async function runSwarm(a: Actor, deps: TeamDeps, threadId: string, trigg
       await appendAudit(a.dal, { actor: 'system:swarm', action: 'swarm.plan_failed', entity: `thread:${threadId}` }).catch(() => undefined);
       waiting = 'I could not work out a plan just now, so nothing has been started. Send the client\'s message again, or tell me what to do first.';
     }
-    let tasks = fresh(tasksOf(plan, lim.tasks));
+    let tasks = await fresh(tasksOf(plan, lim.tasks));
     const group = text(plan?.shape, 10).toLowerCase() !== 'direct'; // a group discussion is the default only when the Admin did not say otherwise; one colleague has no one to debate with
     if (tasks.length) await say('admin', list(tasks));
     tell('admin', 'all', `plan: ${text(plan?.note, 200)} | ${list(tasks).replace(/\n/g, ' ')}`);
@@ -191,7 +201,7 @@ export async function runSwarm(a: Actor, deps: TeamDeps, threadId: string, trigg
       await st('admin', 'done');
       await say('admin', summary);
       dry = results.some((r) => r.ok) ? 0 : dry + 1;
-      tasks = fresh(tasksOf({ tasks: decision?.next }, lim.tasks)); // never the same job twice, and never the same piece in other words
+      tasks = await fresh(tasksOf({ tasks: decision?.next }, lim.tasks)); // never the same job twice, and never the same piece in other words
       if (!tasks.length || round >= lim.rounds || waiting) tasks = [];
       else tell('admin', 'all', `next: ${list(tasks).replace(/\n/g, ' ')}`);
     }

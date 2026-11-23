@@ -1265,5 +1265,71 @@
       "detail",
       "Can you draw a diagram of how it works?"
     ]
+  ],
+  "same_task": [
+    [
+      "same",
+      "{\"first\":\"Find three suppliers of item-one and list their prices.\",\"second\":\"Look up who sells item-one and give me three price options.\"}"
+    ],
+    [
+      "same",
+      "{\"first\":\"Prepare a reply to the client thanking them and asking for their delivery date.\",\"second\":\"Draft a short answer to the client's email that says thanks and asks when they need it.\"}"
+    ],
+    [
+      "same",
+      "{\"first\":\"Check our records for Acme.\",\"second\":\"Look through what we already have on file about Acme.\"}"
+    ],
+    [
+      "same",
+      "{\"first\":\"Work out a price for Acme.\",\"second\":\"Calculate what we should charge Acme.\"}"
+    ],
+    [
+      "same",
+      "{\"first\":\"Chase the supplier for the missing confirmation.\",\"second\":\"Send the supplier a reminder that we are still waiting for their confirmation.\"}"
+    ],
+    [
+      "same",
+      "{\"first\":\"Summarise the meeting notes into action items.\",\"second\":\"Turn the transcript of the meeting into a list of things to do.\"}"
+    ],
+    [
+      "same",
+      "{\"first\":\"Find out who Acme is and what they buy.\",\"second\":\"Research Acme: what kind of company it is and what it usually orders.\"}"
+    ],
+    [
+      "same",
+      "{\"first\":\"List the invoices that are overdue.\",\"second\":\"Which payments are late? Make a list.\"}"
+    ],
+    [
+      "different",
+      "{\"first\":\"Find three suppliers of item-one and list their prices.\",\"second\":\"Prepare a reply to the client thanking them.\"}"
+    ],
+    [
+      "different",
+      "{\"first\":\"Work out a price for Acme.\",\"second\":\"Check our records for Acme.\"}"
+    ],
+    [
+      "different",
+      "{\"first\":\"Chase the supplier for the missing confirmation.\",\"second\":\"Chase the client for the missing payment.\"}"
+    ],
+    [
+      "different",
+      "{\"first\":\"Prepare a reply to the client asking for the delivery date.\",\"second\":\"Prepare the order confirmation once the date is known.\"}"
+    ],
+    [
+      "different",
+      "{\"first\":\"Find three suppliers of item-one.\",\"second\":\"Find three suppliers of item-two.\"}"
+    ],
+    [
+      "different",
+      "{\"first\":\"Summarise the meeting notes into action items.\",\"second\":\"Book a time for the next meeting.\"}"
+    ],
+    [
+      "different",
+      "{\"first\":\"List the invoices that are overdue.\",\"second\":\"List the invoices that were paid this month.\"}"
+    ],
+    [
+      "different",
+      "{\"first\":\"Write a post announcing the new opening hours.\",\"second\":\"Write a thank-you note to the first client.\"}"
+    ]
   ]
 }

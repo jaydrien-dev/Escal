@@ -17,6 +17,27 @@ export async function remember(dal: TenantDal, agent: Agent, kind: MemKind, text
   await appendAudit(dal, { actor: `agent:${agent}`, action: 'agent.memory', entity: `agent:${agent}`, after: { agent, kind, text: t, ...(about && { about: about.slice(0, 80) }) } });
 }
 
+// Chats that ran before conversations were kept (founder, 23 Nov 2026: cover old chats): each finished job one helper handed to another is a talk both of them had, read back from the records (who
+// handed what over, what came back). Done once per job (an audit marker), oldest first; only the newest few per helper are written, since a helper is only shown a handful. No model writes it.
+export async function backfillTalks(dal: TenantDal): Promise<number> {
+  const tasks = await dal.find<{ id: string; agent: string; goal: string; parent_id: string | null; status: string; result: { summary?: string } | null; created_at: Date | string }>('agent_tasks');
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const marked = new Set((await dal.find<{ entity: string }>('audit_log', { action: 'agent.talk_backfilled' })).map((e) => e.entity));
+  const kids = tasks.filter((t) => t.parent_id && byId.has(t.parent_id) && !marked.has(`agent_task:${t.id}`) && (t.status === 'done' || t.status === 'failed')).sort((x, y) => +new Date(x.created_at) - +new Date(y.created_at));
+  if (!kids.length) return 0;
+  const name = (g: string) => g.charAt(0).toUpperCase() + g.slice(1);
+  const lines = new Map<string, string[]>();
+  for (const k of kids) {
+    const p = byId.get(k.parent_id!)!, asked = k.goal.split('\n')[0].slice(0, 120), back = (k.result?.summary ?? k.status).slice(0, 160);
+    if (p.agent === k.agent) continue;
+    (lines.get(p.agent) ?? lines.set(p.agent, []).get(p.agent)!).push(`I asked the ${name(k.agent)} helper: ${asked} They said: ${back}`);
+    (lines.get(k.agent) ?? lines.set(k.agent, []).get(k.agent)!).push(`The ${name(p.agent)} helper asked me: ${asked} I said: ${back}`);
+  }
+  for (const [g, ls] of lines) for (const l of ls.slice(-TALKS_SHOWN)) await remember(dal, g as Agent, 'talk', l, 'earlier work');
+  for (const k of kids) await appendAudit(dal, { actor: 'system:memory', action: 'agent.talk_backfilled', entity: `agent_task:${k.id}` });
+  return kids.length;
+}
+
 interface Entry { after: { agent?: string; kind?: MemKind; text?: string; about?: string } | null; at: Date | string }
 export async function memoryOf(dal: TenantDal, agent: Agent): Promise<{ overview: string; notes: { text: string; about?: string }[]; talks: { text: string; about?: string }[] }> {
   const mine = (await dal.find<Entry>('audit_log', { action: 'agent.memory' })).filter((e) => e.after?.agent === agent && e.after.text).sort((x, y) => +new Date(y.at) - +new Date(x.at));

@@ -21,7 +21,7 @@ import { mayRunAutomatically } from '../config/usage.ts';
 import { AGENT_NAME, AGENTS, CAPABILITIES, type Agent } from './capabilities.ts';
 import { brief } from './brief.ts';
 import { memoryBlock, remember } from './own-memory.ts';
-import { same } from './similar.ts';
+import { sameWork } from './similar.ts';
 import { unsupportedFigures } from './checks.ts';
 import { allPaused, gate } from './core.ts';
 import { BLOCKED, LESSONS, lessonsBlock, recordLesson, RepeatGuard } from './discipline.ts';
@@ -273,7 +273,9 @@ const delegate: Tool = {
     const home = c.task.thread_id, say = (who: string, text: string) => home ? c.a.dal.insert('chat_messages', { id: randomUUID(), role: 'agent', author: null, content: text, agent: who, thread_id: home }) : Promise.resolve();
     // Colleagues do not hand each other the same job twice (founder, 23 Nov 2026): if that colleague already has or did this piece in this chat, its answer is used.
     const wanted = str(args.goal, 2000).split('\n')[0];
-    const dup = (await c.a.dal.find<{ id: string; agent: string; goal: string; status: string; result: { summary?: string } | null }>('agent_tasks', home ? { thread_id: home } : { parent_id: c.task.id })).find((x) => x.agent === agent && x.id !== c.task.id && ['queued', 'running', 'done'].includes(x.status) && same(x.goal.split('\n')[0], wanted));
+    const have = (await c.a.dal.find<{ id: string; agent: string; goal: string; status: string; result: { summary?: string } | null }>('agent_tasks', home ? { thread_id: home } : { parent_id: c.task.id })).filter((x) => x.agent === agent && x.id !== c.task.id && ['queued', 'running', 'done'].includes(x.status));
+    let dup: (typeof have)[number] | undefined;
+    for (const x of have) if (await sameWork(c.a, c.deps.jev, x.goal.split('\n')[0], wanted)) { dup = x; break; }
     if (dup) return `The ${AGENT_NAME[agent]} already has this (${dup.status})${dup.result?.summary ? `: ${dup.result.summary}` : ''}. Use that; do not hand it over again.`;
     await postState(c.a.dal, home, c.task.agent, 'talking', agent);
     const talk = home ? (await c.a.dal.find<{ seq: number | string; role: string; agent: string | null; content: string; label?: string | null }>('chat_messages', { thread_id: home })).filter((m) => m.label !== 'state').sort((x, y) => Number(x.seq) - Number(y.seq)).slice(-12).map((m) => `${m.role === 'user' ? 'Team or client' : AGENT_NAME[m.agent as Agent] ?? 'A helper'}: ${m.content.slice(0, 500)}`).join('\n') : '';

@@ -3,6 +3,7 @@ import type { Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { OPERATOR_FIRST_CUSTOMERS_EVERY_DAYS, OPERATOR_EVERY_MINUTES, OPERATOR_MAX_JOBS, OPERATOR_MEETING_EVERY_DAYS, OPERATOR_MEETING_MAX, OPERATOR_QUOTE_QUIET_DAYS, OPERATOR_RETRY_ONCE_DAYS } from '../config/asks.ts';
 import type { TenantDal } from '../tenancy/dal.ts';
+import { backfillTalks } from './own-memory.ts';
 import { mayRunAutomatically } from '../config/usage.ts';
 import { AGENTS, type Agent } from './capabilities.ts';
 import { allPaused } from './core.ts';
@@ -71,6 +72,7 @@ export async function sweepOperator(dal: TenantDal, brain: Brain | undefined, no
   if (now.getTime() - lastPass < OPERATOR_EVERY_MINUTES * 60_000) return 0;
   if (!(await mayRunAutomatically(dal, now))) return 0;
 
+  await backfillTalks(dal).catch(() => undefined); // conversations of earlier chats, once, from the records
   let started = 0;
   const note: Record<string, unknown> = { events: await sweepMoveEvents(dal, now), replies: await sweepMoveReplies(dal, now) };
   // 1. self-check: a job of its own that failed or stopped is tried once more (never a third time).
