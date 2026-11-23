@@ -22,9 +22,10 @@ test('a post is saved as a draft that waits for a person, honest about what it r
   expect(ok).toMatch(/Saved as a draft waiting for a person/);
   expect(ok).toMatch(/Nothing was published yet/);
   expect(ok).toMatch(/not backed by a record/);
-  const [out] = await a.dal.find<{ kind: string; approval_id: string; content: { status: string; grounded: boolean } }>('agent_outputs', { kind: 'post_draft' });
+  const [out] = await a.dal.find<{ id: string; kind: string; approval_id: string; content: { status: string; grounded: boolean } }>('agent_outputs', { kind: 'post_draft' });
   expect(out.approval_id).toBeTruthy();
   expect(out.content).toMatchObject({ status: 'draft', grounded: false });
   const [ap] = await a.dal.find<{ status: string }>('approvals', { id: out.approval_id });
   expect(ap.status).toBe('pending');
+  expect(ctx.seen.has(`agent_output:${out.id}`)).toBe(true); // what it just saved can be cited in its report (found live: otherwise a finished job was marked stopped)
 });

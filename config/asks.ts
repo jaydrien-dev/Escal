@@ -140,6 +140,7 @@ export const RENEW_WITHIN_DAYS = 30;
 // The operator (16 Nov 2026): once an hour it decides the next few jobs for the helpers and starts them. Placeholders.
 export const OPERATOR_EVERY_MINUTES = 60;
 export const OPERATOR_MAX_JOBS = 3;
+export const OPERATOR_FIRST_CUSTOMERS_EVERY_DAYS = 7; // a running business with no client gets one Marketing job this often (prepares a post and outreach; nothing is posted without Do it)
 export const OPERATOR_RETRY_ONCE_DAYS = 2;
 export const MOVE_WINDOW_DAYS = 7; // Session 23: how long a move may wait for a person's word before it is shown as unknown
 export const CASE_FRESH_HOURS = 24; // a client added by hand gets its first case within a day of being added; older chats wait for new mail

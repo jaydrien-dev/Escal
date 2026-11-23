@@ -68,3 +68,22 @@ test('a client who has finished is not chased with a call', async () => {
   await sweepOperator(a.dal, none, new Date(Date.now() + 4 * DAY));
   expect(await jobs(a)).toHaveLength(0);
 });
+
+test('a running business with no client gets one Marketing job a week that prepares a post and outreach; not before it runs, not with a post already waiting, not once it has a client', async () => {
+  const { setStage } = await import('../plan/plan.ts');
+  const { createApproval } = await import('../approvals/approvals.ts');
+  const a = (await org(await appDb())).actor, now = new Date();
+  const first = async (t = now) => { await sweepOperator(a.dal, none, t); return (await a.dal.find<{ agent: string; goal: string }>('agent_tasks')).filter((x) => x.agent === 'marketing' && /no client yet/.test(x.goal)); };
+  expect(await first()).toHaveLength(0); // the business is not running yet
+  await setStage(a, 'running');
+  const made = await first(new Date(+now + 3_600_000 * 2));
+  expect(made).toHaveLength(1);
+  expect(made[0].goal).toMatch(/never invent a fact, a result or a promise of income/);
+  expect(made[0].goal).toMatch(/Nothing is posted or sent by you/);
+  expect(await first(new Date(+now + 3 * DAY))).toHaveLength(1); // once a week, not again within it
+  expect(await first(new Date(+now + 8 * DAY))).toHaveLength(2); // a week later it tries again
+  await createApproval(a.dal, { step: 'post_draft', createdBy: 'agent:marketing', proposal: { change: 'A post', before: null, after: { text: 'hi' }, source: { type: 'post', ref: 'agent_output:x', link: '/' }, confidence: { score: 'pending', reason: 'x' }, suggested_action: 'approve' }, data: {}, deadline: new Date(+now + 9 * DAY) });
+  expect(await first(new Date(+now + 16 * DAY))).toHaveLength(2); // a post is already waiting for a person: no second one
+  await createClient(a, 'First Client', { email: 'first@client.example.test' });
+  expect(await first(new Date(+now + 30 * DAY))).toHaveLength(2); // it has a client now
+});

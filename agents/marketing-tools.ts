@@ -47,6 +47,7 @@ async function save(a: Actor, seen: Set<string>, args: Record<string, unknown>):
       suggested_action: 'edit',
     },
   });
+  seen.add(`agent_output:${id}`); // what the helper just saved may be cited in its report (found live, 23 Nov: citing it made the job "stopped")
   return `Saved as a draft waiting for a person [agent_output:${id}]. ${c.note} Nothing was published yet. After "Do it" it goes out only if sending is on and the channel is connected; otherwise a person posts it, and the record says which.${grounded ? '' : ' It is marked as not backed by a record.'}`;
 }
 
@@ -110,6 +111,7 @@ export async function saveMarketingDoc(a: Actor, seen: Set<string>, args: Record
   if (bad.length) return `Not saved. Fix this and call again: ${bad.join(' ')}`;
   const id = randomUUID(), grounded = basis.length > 0 || kind === 'outreach_list';
   await emit(a, 'marketing', { id, kind: 'marketing_doc', v: NONE, content: { doc: kind, title, ...content, basis, grounded, status: 'draft' } });
+  seen.add(`agent_output:${id}`);
   return `Saved the ${kind.replace('_', ' ')} "${title}" [agent_output:${id}]. It goes nowhere and nothing was posted.${grounded ? '' : ' It is marked as not backed by a record.'}`;
 }
 

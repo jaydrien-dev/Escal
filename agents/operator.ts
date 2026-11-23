@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
-import { OPERATOR_EVERY_MINUTES, OPERATOR_MAX_JOBS, OPERATOR_MEETING_EVERY_DAYS, OPERATOR_MEETING_MAX, OPERATOR_QUOTE_QUIET_DAYS, OPERATOR_RETRY_ONCE_DAYS } from '../config/asks.ts';
+import { OPERATOR_FIRST_CUSTOMERS_EVERY_DAYS, OPERATOR_EVERY_MINUTES, OPERATOR_MAX_JOBS, OPERATOR_MEETING_EVERY_DAYS, OPERATOR_MEETING_MAX, OPERATOR_QUOTE_QUIET_DAYS, OPERATOR_RETRY_ONCE_DAYS } from '../config/asks.ts';
 import type { TenantDal } from '../tenancy/dal.ts';
 import { mayRunAutomatically } from '../config/usage.ts';
 import { AGENTS, type Agent } from './capabilities.ts';
@@ -126,6 +126,19 @@ async function startHabits(dal: TenantDal, a: Actor, audit: { action: string; en
     const id = await startTask(a, 'admin', 'Some moves the business made now have a result. Call write_lesson with no arguments to list them, then write one short lesson for each (what KIND of thing was tried, in general words, no names or figures). Do not write a lesson for a move that is not on the list.', { context: 'Operator: a standing habit, not asked for by a person.', priority: 3 });
     await appendAudit(dal, { actor: 'system:operator', action: 'operator.queued', entity: `agent_task:${id}`, after: { key: `learn:${day}`, agent: 'admin' } });
     n++;
+  }
+  // First customers (founder, 22 Nov 2026: Facebook first, then Instagram, TikTok and Google Ads; "however you want to market"). A business that is running and has no client yet gets one Marketing job a week that
+  // finds where its customers can be found (public pages it opens and cites) and PREPARES a post and outreach for approval. It never posts: "Do it" does, with sending on and the page's keys set. One at a time.
+  if (!queued.some((e) => e.after?.key?.startsWith('firstcust:') && now.getTime() - +new Date(e.at) < OPERATOR_FIRST_CUSTOMERS_EVERY_DAYS * DAY)) {
+    const { stageOf } = await import('../plan/plan.ts');
+    const noClients = !(await dal.find('counterparties', { type: 'client' })).length;
+    const waitingPost = (await dal.find<{ status: string }>('approvals', { step: 'post_draft' })).some((x) => x.status === 'pending' || x.status === 'escalated');
+    if (noClients && !waitingPost && (await stageOf(a)) === 'running') {
+      const goal = 'The business is running and has no client yet. Read the business plan (who the customers are, what is offered). Find where those people can be reached, using public pages you open and cite; never invent a fact, a result or a promise of income. Then PREPARE for approval: one short post for the business page (save_post_draft, channel facebook_post) and a short outreach list with a first message for each place or group (save_marketing_doc). Nothing is posted or sent by you: a person says Do it.';
+      const id = await startTask(a, 'marketing', goal, { context: 'Operator: started by the operator, not asked for by a person.', priority: 3 });
+      await appendAudit(dal, { actor: 'system:operator', action: 'operator.queued', entity: `agent_task:${id}`, after: { key: `firstcust:${day}`, agent: 'marketing' } });
+      n++;
+    }
   }
   const calendar = (await dal.find<{ calendars: unknown[] }>('workplace_accounts')).some((w) => Array.isArray(w.calendars) && w.calendars.length > 0);
   if (!calendar) return n;

@@ -28,3 +28,11 @@ export async function publish(channel: string, text: { body?: string }, env: Env
   const j = (await res.json().catch(() => ({}))) as { id?: string };
   return res.ok && j.id ? { done: true, id: j.id } : { done: false, reason: `Facebook did not take the post (it answered ${res.status}).` };
 }
+
+/** A read-only check that the page and its key work (it posts nothing): asks Facebook for the page's name. For the Connection status and for a first live try before any post. */
+export async function checkFacebook(env: Env = process.env, net: FetchOpts = {}): Promise<{ ok: true; name: string } | { ok: false; reason: string }> {
+  if (!keysSet('facebook_post', env)) return { ok: false, reason: `No connection yet: the host has not set ${missingKeys('facebook_post', env).join(', ')}.` };
+  const res = await netFetch(`${baseUrl('META_GRAPH_URL', 'https://graph.facebook.com/v21.0', env)}/${encodeURIComponent(env.META_PAGE_ID!)}?fields=name`, { headers: { authorization: `Bearer ${env.META_PAGE_ACCESS_TOKEN!}` } }, { env, ...net });
+  const j = (await res.json().catch(() => ({}))) as { name?: string };
+  return res.ok && j.name ? { ok: true, name: j.name } : { ok: false, reason: `Facebook did not accept the page and key (it answered ${res.status}).` };
+}

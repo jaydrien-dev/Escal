@@ -29,6 +29,9 @@ Every business on the platform is like a sim city or a living terrarium: you cre
 ## Proposed order
 Close the loop for one kind of business: seed, then demand, then work, then money seen, then a scoreboard the operator optimises. Then money-based allowances and a per-tenant cost view. Portfolio, packaging and training sit on top.
 
+## First customers (founder, 22 Nov 2026)
+Facebook first; later Instagram, TikTok and Google Ads. The team markets however it judges best, every post and outreach message still waits for "Do it"; the platform never spends ad money. Built: a weekly Marketing job started by the operator for a running business with no client (`agents/operator.ts`), a read-only Facebook check, `docs/facebook-setup.md`. Not built: replies counted as results, Instagram, TikTok, Google Ads.
+
 ## Next step
 Founder decides the CONFLICT items (1 and 5), then this becomes sessions in `master.md`.
 

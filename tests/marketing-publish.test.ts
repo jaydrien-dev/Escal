@@ -5,7 +5,7 @@ import { registerStandingLoops } from '../agents/standing.ts';
 import { recordPostResultTool, saveMarketingDocTool, savePostDraftTool } from '../agents/marketing-tools.ts';
 import { approve } from '../approvals/approvals.ts';
 import { setFlag } from '../config/flags.ts';
-import { keysSet, publish } from '../marketing/connections.ts';
+import { checkFacebook, keysSet, publish } from '../marketing/connections.ts';
 import '../marketing/publish.ts';
 import { appDb, org } from './helpers.ts';
 
@@ -104,4 +104,16 @@ test('the Marketing scoreboard counts only what was recorded', async () => {
   await recordPostResultTool.run({ post: `agent_output:${out.id}`, said_by: 'Ann', enquiries: 2 }, ctx(a));
   expect(await score()).toEqual({ prepared: 1, approved: 1, published: 0, forPerson: 1, results: 1, enquiries: 2 });
   expect((await helpersView(a)).helpers.find((h) => h.agent === 'sales')!.score).toBeNull();
+});
+
+test('a read-only check of the page and key posts nothing and never shows the key', async () => {
+  expect(await checkFacebook({})).toMatchObject({ ok: false, reason: expect.stringContaining('META_PAGE_ID') });
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ name: 'My Page', id: 'page1' }), { status: 200 }));
+  expect(await checkFacebook(ENV, { fetch: fetch as never })).toEqual({ ok: true, name: 'My Page' });
+  const [url, init] = fetch.mock.calls[0] as unknown as [string, { method?: string; headers: Record<string, string> }];
+  expect(url).toBe('https://graph.facebook.com/v21.0/page1?fields=name');
+  expect(init.method ?? 'GET').toBe('GET');
+  const bad = await checkFacebook(ENV, { fetch: (async () => new Response('{}', { status: 401 })) as never });
+  expect(bad).toMatchObject({ ok: false, reason: expect.stringContaining('401') });
+  expect(JSON.stringify(bad)).not.toContain('secret-token');
 });
