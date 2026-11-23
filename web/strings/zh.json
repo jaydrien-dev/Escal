@@ -1563,10 +1563,11 @@
   "inbox.stuck.open": "TODO-TRANSLATE: See what happened",
   "inbox.waitingN": "TODO-TRANSLATE: {n} waiting",
   "briefing.call": "TODO-TRANSLATE: Call a briefing",
-  "briefing.hint": "TODO-TRANSLATE: The team works from your briefing. Call one to give it a goal or change course.",
+  "briefing.hint": "TODO-TRANSLATE: Ask a question, say yes or no to what waits, or make a small request here. For a goal that runs for hours or days, call a briefing.",
   "briefing.noTyping": "TODO-TRANSLATE: This workspace takes direction from briefings. Use Call a briefing.",
   "briefing.stop": "TODO-TRANSLATE: Stop",
   "briefing.placeholder": "TODO-TRANSLATE: Say or type the goal for the team (or leave empty)",
+  "chat.placeholderBriefed": "TODO-TRANSLATE: Ask a question, say yes or no, or ask for something small",
   "home.hintBriefing": "TODO-TRANSLATE: Each helper shows what it is doing. The team works from your briefing: call one to give it a goal.",
   "room.title": "TODO-TRANSLATE: Briefing",
   "room.hide": "TODO-TRANSLATE: Hide",
@@ -1632,5 +1633,8 @@
   "money.hook.save": "TODO-TRANSLATE: Save signing secret",
   "money.hook.remove": "TODO-TRANSLATE: Remove signing secret",
   "money.hook.savedok": "TODO-TRANSLATE: Saved. Payments will now be picked up at once.",
-  "money.hook.removedok": "TODO-TRANSLATE: Removed."
+  "money.hook.removedok": "TODO-TRANSLATE: Removed.",
+  "model.title": "TODO-TRANSLATE: Which assistant your team thinks with",
+  "model.intro": "TODO-TRANSLATE: Your team can think with one of these assistants. It is used for everything your team writes and works out; every decision that sorts or approves something is made the same way whichever you pick.",
+  "model.default": "TODO-TRANSLATE: The service's own choice"
 }

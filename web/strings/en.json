@@ -1563,10 +1563,11 @@
   "inbox.stuck.open": "See what happened",
   "inbox.waitingN": "{n} waiting",
   "briefing.call": "Call a briefing",
-  "briefing.hint": "The team works from your briefing. Call one to give it a goal or change course.",
+  "briefing.hint": "Ask a question, say yes or no to what waits, or make a small request here. For a goal that runs for hours or days, call a briefing.",
   "briefing.noTyping": "This workspace takes direction from briefings. Use Call a briefing.",
   "briefing.stop": "Stop",
   "briefing.placeholder": "Say or type the goal for the team (or leave empty)",
+  "chat.placeholderBriefed": "Ask a question, say yes or no, or ask for something small",
   "home.hintBriefing": "Each helper shows what it is doing. The team works from your briefing: call one to give it a goal.",
   "room.title": "Briefing",
   "room.hide": "Hide",
@@ -1632,5 +1633,8 @@
   "money.hook.save": "Save signing secret",
   "money.hook.remove": "Remove signing secret",
   "money.hook.savedok": "Saved. Payments will now be picked up at once.",
-  "money.hook.removedok": "Removed."
+  "money.hook.removedok": "Removed.",
+  "model.title": "Which assistant your team thinks with",
+  "model.intro": "Your team can think with one of these assistants. It is used for everything your team writes and works out; every decision that sorts or approves something is made the same way whichever you pick.",
+  "model.default": "The service's own choice"
 }

@@ -45,7 +45,7 @@ test.skipIf(!findBrowser())('the workspace and the briefing room, in a real brow
       await page.waitForFunction(() => /Check our records/.test(document.querySelector('.helpcard[data-agent=research] .card-state')?.textContent ?? ''), null, { timeout: 15000 });
       expect(await page.$eval('nav.tabs a.pulse', (x) => x.textContent)).toContain('Workspace');
       expect(await page.$eval('.bubbles', (x) => x.textContent)).toContain('Research checks our records'); // the helpers' words
-      expect(await page.$('form.composer')).toBeNull(); // no chat box
+      expect(await page.$('form.composer')).not.toBeNull(); // the small box is back beside Call a briefing
       await page.screenshot({ path: join(SHOTS, `briefing-${name}-workspace.png`) });
       // The room
       await page.click('[data-room=open]');

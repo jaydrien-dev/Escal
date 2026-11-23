@@ -26,7 +26,7 @@ export type ChatAgent = Agent;
 // assist: reads uploaded documents in the background. Left out, uploads are only stored (until processPending runs).
 // sender: sends an email when a mail server is set (the invitation link; the daily digest has its own). Left out, nothing is emailed.
 export type ClientReader = (text: string) => Promise<{ name?: string } | null>;
-export interface ChatDeps { rfqReader?: RfqReader; ask?: (prompt: string) => Promise<string>; contextWindow?: number; jev: Jev; writer: Writer; quoter?: QuoteParser; clientReader?: ClientReader; team?: TeamDeps; assist?: Assist; sender?: { send(m: { to: string; subject: string; text: string }): Promise<void> } }
+export interface ChatDeps { noWork?: boolean; rfqReader?: RfqReader; ask?: (prompt: string) => Promise<string>; contextWindow?: number; jev: Jev; writer: Writer; quoter?: QuoteParser; clientReader?: ClientReader; team?: TeamDeps; assist?: Assist; sender?: { send(m: { to: string; subject: string; text: string }): Promise<void> } }
 export type ChatResult = { status: 'handled'; agent: ChatAgent; routedBy: 'jev' | 'person' } | { status: 'unsure'; reason: string };
 
 export const ROUTE_QUESTION: JevQuestion = {
@@ -154,6 +154,7 @@ async function dispatch(a: Actor, d: ChatDeps, agent: ChatAgent, text: string, r
   if (d.team && threadId && JOBBERS.includes(agent)) {
     const k = await decide(a, d.jev, 'routing', JOB_QUESTION, { request: text });
     const together = k.ok && k.label === 'job' ? await decide(a, d.jev, 'routing', TEAM_QUESTION, { request: text }) : null;
+    if (together?.ok && together.label === 'team' && d.noWork) return void await say(a, threadId, 'agent', 'That needs the whole team, and a typed message does not start team work here. Press "Call a briefing" to hand the team the goal.', 'admin'); // a client's workspace is directed by briefings (founder, 24 Nov 2026): typing here asks, answers and decides
     if (together?.ok && together.label === 'team') { // only work that needs several helpers starts a team discussion; anything else, the helper (the Admin included) does itself below
       const th = await thread(a, threadId);
       const notes = th.client_id ? (await listNotes(a, threadId)).map((n) => `- ${String(n.value)}`).join('\n') : '';

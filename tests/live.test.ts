@@ -182,11 +182,11 @@ test('a client workspace is steered by briefings: the room opens from one button
     const th = await createClient(s.o.actor, 'Acme', { email: 'a@acme.test' }), me = `/chat/t/${th.threadId}`;
     const page = (await s.go(me)).text;
     expect(page).toContain('data-room="open"'); expect(page).toContain('class="room"'); expect(page).toContain(`${me}/endbrief`);
-    expect(page).not.toContain('class="composer"'); // no chat box in a client's workspace
+    expect(page).toContain('class="composer"'); // a small box is back (24 Nov): ask, answer, decide; the briefing button stays beside it
     expect(page).toContain('class="card-state"'); // each of the six helper cards says what that helper is doing
     const before = (await s.o.actor.dal.find('chat_messages', { thread_id: th.threadId })).length;
     await s.go(`${me}/send`, { text: 'quote him 500 of item-one' });
-    expect((await s.o.actor.dal.find('chat_messages', { thread_id: th.threadId })).length).toBe(before); // typed messages are refused
+    expect((await s.o.actor.dal.find('chat_messages', { thread_id: th.threadId })).length).toBeGreaterThan(before); // a typed message is taken, not refused
     expect(JSON.parse((await s.go(`${me}/room/state`)).text)).toMatchObject({ open: false }); // the room is closed until it is called
     expect(JSON.parse((await s.go(`${me}/room/start`, { text: 'Win the order' })).text).error).toContain('no model'); // no model set up: said plainly, nothing pretended
     const id = (await raiseBriefing(s.o.actor.dal, th.threadId, { scope: 'goal', goal: 'x', questions: [{ key: 'a', ask: 'A?' }] }))!;
