@@ -214,3 +214,15 @@ test('in a client chat the helpers talk to each other where the team can read it
   expect(said.map((m) => m.agent)).toEqual(['secretary', 'admin']);
   expect(said.map((m) => m.content)).toEqual(['talking:admin', 'done']); // only states, never the words
 });
+
+test('a whole job has a time limit: past it the platform stops the job, says so, and the Inbox shows it (found live: jobs ran for many minutes unseen)', async () => {
+  const s = await setup();
+  process.env.TASK_MAX_MINUTES = '0.001'; // 60 ms
+  try {
+    const b = brain([async () => { await new Promise((ok) => setTimeout(ok, 120)); return call('search_memory', { query: 'anything' }); }]);
+    const id = await startTask(s.admin, 'research', 'Look for something slow');
+    const done = await runTask(s.admin, s.deps(b), id);
+    expect(done.status).toBe('stopped');
+    expect(done.result?.summary).toMatch(/ran longer than .* minutes, so the platform stopped it/);
+  } finally { delete process.env.TASK_MAX_MINUTES; }
+});

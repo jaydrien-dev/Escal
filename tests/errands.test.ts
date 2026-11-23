@@ -97,3 +97,20 @@ test('an official guide the helper downloaded and read can be the source; one it
   expect(await call('save_errand', { country: 'MY', title: 'Bad', why: 'w', steps: [{ text: 'x.', source_ref: 'source_document:22222222-2222-2222-2222-222222222222' }] })).toMatch(/did not read it/);
   expect(await call('list_errands', {})).toContain('document source_document:11111111');
 });
+
+test('guardrails: a near-identical title is a duplicate, there is a cap on open errands, and a start page or an old read is shown as such', async () => {
+  const { a, call } = await world();
+  expect(await call('save_errand', errand)).toMatch(/^Saved/);
+  expect(await call('save_errand', { ...errand, title: ' register the  BUSINESS! ' })).toMatch(/already open/);
+  for (let i = 0; i < 14; i++) expect(await call('save_errand', { ...errand, title: `Another errand ${i}` })).toMatch(/^Saved/);
+  expect(await call('save_errand', { ...errand, title: 'One too many' })).toMatch(/15 open errands/);
+  const { ageDays, broadSource, STALE_DAYS } = await import('../compliance/errands.ts');
+  expect(broadSource('https://official.example.test')).toBe(true);
+  expect(broadSource('https://official.example.test/')).toBe(true);
+  expect(broadSource('https://official.example.test/guide/steps')).toBe(false);
+  const old = new Date(Date.now() - (STALE_DAYS + 5) * 86_400_000).toISOString().slice(0, 10);
+  expect(ageDays({ read_on: old })).toBeGreaterThan(STALE_DAYS);
+  const html = myBusinessPage({ lang: 'en' } as never, { ...(await bizView(a)), law: { ...(await bizView(a)).law, errands: [{ id: 'x', country: 'MY', title: 'Old one', why: 'w', not_known: null, status: 'open', created_by: 't', created_at: old, steps: [{ text: 'Do it.', kind: 'self', source_url: 'https://official.example.test', read_on: old, status: 'todo' }] }] } });
+  expect(html).toContain("start page: check the exact page");
+  expect(html).toMatch(/Read 3\d days ago: check the page again/);
+});

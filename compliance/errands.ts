@@ -11,6 +11,9 @@ export interface Step { text: string; kind: 'self' | 'professional'; who?: strin
 export interface Errand { id: string; country: string; title: string; why: string; steps: Step[]; not_known: string | null; status: 'open' | 'done' | 'dropped'; created_by: string; created_at: Date | string }
 
 export const MAX_STEPS = 12;
+export const MAX_OPEN_ERRANDS = 15; // a helper cannot bury the person in lists: finish or drop some first
+export const STALE_DAYS = 30; // a page read longer ago than this is shown as "check the page again"; the platform never says a step is still right
+const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const s = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
 
 export interface StepInput { text?: unknown; professional?: unknown; who?: unknown; reason?: unknown; source_url?: unknown; source_ref?: unknown; prepared?: unknown }
@@ -35,13 +38,19 @@ export async function addErrand(a: Actor, o: { country: string; title: string; w
     if (!url && !ref) throw new AccountError(`Step ${i + 1}: a step for the person needs the public page it comes from (open it first), or a guide you downloaded and read (source_ref). If you cannot find one, make it a step for a professional, or leave it out.`);
     return { text, kind: 'self', ...(url && { source_url: url }), ...(ref && { source_ref: ref }), read_on: day, ...(s(x.prepared, 600) && { prepared: s(x.prepared, 600) }), status: 'todo' };
   });
-  const dup = (await a.dal.find<Errand>('errands', { country, title })).find((e) => e.status === 'open');
-  if (dup) throw new AccountError('That errand is already open.');
+  const open = (await a.dal.find<Errand>('errands', {})).filter((e) => e.status === 'open');
+  if (open.some((e) => norm(e.country) === norm(country) && norm(e.title) === norm(title))) throw new AccountError('That errand is already open.');
+  if (open.length >= MAX_OPEN_ERRANDS) throw new AccountError(`There are already ${MAX_OPEN_ERRANDS} open errands. Ask the person to finish or drop some before adding more.`);
   const id = randomUUID();
   await a.dal.insert('errands', { id, country, title, why, steps, not_known: s(o.notKnown, 500) || null, created_by: o.by });
   await appendAudit(a.dal, { actor: o.by, action: 'errand.added', entity: `errand:${id}`, after: { country, title, steps: steps.length } });
   return id;
 }
+
+/** Days since a step's page was read (null when there is no date). */
+export const ageDays = (x: { read_on?: string }, now = new Date()) => (x.read_on ? Math.floor((+now - +new Date(x.read_on)) / 86_400_000) : null);
+/** The site's own start page, not a specific page: shown as such so nobody mistakes it for the exact page. */
+export const broadSource = (url?: string) => { try { return !!url && new URL(url).pathname.replace(/\/+$/, '') === ''; } catch { return false; } };
 
 export const listErrands = async (a: Actor, all = false) => (await a.dal.find<Errand>('errands', {})).filter((e) => all || e.status === 'open').sort((x, y) => +new Date(x.created_at) - +new Date(y.created_at));
 

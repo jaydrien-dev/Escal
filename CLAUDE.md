@@ -183,6 +183,8 @@ An admin can name, in Settings ("What the team may do without asking you"), the 
 - `seen` (the set of things a helper may cite) held refs like `source_document:...` and never page addresses, so `save_requirement` (Session 19) could not cite a page in a real run; only tests that put an address in by hand passed. A feature that depends on what a tool records must be tried with the real tool at least once.
 - A test that calls `send` and then waits for jobs must call `runQueued` itself (the server's timer does it once a minute). Awaiting `runQueued` blocks the loop until the jobs end, so log progress from a separate timer, and write the log to an absolute path: Node's `/tmp` is `C:\tmp` on this machine, not bash's.
 - `pkill -f` does not stop a vitest run started from bash here; stray runs keep a browser machine up (a sandbox ends by itself after about 15 minutes). Check `api.e2b.dev/sandboxes` after live runs.
+- Guardrails added 23 Nov: a whole helper job stops after `TASK_MAX_MINUTES` (default 30; 0 = none) and says so; errands refuse near-identical titles and more than 15 open at once, and show "from the site's start page" and "read N days ago, check again" (after 30 days) on a step.
+- `tests/start.test.ts` times out in the full run under load and passes alone (seen again 23 Nov).
 - A job that "hangs" may be asking a person (status `waiting_for_person`): look at the status and the open forms before blaming the model or the network.
 
 ## Quiet chat, no caps, learning from results (founder, 20 Nov 2026)

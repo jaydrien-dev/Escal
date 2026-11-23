@@ -377,8 +377,12 @@ export async function runTask(a: Actor, deps: TeamDeps, id: string, depth = 0): 
   const tools = [...spec.tools, ...extra, { spec: PLAN, run: async () => '' } as Tool, { spec: ASK, run: async () => '' } as Tool, { spec: REPORT, run: async () => '' } as Tool];
 
   const stopAsked = async () => (await a.dal.find('audit_log', { action: 'agent_task.stop_requested', entity: `agent_task:${id}` })).length > 0; // "Stop everything here" in the chat (chat/stop.ts)
+  const taskStart = Date.now();
   for (turns = 1; turns <= spec.maxTurns; turns++) {
     if (await stopAsked()) return end('stopped', why('A person stopped this. Nothing it found so far is vouched for.'));
+    // A whole job has a time limit too (TASK_MAX_MINUTES, default 30; 0 = none): turns can each take minutes, and a helper must never run for hours unseen. It stops and says so; the Inbox shows it.
+    const taskLimit = (Number(process.env.TASK_MAX_MINUTES ?? 30) || 0) * 60_000;
+    if (taskLimit > 0 && Date.now() - taskStart > taskLimit) return end('stopped', why(`This ran longer than ${Math.round(taskLimit / 60_000)} minutes, so the platform stopped it. What it found so far is not vouched for.`));
     if (turns > 1 && !(await mayRunAutomatically(a.dal))) return end('stopped', why('The daily limit on automatic work was reached part-way, so this stopped before it finished.'));
     // A long job keeps its own working memory: past AUTOCOMPACT_AT of the window, the middle is folded into a summary and the goal and the latest turns stay.
     if (jobTokens(system, messages) > (deps.contextWindow ?? CONTEXT_WINDOW_TOKENS) * AUTOCOMPACT_AT) {
