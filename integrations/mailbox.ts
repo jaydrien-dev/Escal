@@ -158,7 +158,11 @@ export function mailMeta(raw: Buffer): { mid: string; sender: string | null; sen
 }
 
 // Only our own plain-English errors are kept; anything else could hold mail text or a secret.
-const say = (e: unknown) => (e instanceof AccountError ? e.message : 'Something went wrong while reading this mailbox.');
+const say = (e: unknown) => {
+  if (e instanceof AccountError) return e.message;
+  console.error('mailbox read failed:', e instanceof Error ? `${e.name}: ${e.message}` : String(e)); // the person sees the plain line; the host's terminal gets the real reason
+  return 'Something went wrong while reading this mailbox.';
+};
 
 // Reads one message and stores it unless its Message-ID is already stored. Returns true when it was new.
 async function ingestOne(dal: TenantDal, id: string, m: Mailbox, folder: string, t: ImapTransport, uid: number, d: MailDeps, live = true): Promise<boolean> {
