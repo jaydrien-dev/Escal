@@ -8,7 +8,7 @@ export type Flag = (typeof FLAGS)[number];
 
 // No row means the flag's default: OFF for every flag, except the two for the helpers' own machines, which are ON while the founder tests (15 Nov 2026: a helper that cannot open a browser
 // because a switch nobody knew about was off is worse than no switch). An admin can still switch them off, and that choice is kept.
-const DEFAULT_ON: readonly Flag[] = ['machine_portals', 'machine_computer', 'autopilot']; // autopilot ON (founder, 18 Nov 2026): it still does nothing until sending is on and a kind has earned trust
+const DEFAULT_ON: readonly Flag[] = ['machine_portals', 'machine_computer', 'autopilot', 'compliance']; // compliance ON by default (23 Nov 2026, delegated by the founder): errands and law notes only read public pages and record steps for a person; a business started from My business needs them without finding a switch // autopilot ON (founder, 18 Nov 2026): it still does nothing until sending is on and a kind has earned trust
 export async function isEnabled(dal: TenantDal, flag: Flag): Promise<boolean> {
   const [row] = await dal.find<{ enabled: boolean }>('feature_flags', { flag });
   return row?.enabled ?? DEFAULT_ON.includes(flag);

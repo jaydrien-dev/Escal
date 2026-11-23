@@ -6,7 +6,7 @@ import type { TenantDal } from '../tenancy/dal.ts';
 // Asking a person with a small form (founder, 13 Nov 2026: "a dynamic interface tailored for any situation"). A helper that needs something it cannot get from the records
 // (a sign-in, a one-time code, a date, a choice) states WHAT it needs as a spec; the page draws it as a compact form card in the chat (only there, never the Inbox), and the answer goes
 // straight to the waiting job IN MEMORY. What a person types is never written to the database, the audit log or a chat message, and a secret field is never prefilled.
-// If nobody answers in time the request expires and the job says so. A request does not survive a server restart (to be fixed before launch: see docs/before-launch.md).
+// If nobody answers in time the request expires and the job says so. A restart ends the wait (the answer lives in memory on purpose); the job is retried by the stale-job recovery in agents/team.ts and asks again, and `expireOrphanedForms` closes the old row.
 export type FieldType = 'text' | 'password' | 'code' | 'choice' | 'date' | 'number' | 'yesno' | 'range' | 'file'; // file: the person drops a file; the answer is the stored document's id
 /** The stretches of days a person can tap (the same words the recipes understand), or pick two dates. */
 export const RANGE_WORDS = ['today', 'yesterday', 'this week', 'last week', 'this month', 'last month', 'last 7 days', 'last 30 days'];
@@ -53,6 +53,16 @@ export async function settleTakeover(dal: TenantDal, id: string): Promise<void> 
   resolve({ values: {}, remember: false, id });
 }
 
+/** A form still "open" long after its wait ran out (10 minutes, plus a minute's margin) can only be one whose waiting job is gone: the server restarted or the job died. It is closed so no ghost stays open (a job that is retried asks again; nothing a person typed was ever stored). Safe in any process: a live wait would already have timed out. */
+export async function expireOrphanedForms(dal: TenantDal, now = new Date()): Promise<number> {
+  let n = 0;
+  for (const r of await dal.find<FormRequest>('form_requests', { status: 'open' })) {
+    if (waiting.has(key(dal.tenantId, r.id)) || now.getTime() - +new Date(r.created_at) < WAIT_MS + 60_000) continue;
+    if (await dal.update('form_requests', { status: 'expired' }, { id: r.id, status: 'open' })) { n++; await appendAudit(dal, { actor: 'system:forms', action: 'form.expired_orphan', entity: `form:${r.id}`, after: { title: r.title } }); }
+  }
+  return n;
+}
+
 /** The forms still waiting for an answer in one chat. */
 export async function openForms(a: Actor, threadId: string): Promise<FormRequest[]> {
   return (await a.dal.find<FormRequest>('form_requests', { status: 'open' })).filter((r) => waiting.has(key(a.dal.tenantId, r.id)) && r.thread_id === threadId)
@@ -90,6 +100,7 @@ export function checkAnswers(spec: FormSpec, raw: Record<string, string>): Recor
 export async function answerForm(a: Actor, id: string, raw: Record<string, string>, remember: boolean): Promise<void> {
   const [r] = await a.dal.find<FormRequest>('form_requests', { id });
   const resolve = waiting.get(key(a.dal.tenantId, id));
+  if (r?.status === 'open' && !resolve) throw new AccountError('The server restarted while this question was open, so the helper that asked it has to ask again. Nothing you typed was kept.');
   if (!r || r.status !== 'open' || !resolve) throw new AccountError('That question is no longer waiting for an answer.');
   const values = checkAnswers(r.spec, raw);
   await a.dal.update('form_requests', { status: 'answered', answered_by: a.profileId, answered_at: new Date().toISOString() }, { id });

@@ -49,8 +49,39 @@ export async function computerMinutesToday(dal: TenantDal, now = new Date()): Pr
   return Math.round(secs / 6) / 10;
 }
 
+// Spend in MONEY (founder-approved plan, 23 Nov 2026; before-launch 4 and 19). What the business's automatic work costs the platform today = recorded model calls and computer minutes times the rates the HOST sets
+// (COST_PER_MODEL_CALL, COST_PER_COMPUTER_MINUTE, COST_CURRENCY). No rate is guessed: with none set the amount is unknown and a money limit cannot be set. A limit of 0 is none.
+const rateOf = (k: string) => { const v = process.env[k]; const n = Number(v); return v && Number.isFinite(n) && n >= 0 ? n : null; };
+export const costRates = () => ({ call: rateOf('COST_PER_MODEL_CALL'), minute: rateOf('COST_PER_COMPUTER_MINUTE'), currency: process.env.COST_CURRENCY?.trim() || null });
+export async function spendToday(dal: TenantDal, now = new Date()): Promise<{ amount: number | null; currency: string | null }> {
+  const r = costRates();
+  if (r.call === null && r.minute === null) return { amount: null, currency: null };
+  const u = await usageToday(dal, now);
+  return { amount: Math.round((u.calls * (r.call ?? 0) + u.minutes * (r.minute ?? 0)) * 100) / 100, currency: r.currency };
+}
+export const moneyLimit = async (dal: TenantDal) => Number(((await settingsOf(dal)) as { daily_spend_money?: number }).daily_spend_money) || 0;
+export async function setMoneyLimit(a: Actor, n: number): Promise<void> {
+  await requireAdmin(a);
+  if (!Number.isFinite(n) || n < 0) throw new AccountError('Enter an amount of 0 or more (0 means no limit).');
+  const r = costRates();
+  if (n > 0 && r.call === null && r.minute === null) throw new AccountError('The host has not said what a model call and a computer minute cost (COST_PER_MODEL_CALL, COST_PER_COMPUTER_MINUTE), so a limit in money cannot be worked out yet.');
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
+  await updateOrganisation(a, { settings: { ...settings, daily_spend_money: n } });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'settings.money_limit', entity: 'organisation:settings', after: { limit: n } });
+}
+/** True when today's cost in money has reached the limit (only ever with a limit set and rates known). Written down once a day. */
+export async function overMoneyLimit(dal: TenantDal, now = new Date()): Promise<boolean> {
+  const cap = await moneyLimit(dal);
+  if (!cap) return false;
+  const s = await spendToday(dal, now);
+  if (s.amount === null || s.amount < cap) return false;
+  if (!(await dal.find<{ at: Date | string }>('audit_log', { action: 'usage.money_limit_reached' })).some((e) => today(new Date(e.at)) === today(now))) await appendAudit(dal, { actor: 'system:usage', action: 'usage.money_limit_reached', entity: 'usage:money', after: { spent: s.amount, limit: cap, currency: s.currency } });
+  return true;
+}
+
 // Called before a job on the helpers' machine starts. At the cap no machine is started, whatever the model ceiling says.
 export async function mayUseComputer(dal: TenantDal, now = new Date()): Promise<boolean> {
+  if (await overMoneyLimit(dal, now)) return false;
   const cap = await computerLimit(dal);
   return cap === 0 || (await computerMinutesToday(dal, now)) < cap;
 }
@@ -82,6 +113,7 @@ export async function mayRunAutomatically(dal: TenantDal, now = new Date()): Pro
     if (!(await dal.find<{ at: Date | string }>('audit_log', { action: 'model.not_approved' })).some((e) => today(new Date(e.at)) === today(now))) await appendAudit(dal, { actor: 'system:usage', action: 'model.not_approved', entity: 'usage:model', after: { model: process.env.LLM_MODEL ?? null } });
     return false;
   }
+  if (await overMoneyLimit(dal, now)) return false;
   const u = await usageToday(dal, now);
   if (!u.paused) return true;
   const seen = (await dal.find<{ action: string; at: Date | string }>('audit_log', { action: 'usage.limit_reached' })).some((e) => today(new Date(e.at)) === today(now));

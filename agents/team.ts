@@ -24,7 +24,7 @@ import { memoryBlock } from './own-memory.ts';
 import { unsupportedFigures } from './checks.ts';
 import { allPaused, gate } from './core.ts';
 import { BLOCKED, LESSONS, lessonsBlock, recordLesson, RepeatGuard } from './discipline.ts';
-import { askForm, chatForJob, RANGE_WORDS } from '../chat/forms.ts';
+import { askForm, chatForJob, expireOrphanedForms, RANGE_WORDS } from '../chat/forms.ts';
 import { CutOffError, type Brain, type ChatMsg, type ToolSpec } from './llm.ts';
 import type { Researcher } from './research.ts';
 import { guardClaims, HONEST } from './writer.ts';
@@ -575,6 +575,7 @@ export async function inSlot<T>(f: () => Promise<T>): Promise<T> {
 // another job are never started alone: they belong to their parent.
 export async function runQueued(dal: TenantDal, deps: TeamDeps): Promise<number> {
   if (await allPaused(dal)) return 0; // the big red button: queued jobs wait
+  await expireOrphanedForms(dal).catch(() => 0);
   // A job left "running" by a crash or a restart is closed as failed, so it is seen (the Admin's failed-jobs check flags it) and not stuck for ever.
   for (const t of await dal.find<TaskRow & { created_at: Date | string; started_at: Date | string | null; heartbeat_at: Date | string | null }>('agent_tasks', { status: 'running' })) {
     // A running job beats every 30 seconds (also from another process); no beat for STALE_JOB_MINUTES means whoever ran it is gone.

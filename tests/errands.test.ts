@@ -15,7 +15,7 @@ const tool = (name: string) => CHAT_COMPLIANCE_TOOLS.find((t) => t.spec.name ===
 const PAGE = 'https://registry.example.test/register';
 const world = async (on = true) => {
   const db = await appDb(), o = await org(db), a = o.actor;
-  if (on) await setFlag(a.dal, 'compliance', true, 'test');
+  await setFlag(a.dal, 'compliance', on, 'test'); // on by default now: "off" is an admin's choice
   const th = await createClient(a, 'Errand Chat', { email: 'e@client.example.test' });
   await say(a, 'user', 'I finished the registration form this morning.', { threadId: th.threadId });
   const seen = new Set<string>([PAGE]);

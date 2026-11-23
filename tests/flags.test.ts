@@ -8,7 +8,7 @@ test('every flag defaults OFF, except the two for the helpers machines (ON while
   const db = await appDb();
   const dal = new TenantDal(db, await createTenant(db, 'A'));
   expect(FLAGS).toHaveLength(10);
-  for (const f of FLAGS) expect(await isEnabled(dal, f), f).toBe(f === 'machine_portals' || f === 'machine_computer' || f === 'autopilot');
+  for (const f of FLAGS) expect(await isEnabled(dal, f), f).toBe(f === 'machine_portals' || f === 'machine_computer' || f === 'autopilot' || f === 'compliance'); // compliance ON by default from 23 Nov 2026
   await setFlag(dal, 'machine_portals', false, 'test');
   expect(await isEnabled(dal, 'machine_portals')).toBe(false); // switched off on purpose: stays off
 });

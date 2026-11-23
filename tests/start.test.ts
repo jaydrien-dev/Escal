@@ -26,7 +26,7 @@ test('the database is kept between runs, the first admin is made once with two-s
     await expect(login(two, 'me@example.test', 'a long enough password')).rejects.toThrow(/mfa/); // an admin cannot sign in without the code
     await two.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 180_000); // opens the database twice: slow when the whole suite runs at once (found 23 Nov: it failed every full run at the 60 s default)
 
 // A backup is one file that restores the whole database; only the newest few are kept.
 test('a backup restores the account and old copies are pruned', async () => {
