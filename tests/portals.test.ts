@@ -273,3 +273,17 @@ test('helpers: every role is given the portal tools, and the service words the r
   expect(r.text).toMatch(/is done/); expect(r.text).toContain('[source_document:'); expect(r.text).toContain('WIDGET-A,4.20');
   expect(r.refs.map((x) => x.ref.split(':')[0]).sort()).toEqual(['portal_run', 'source_document']);
 });
+
+test.skipIf(!findBrowser())('a site job has a wall-clock limit: past it the platform stops the job and says so (found live: a job ran 20+ minutes)', async () => {
+  const s = await setup();
+  const p = await add(s.a);
+  await setPortalsOn(s.a, true);
+  process.env.PORTAL_JOB_MAX_MINUTES = '0.001'; // 60 ms
+  try {
+    layout.v = 'v1';
+    const slow = async (sys: string, user: string): Promise<string> => { await new Promise((ok) => setTimeout(ok, 120)); return driver(sys, user.replace('Downloaded', 'Nothing')); };
+    const r = await runPortal(s.a, { machine, st: s.st, decide: slow }, { portal: p.name, goal: 'Download the current price list', requestedBy: 'agent:admin' });
+    expect(r.status).not.toBe('done');
+    expect(r.answer).toMatch(/platform stopped it/);
+  } finally { delete process.env.PORTAL_JOB_MAX_MINUTES; }
+}, 60000);

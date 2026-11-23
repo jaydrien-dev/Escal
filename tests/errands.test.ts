@@ -5,6 +5,9 @@ import { createClient } from '../chat/clients.ts';
 import { say } from '../strategy/strategy.ts';
 import { bizView, myBusinessPage } from '../web/mybusiness.ts';
 import { setStep } from '../compliance/errands.ts';
+import { randomUUID } from 'node:crypto';
+import { notePages } from '../agents/team.ts';
+import { addErrand } from '../compliance/errands.ts';
 import { appDb, org } from './helpers.ts';
 
 // Errands (22 Nov 2026): steps only a person can do. A step the person does needs a page a helper opened; a professional step says who and why; the platform never says "compliant", and "done" is the person's word.
@@ -71,4 +74,26 @@ test('the page shows the steps with their source, and the buttons record the per
   await setStep(a, id, 0, 'done', 'profile:me', 'profile:me');
   const after = myBusinessPage({ lang: 'en' } as never, await bizView(a));
   expect(after).toContain('Undo');
+});
+
+test('pages a site job really went to are recorded by the platform, so an errand can cite them (found live: it never could)', async () => {
+  const { a } = await world();
+  const runId = randomUUID(), VISITED = 'https://official.example.test/guide/steps';
+  await a.dal.insert('portal_runs', { id: runId, kind: 'computer', goal: 'read the guide', requested_by: 'agent:research', status: 'done', steps: [{ action: { action: 'goto', text: VISITED }, result: 'ok' }] }); // the browser's own goto action carries the address in `text`
+  const seen = new Set<string>();
+  await notePages({ a, seen } as never, [{ ref: `portal_run:${runId}` }], 'https://official.example.test/start');
+  expect(seen.has(VISITED)).toBe(true);
+  expect(seen.has('https://official.example.test/start')).toBe(true);
+  const step = (url: string) => [{ text: 'Read it.', source_url: url }];
+  await expect(addErrand(a, { country: 'MY', title: 'A', why: 'w', steps: step('https://official.example.test/guide/steps/'), opened: seen, by: 'agent:research' })).resolves.toBeTruthy(); // a trailing slash is the same page
+  await expect(addErrand(a, { country: 'MY', title: 'B', why: 'w', steps: step('https://not-visited.example.test/x'), opened: seen, by: 'agent:research' })).rejects.toThrow(/page you opened/);
+});
+
+test('an official guide the helper downloaded and read can be the source; one it did not read cannot', async () => {
+  const { call, seen } = await world();
+  seen.add('source_document:11111111-1111-1111-1111-111111111111');
+  const ok = await call('save_errand', { country: 'MY', title: 'From a guide', why: 'w', steps: [{ text: 'Follow the guide.', source_ref: 'source_document:11111111-1111-1111-1111-111111111111' }] });
+  expect(ok).toMatch(/^Saved/);
+  expect(await call('save_errand', { country: 'MY', title: 'Bad', why: 'w', steps: [{ text: 'x.', source_ref: 'source_document:22222222-2222-2222-2222-222222222222' }] })).toMatch(/did not read it/);
+  expect(await call('list_errands', {})).toContain('document source_document:11111111');
 });

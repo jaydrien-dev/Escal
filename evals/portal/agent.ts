@@ -20,8 +20,10 @@ export interface RunOptions { confirm?: (c: ConfirmSpec) => Promise<boolean>; ha
   /** True while an action is being done (a person who takes over waits for it to finish, a moment, before their hands go in). */
   onActing?: (on: boolean) => void }
 // Buttons that send, pay, order, delete or close: the platform asks a person before one is pressed (the gate is in code, not only in the wording the model is given).
-const RISKY = new Set(['submit', 'pay', 'purchase', 'checkout', 'buy', 'order', 'confirm', 'send', 'delete', 'remove', 'cancel', 'approve', 'apply', 'book', 'register', 'subscribe', 'upload', 'transfer', 'close', 'publish', 'post']);
-const placeOf = (snap: Snap, ref: number) => { const e = snap.elements.find((x) => x.ref === ref); return { at: e?.at ?? null, name: e?.name ?? '' }; };
+const RISKY = new Set(['submit', 'pay', 'purchase', 'checkout', 'buy', 'order', 'confirm', 'send', 'delete', 'remove', 'cancel', 'approve', 'book', 'subscribe', 'upload', 'transfer', 'close', 'publish', 'post']);
+// "Register" and "Apply" are also the names of ordinary menu entries on public sites (found live, 22 Nov: a helper reading the Malaysian company registry waited for a person on every page). They ask only when something was typed or chosen on the way, which is what a real form submission looks like.
+const SOFT = new Set(['apply', 'register']);
+const placeOf = (snap: Snap, ref: number) => { const e = snap.elements.find((x) => x.ref === ref); return { at: e?.at ?? null, name: e?.name ?? '', role: e?.role ?? '' }; };
 /** What a person typed into a sign-in form, kept in memory for the platform to save if they asked to remember it. Never shown to the model. */
 export interface LoginInfo { fields: { label: string; value: string; secret: boolean }[]; remember: boolean }
 
@@ -154,9 +156,11 @@ export async function runAgent(session: Computer, goal: string, decide: Decide =
       : a.action === 'scroll' || a.action === 'back' || a.action === 'reload' ? { action: a.action } : null;
     if (act && opts.beforeAct?.()) { steps.push({ action: a, result: 'NOT done: a person took over the browser before this, and the page may have changed. Look at the page again.' }); continue; }
     if (act?.action === 'click' && opts.confirm) {
-      const button = placeOf(snap, act.ref).name;
-      if (button.toLowerCase().split(/[^a-z]+/).some((w) => RISKY.has(w))) {
-        const typed = steps.slice(-10).filter((x) => (x.action.action === 'type' || x.action.action === 'select') && !/pass|pin|cvv|card/i.test(x.target?.name ?? '')).map((x) => `${x.target?.name || 'a box'}: ${scrub(String(x.action.text ?? '')).slice(0, 120)}`);
+      const { name: button, role } = placeOf(snap, act.ref);
+      // A LINK only goes to another page: a menu item called "Register" or "Apply" on a public site must not stop a helper that is only reading (found live, 22 Nov: it waited for a person on every registration site). A button, or anything that is not a plain link, still asks.
+      const words = button.toLowerCase().split(/[^a-z]+/);
+      const typed = steps.slice(-10).filter((x) => (x.action.action === 'type' || x.action.action === 'select') && !/pass|pin|cvv|card/i.test(x.target?.name ?? '')).map((x) => `${x.target?.name || 'a box'}: ${scrub(String(x.action.text ?? '')).slice(0, 120)}`);
+      if (role !== 'link' && (words.some((w) => RISKY.has(w)) || (typed.length > 0 && words.some((w) => SOFT.has(w))))) {
         if (!(await opts.confirm({ button, url: snap.url, typed }))) { steps.push({ action: a, result: 'NOT done: a person said no, or did not answer. Do not do it. Finish with done and say it was not done.' }); continue; }
       }
     }

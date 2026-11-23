@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { AccountError, type Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
+import { openedPage } from './requirements.ts';
 
 // Errands (founder, 22 Nov 2026: "self research", "ask a professional for some"). Something only a person can do (register the business, open an account, file, sign) as a short list of steps.
 // A step the person does themselves must rest on a public page a helper opened in that job (its address, and the day the platform read it); a step for a professional says who to ask and why, and needs no page.
 // The platform never writes a rule, a fee or a date itself, never says anything is "compliant", and never files or pays: "done" is the person's word, kept with who said it.
 export type StepStatus = 'todo' | 'done' | 'stuck' | 'not_needed';
-export interface Step { text: string; kind: 'self' | 'professional'; who?: string; reason?: string; source_url?: string; read_on?: string; prepared?: string; status: StepStatus; by?: string; at?: string; note?: string }
+export interface Step { text: string; kind: 'self' | 'professional'; who?: string; reason?: string; source_url?: string; source_ref?: string; read_on?: string; prepared?: string; status: StepStatus; by?: string; at?: string; note?: string }
 export interface Errand { id: string; country: string; title: string; why: string; steps: Step[]; not_known: string | null; status: 'open' | 'done' | 'dropped'; created_by: string; created_at: Date | string }
 
 export const MAX_STEPS = 12;
 const s = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
 
-export interface StepInput { text?: unknown; professional?: unknown; who?: unknown; reason?: unknown; source_url?: unknown; prepared?: unknown }
+export interface StepInput { text?: unknown; professional?: unknown; who?: unknown; reason?: unknown; source_url?: unknown; source_ref?: unknown; prepared?: unknown }
 
 export async function addErrand(a: Actor, o: { country: string; title: string; why: string; steps: StepInput[]; notKnown?: string; opened: Iterable<string>; by: string }): Promise<string> {
   const country = s(o.country, 60), title = s(o.title, 120), why = s(o.why, 500);
@@ -20,17 +21,19 @@ export async function addErrand(a: Actor, o: { country: string; title: string; w
   if (o.steps.length < 1 || o.steps.length > MAX_STEPS) throw new AccountError(`An errand has 1 to ${MAX_STEPS} steps.`);
   const opened = [...o.opened], day = new Date().toISOString().slice(0, 10);
   const steps: Step[] = o.steps.map((x, i) => {
-    const text = s(x.text, 400), pro = x.professional === true, url = s(x.source_url, 500);
+    const text = s(x.text, 400), pro = x.professional === true, url = s(x.source_url, 500), ref = s(x.source_ref, 120).replace(/^\[|\]$/g, '');
+    // An official guide the helper downloaded and the platform read is a source too: cite it as source_ref (source_document:...), never one the job did not read.
+    if (ref && !opened.includes(ref)) throw new AccountError(`Step ${i + 1}: you cited ${ref} but did not read it in this job.`);
     if (!text) throw new AccountError(`Step ${i + 1} has no text.`);
     if (/\bcompl(?:iant|ies|y with)\b/i.test(text)) throw new AccountError(`Step ${i + 1}: say what to do, not whether the business meets a rule. Nothing here is called compliant.`);
-    if (url && (!/^https?:\/\//.test(url) || !opened.some((p) => p.includes(url)))) throw new AccountError(`Step ${i + 1}: the source must be the address of a public page you opened in this job.`);
+    if (url && (!/^https?:\/\//.test(url) || !openedPage(opened, url))) throw new AccountError(`Step ${i + 1}: the source must be the address of a public page you opened in this job.`);
     if (pro) {
       const who = s(x.who, 80), reason = s(x.reason, 300);
       if (!who || !reason) throw new AccountError(`Step ${i + 1} is for a professional: say which kind (an accountant, a lawyer) and why.`);
-      return { text, kind: 'professional', who, reason, ...(url && { source_url: url, read_on: day }), ...(s(x.prepared, 600) && { prepared: s(x.prepared, 600) }), status: 'todo' };
+      return { text, kind: 'professional', who, reason, ...(url && { source_url: url, read_on: day }), ...(ref && { source_ref: ref, read_on: day }), ...(s(x.prepared, 600) && { prepared: s(x.prepared, 600) }), status: 'todo' };
     }
-    if (!url) throw new AccountError(`Step ${i + 1}: a step for the person needs the public page it comes from (open it first). If you cannot find one, make it a step for a professional, or leave it out.`);
-    return { text, kind: 'self', source_url: url, read_on: day, ...(s(x.prepared, 600) && { prepared: s(x.prepared, 600) }), status: 'todo' };
+    if (!url && !ref) throw new AccountError(`Step ${i + 1}: a step for the person needs the public page it comes from (open it first), or a guide you downloaded and read (source_ref). If you cannot find one, make it a step for a professional, or leave it out.`);
+    return { text, kind: 'self', ...(url && { source_url: url }), ...(ref && { source_ref: ref }), read_on: day, ...(s(x.prepared, 600) && { prepared: s(x.prepared, 600) }), status: 'todo' };
   });
   const dup = (await a.dal.find<Errand>('errands', { country, title })).find((e) => e.status === 'open');
   if (dup) throw new AccountError('That errand is already open.');

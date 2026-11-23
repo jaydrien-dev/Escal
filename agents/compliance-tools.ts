@@ -32,7 +32,7 @@ const FLAG: ToolSpec = {
 const SAVE_ERRAND: ToolSpec = {
   name: 'save_errand',
   description: 'Put on the list something only a person can do (register the business, open a bank account, register for tax, sign something) as 1 to 12 ordered steps, with everything you can prepare beforehand. For the person\'s own step, open the official public page first (use_site or read_page) and give its address as source_url; the platform records the day it was read. Never write a fee, a date or a rule from memory: if no official page says it, say so in not_known. For a step that needs an accountant, a lawyer or another professional, set professional true and say which kind (who) and why (reason). Nothing is filed, paid or signed by you.',
-  parameters: { type: 'object', properties: { country: { type: 'string' }, title: { type: 'string' }, why: { type: 'string' }, not_known: { type: 'string' }, steps: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, source_url: { type: 'string' }, prepared: { type: 'string', description: 'what you prepared for this step: documents to gather, answers to type' }, professional: { type: 'boolean' }, who: { type: 'string' }, reason: { type: 'string' } }, required: ['text'] } } }, required: ['country', 'title', 'why', 'steps'] },
+  parameters: { type: 'object', properties: { country: { type: 'string' }, title: { type: 'string' }, why: { type: 'string' }, not_known: { type: 'string' }, steps: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, source_url: { type: 'string' }, source_ref: { type: 'string', description: 'instead of a page address: the [source_document:...] ref of an official guide you downloaded and read in this job' }, prepared: { type: 'string', description: 'what you prepared for this step: documents to gather, answers to type' }, professional: { type: 'boolean' }, who: { type: 'string' }, reason: { type: 'string' } }, required: ['text'] } } }, required: ['country', 'title', 'why', 'steps'] },
 };
 const LIST_ERRANDS: ToolSpec = { name: 'list_errands', description: 'The open errands, each step with its page, the day it was read and whether the person marked it done. Read it before you add one.', parameters: { type: 'object', properties: {} } };
 const MARK_STEP: ToolSpec = {
@@ -71,7 +71,7 @@ async function run(name: string, a: Actor, thread: string | null | undefined, se
     if (name === 'list_errands') {
       const rows = await listErrands(a);
       for (const e of rows) seen.add(`errand:${e.id}`);
-      return rows.map((e) => `[errand:${e.id}] ${e.country}, ${e.title}: ${e.why}\n${e.steps.map((x, i) => `  ${i + 1}. [${x.status}] ${x.text}${x.kind === 'professional' ? ` (ask ${x.who}: ${x.reason})` : ` [page ${x.source_url}, read ${x.read_on}]`}`).join('\n')}${e.not_known ? `\n  Not known: ${e.not_known}` : ''}`).join('\n') || 'No open errands yet. Say so; do not fill the gap from memory.';
+      return rows.map((e) => `[errand:${e.id}] ${e.country}, ${e.title}: ${e.why}\n${e.steps.map((x, i) => `  ${i + 1}. [${x.status}] ${x.text}${x.kind === 'professional' ? ` (ask ${x.who}: ${x.reason})` : ` [${x.source_url ? `page ${x.source_url}` : `document ${x.source_ref}`}, read ${x.read_on}]`}`).join('\n')}${e.not_known ? `\n  Not known: ${e.not_known}` : ''}`).join('\n') || 'No open errands yet. Say so; do not fill the gap from memory.';
     }
     if (name === 'mark_errand_step') {
       const s = await sourcesFor(a, thread, seen, { quotes: args.quotes });

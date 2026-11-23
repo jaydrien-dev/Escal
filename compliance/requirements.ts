@@ -10,12 +10,16 @@ export const complianceOn = (a: Actor) => isEnabled(a.dal, 'compliance');
 export interface Requirement { id: string; country: string; topic: string; what: string; source_url: string; read_on: Date | string; not_known: string | null; status: 'unconfirmed' | 'confirmed' | 'dismissed'; decided_by: string | null; note: string | null; created_by: string }
 export interface Flag { id: string; requirement_id: string; item: string; why: string; created_by: string }
 
+/** Did the helper really open this page in this job? Compared without a trailing slash or a #fragment. */
+const clean = (u: string) => u.trim().replace(/#.*$/, '').replace(/\/+$/, '');
+export const openedPage = (opened: Iterable<string>, url: string) => [...opened].some((p) => /^https?:\/\//.test(p) && clean(p) === clean(url));
+
 const day = (v: Date | string) => (typeof v === 'string' ? v : v.toISOString()).slice(0, 10);
 
 export async function addRequirement(a: Actor, o: { country: string; topic: string; what: string; sourceUrl: string; opened: Iterable<string>; notKnown?: string; by: string }): Promise<string> {
   if (!o.country.trim() || !o.topic.trim() || !o.what.trim()) throw new AccountError('A requirement needs a country, a topic and what the page says.');
   if (/\bcompl(?:iant|ies|y with)\b/i.test(o.what)) throw new AccountError('Say what the page asks, not whether the business meets it. Nothing here is called compliant.');
-  if (!/^https?:\/\//.test(o.sourceUrl) || ![...o.opened].some((s) => s.includes(o.sourceUrl))) throw new AccountError('The source must be the address of a public page you opened in this job.');
+  if (!/^https?:\/\//.test(o.sourceUrl) || !openedPage(o.opened, o.sourceUrl)) throw new AccountError('The source must be the address of a public page you opened in this job.');
   const dup = (await a.dal.find<Requirement>('requirements', { country: o.country.trim(), topic: o.topic.trim(), source_url: o.sourceUrl })).find((r) => r.status !== 'dismissed');
   if (dup) throw new AccountError('That requirement from that page is already on the list.');
   const id = randomUUID(), read_on = new Date().toISOString().slice(0, 10);

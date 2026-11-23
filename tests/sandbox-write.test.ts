@@ -3,10 +3,10 @@ import { runAgent, type Computer } from '../evals/portal/agent.ts';
 
 // The sandbox can act like a person (fill in, submit, order). The gate is in code: a button that sends, pays, orders, deletes or closes something waits for a person's yes,
 // and a no (or no answer) means it is never pressed. Ordinary buttons need no question.
-function stub(button: string) {
+function stub(button: string, role = 'button') {
   const done: string[] = [];
   const pc: Computer = {
-    async snapshot() { return { url: 'https://supplier.example.test/cart', title: 'Cart', text: 'Cart', elements: [{ ref: 1, role: 'textbox', name: 'Quantity' }, { ref: 2, role: 'button', name: button }] } as never; },
+    async snapshot() { return { url: 'https://supplier.example.test/cart', title: 'Cart', text: 'Cart', elements: [{ ref: 1, role: 'textbox', name: 'Quantity' }, { ref: 2, role, name: button }] } as never; },
     async act(a) { done.push(JSON.stringify(a)); return 'done'; },
   };
   return { pc, done };
@@ -33,4 +33,18 @@ test('an ordinary button needs no question', async () => {
   await runAgent(pc, 'look', script({ action: 'click', ref: 2 }) as never, 6, { confirm: async () => { asked++; return true; } });
   expect(asked).toBe(0);
   expect(done).toHaveLength(1);
+});
+
+test('Register and Apply are also ordinary menu entries: a link never asks, a button asks only after something was typed or chosen', async () => {
+  const link = stub('Register your business', 'link'); let asked = 0;
+  await runAgent(link.pc, 'read the steps', script({ action: 'click', ref: 2 }) as never, 6, { confirm: async () => { asked++; return true; } });
+  expect(asked).toBe(0);
+  expect(link.done).toHaveLength(1);
+  const menu = stub('Register a Business', 'button');
+  await runAgent(menu.pc, 'read the steps', script({ action: 'click', ref: 2 }) as never, 6, { confirm: async () => { asked++; return true; } });
+  expect(asked).toBe(0); // nothing typed: a menu, not a form
+  const form = stub('Register a Business', 'button');
+  await runAgent(form.pc, 'register', script({ action: 'type', ref: 1, text: 'Acme' }, { action: 'click', ref: 2 }) as never, 6, { confirm: async () => { asked++; return false; } });
+  expect(asked).toBe(1); // a form was filled in, so it asks, and a no means it is never pressed
+  expect(form.done.filter((d) => d.includes('"click"'))).toHaveLength(0);
 });
