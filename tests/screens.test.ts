@@ -209,11 +209,9 @@ test('the pages and routes: a stage with layouts in the chat, JSON for pictures,
     await employee('/login', { email: 'e@x.test', password: PW });
     // The chat: layouts (off by default), the stage, the script by its hash; the picture allowed as data
     const chat = await admin(`/chat/t/${thread}`);
-    expect(chat.text).toContain('data-layout="side"'); expect(chat.text).toContain('class="screen-panel screen-stage"'); // always there, beside the chat
-    for (const k of ['side', 'top', 'theater']) expect(chat.text).toContain(`data-layout="${k}"`);
-    expect(chat.text).not.toContain('data-layout="off"');
-    expect((chat.text.match(/class="helpcard"/g) ?? []).length).toBe(6); expect(chat.text).toContain('class="screen-tab on">Home</button>'); // Home first, six helpers, what each does
-    expect(chat.text).toContain('Ask first'); expect(chat.text).toContain('AI calls'); // the plain facts (the AI calls line is for admins)
+    expect(chat.text).toContain('class="screen-panel screen-stage"'); // always there, on the Clients screen
+    expect(chat.text).not.toContain('data-layout="'); // no layout buttons: there is no chat window to share the screen with
+    expect((chat.text.match(/class="cl-agent"/g) ?? []).length).toBe(6); expect(chat.text).toContain('class="screen-tab on">Home</button>'); // Home first, the six helpers as cards
     const csp = chat.res.headers.get('content-security-policy') ?? '';
     expect(csp).toContain(SCREEN_CSP_HASH); expect(csp).toContain("img-src 'self' data:"); expect(csp).not.toContain("'unsafe-inline'; script"); expect(csp).not.toContain('unsafe-eval');
     // JSON: the list for a chat, a picture with what happened, nothing for what you may not see

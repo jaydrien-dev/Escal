@@ -29,7 +29,7 @@ test.skipIf(!findBrowser())('phone tab bar keeps every tab on one row without br
     await page.screenshot({ path: join(SHOTS, 's29-phone-inbox.png') });
     // every tab label is on one line (no word broken letter by letter) and the bar does not scroll sideways
     const tabs = await page.$$eval('nav.tabs a', (as) => as.map((a) => { const r = a.getBoundingClientRect(); return { text: a.textContent, h: r.height, w: r.width }; }));
-    expect(tabs.length).toBeGreaterThanOrEqual(4);
+    expect(tabs.length).toBeGreaterThanOrEqual(6);
     const lineHeights = tabs.map((x) => x.h);
     expect(Math.max(...lineHeights) - Math.min(...lineHeights)).toBeLessThan(4); // all tabs the same height: none wrapped into extra lines
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

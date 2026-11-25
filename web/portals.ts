@@ -1,5 +1,6 @@
 import { requireAdmin, type Actor } from '../accounts/accounts.ts';
 import { computerOn } from '../portals/computer.ts';
+import { siteAllow, SITE_ALLOWABLE } from '../portals/allow.ts';
 import { listPortals, listRecipes, portalsOn, type Portal, type Recipe } from '../portals/portals.ts';
 import { t } from './i18n.ts';
 import { esc, page, type Ctx } from './pages.ts';
@@ -9,7 +10,7 @@ import { esc, page, type Ctx } from './pages.ts';
 export interface PortalsView {
   on: boolean;
   computerOn: boolean;
-  portals: (Portal & { recipes: Recipe[] })[];
+  portals: (Portal & { recipes: Recipe[]; allow: string[] })[];
   runs: { id: string; portal: string; goal: string; status: string; how: string; files: number; when: string }[];
 }
 
@@ -20,7 +21,7 @@ export async function portalsView(a: Actor): Promise<PortalsView> {
   return {
     on: await portalsOn(a),
     computerOn: await computerOn(a),
-    portals: portals.map((p) => ({ ...p, recipes: recipes.filter((r) => r.portal_id === p.id) })),
+    portals: await Promise.all(portals.map(async (p) => ({ ...p, recipes: recipes.filter((r) => r.portal_id === p.id), allow: await siteAllow(a.dal, p.id) }))),
     runs: runs.sort((x, y) => +new Date(y.created_at) - +new Date(x.created_at)).slice(0, 10).map((r) => ({ id: r.id, portal: names.get(r.portal_id) ?? '?', goal: r.goal, status: r.status, how: r.how, files: (r.document_ids ?? []).length, when: String(r.created_at).slice(0, 16).replace('T', ' ') })),
   };
 }
@@ -37,6 +38,7 @@ export function portalsPage(c: Ctx, v: PortalsView, flash?: { ok?: string; error
   const portals = v.portals.map((p) => `<li><strong>${esc(p.name)}</strong> <span class="muted">${esc(new URL(p.url).origin)} · ${esc(p.username)} · ${esc(p.status)}</span>`
     + (p.status === 'approved' ? `<form method="post" action="/settings/portals/${esc(p.id)}/paused" class="inline"><button>${L('portals.pause')}</button></form>` : p.status === 'paused' ? `<form method="post" action="/settings/portals/${esc(p.id)}/approved" class="inline"><button>${L('portals.resume')}</button></form>` : '')
     + (p.status !== 'retired' ? `<form method="post" action="/settings/portals/${esc(p.id)}/retired" class="inline"><button>${L('portals.retire')}</button></form>` : '')
+    + (p.status === 'approved' ? `<details class="fold"><summary>${L('portals.allow.title')}</summary><form method="post" action="/settings/portals/${esc(p.id)}/allow"><p class="muted">${L('portals.allow.hint')}</p>${SITE_ALLOWABLE.map((w) => `<p><label><input type="checkbox" name="word" value="${w}"${p.allow.includes(w) ? ' checked' : ''}> ${esc(w)}</label></p>`).join('')}<button>${L('portals.allow.save')}</button></form></details>` : '')
     + (p.recipes.length ? `<ul class="list">${p.recipes.map(recipe).join('')}</ul>` : '') + '</li>').join('');
   const add = `<h2>${L('portals.add')}</h2><form method="post" action="/settings/portals/add" autocomplete="off">`
     + `<p><label>${L('portals.name')} <input name="name" required maxlength="80"></label></p><p><label>${L('portals.url')} <input name="url" type="url" required placeholder="https://"></label></p>`

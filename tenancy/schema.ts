@@ -1287,6 +1287,37 @@ CREATE TABLE briefing_items (
 );
 GRANT SELECT, INSERT ON briefing_items TO escal_app;
 GRANT UPDATE (question, answer, status, closed) ON briefing_items TO escal_app;
+-- Desktop connector (Session 31, founder 24 Nov 2026): the owner's own computer dials OUT to the server. A key is shown once and kept only as a hash; a job is a typed request
+-- (which agent, which folder NAME the owner gave on the computer, a brief, a time limit), never a command line. Nothing is deleted. change holds the reviewable diff; counts hold numbers only.
+CREATE TABLE IF NOT EXISTS connector_keys (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  key_hash text NOT NULL,
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  revoked_at timestamptz,
+  last_seen_at timestamptz
+);
+GRANT SELECT, INSERT ON connector_keys TO escal_app;
+GRANT UPDATE (revoked_at, last_seen_at) ON connector_keys TO escal_app;
+CREATE TABLE IF NOT EXISTS local_jobs (
+  id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES tenants(id),
+  kind text NOT NULL CHECK (kind IN ('list_folder', 'agent')),
+  agent text,
+  folder text NOT NULL,
+  brief text NOT NULL DEFAULT '',
+  minutes integer NOT NULL DEFAULT 10,
+  status text NOT NULL DEFAULT 'sent' CHECK (status IN ('sent', 'done', 'declined', 'refused', 'failed')),
+  summary text,
+  change text,
+  counts jsonb,
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+GRANT SELECT, INSERT ON local_jobs TO escal_app;
+GRANT UPDATE (status, summary, change, counts, finished_at) ON local_jobs TO escal_app;
 -- Snoozed Inbox cards (founder, 13 Nov 2026): a card the person cannot deal with now is hidden until a time and then simply reappears. Nothing is decided or deleted.
 CREATE TABLE snoozes (
   id uuid PRIMARY KEY,

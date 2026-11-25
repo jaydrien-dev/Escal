@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import { serveLive } from './liveview.ts';
+import { useModel } from '../agents/llm.ts';
+import { modelIdFor } from '../config/models.ts';
+import { acceptConnector } from '../connector/hub.ts';
 import { acceptInvite, AccountError, authenticate, login, logout, type Actor } from '../accounts/accounts.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { rankApprovals } from '../approvals/stale.ts';
@@ -38,7 +41,7 @@ import { actsFor, CHAT_LINK } from './alertactions.ts';
 import { isLang, t, type Lang } from './i18n.ts';
 import { agentKey, summaryLine } from './inbox.ts';
 import { alertAt } from '../agents/loops.ts';
-import { markNotices, readKeys, safeBack, type Note } from './notifications.ts';
+import { hiddenKeys, markNotices, readKeys, safeBack, type Note } from './notifications.ts';
 import { businessesPage, organisationPage, signupPage } from './org.ts';
 import { mergedInbox, portfolio, startBusiness, switchBusiness } from '../accounts/portfolio.ts';
 import { adminWarning, cancelJoin, createOrganisation, decideJoin, joinStatus, leaveOrganisation, orgMembers, orgState, pendingJoins, refreshJoinCode, requestToJoin, signUpPersonal } from '../accounts/accounts.ts';
@@ -46,6 +49,9 @@ import { COMPOSER_CSP_HASH, COMPOSER_SCRIPT } from './composer.ts';
 import { PRINT_CSP_HASH, PRINT_SCRIPT } from './quote.ts';
 import { SCREEN_CSP_HASH, SCREEN_SCRIPT } from './screenview.ts';
 import { HOME_CSP_HASH, HOME_SCRIPT, ROOM_CSP_HASH, ROOM_SCRIPT } from './room.ts';
+import { TEAM_CSP_HASH, TEAM_SCRIPT } from './clients.ts';
+import { BIZ_CSP_HASH, BIZ_SCRIPT } from './canvas.ts';
+import { clientsOpen } from '../plan/plan.ts';
 import { roomsAsking } from '../chat/briefroom.ts';
 import { connect as liveConnect, PUSH_CSP_HASH, PUSH_SCRIPT, startLive, stopLive } from './live.ts';
 import { registerDeadJobAlert } from '../ops/deadjob.ts';
@@ -104,7 +110,7 @@ async function report(a: Actor | undefined, e: unknown): Promise<string> {
 
 // A page that carries one of the two known scripts may run exactly that script (by hash) and talk to this server; nothing else may.
 const pageHeaders = (html: string, base: Record<string, string | string[]>) => {
-  const hashes = [[COMPOSER_SCRIPT, COMPOSER_CSP_HASH], [PUSH_SCRIPT, PUSH_CSP_HASH], [SCREEN_SCRIPT, SCREEN_CSP_HASH], [ROOM_SCRIPT, ROOM_CSP_HASH], [HOME_SCRIPT, HOME_CSP_HASH], [PRINT_SCRIPT, PRINT_CSP_HASH]].filter(([s]) => html.includes(s)).map(([, h]) => h);
+  const hashes = [[COMPOSER_SCRIPT, COMPOSER_CSP_HASH], [PUSH_SCRIPT, PUSH_CSP_HASH], [SCREEN_SCRIPT, SCREEN_CSP_HASH], [ROOM_SCRIPT, ROOM_CSP_HASH], [HOME_SCRIPT, HOME_CSP_HASH], [TEAM_SCRIPT, TEAM_CSP_HASH], [BIZ_SCRIPT, BIZ_CSP_HASH], [PRINT_SCRIPT, PRINT_CSP_HASH]].filter(([s]) => html.includes(s)).map(([, h]) => h);
   // The live views show the helper's browser as pictures this page fetched itself; the Artifacts page shows pictures and one document from this server (a document in a frame that cannot run anything).
   const screens = html.includes(SCREEN_SCRIPT), pictures = html.includes('class="art-thumb"') || html.includes('class="art-big"'), frame = html.includes('class="art-frame"');
   const img = [(screens || pictures) && "'self'", screens && 'data:'].filter(Boolean).join(' ');
@@ -148,14 +154,14 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
   async function notes(a: Actor, lang: Lang): Promise<Note[]> {
     const [cards, x] = await Promise.all([inbox(a), extras(a)]);
     const from = (k: string) => { const n = t(lang, `helper.name.${k === 'strategy' ? 'admin' : k}`); return n.startsWith('helper.name.') ? t(lang, 'agent.unknown') : n; };
-    const read = await readKeys(a);
+    const read = await readKeys(a), gone = await hiddenKeys(a);
     // When each line last asked for attention. ponytail: four small reads per page; keep a stamp on the line itself if lists get long.
     const at = new Map<string, number>();
     for (const t of ['approvals', 'inbox_items', 'join_requests'] as const) for (const r of await a.dal.find<{ id: string; created_at?: Date | string }>(t)) if (r.created_at) at.set(r.id, +new Date(r.created_at));
     const asked = new Map<string, number>();
     for (const r of await a.dal.find<{ thread_id: string | null; created_at: Date | string; status: string }>('form_requests', { status: 'open' })) if (r.thread_id) asked.set(r.thread_id, Math.max(asked.get(r.thread_id) ?? 0, +new Date(r.created_at)));
     const mk = (n: Omit<Note, 'read' | 'at'>, when?: number): Note => { const t = when ?? at.get(n.id) ?? 0; return { ...n, at: t, read: (read.get(n.key) ?? -1) >= t }; };
-    return [
+    return ([
       ...x.alerts.map((v) => mk({ key: `alert:${v.id}`, kind: 'alert', id: v.id, text: v.summary, from: from(v.agent), href: v.link ?? '/inbox', urgent: v.urgent, alertKey: v.key, link: v.link }, v.at)),
       ...cards.map((v) => mk({ key: `approval:${v.ap.id}`, kind: 'approval', id: v.ap.id, text: summaryLine(v.ap.proposal.change), from: from(agentKey(v.ap.created_by) ?? 'admin'), href: `/inbox#c-${v.ap.id}`, urgent: v.ap.status === 'escalated', suggestReject: v.ap.proposal.suggested_action === 'reject', briefing: v.ap.step === 'briefing' })),
       ...(await roomsAsking(a)).map((v) => mk({ key: `room:${v.id}`, kind: 'chat', id: v.id, text: t(lang, 'room.notify'), from: from('admin'), href: `/chat/t/${v.id}`, urgent: true, briefing: true }, v.at)),
@@ -164,7 +170,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
       ...x.memory.map((v) => mk({ key: `memory:${v.id}`, kind: 'memory', id: v.id, text: v.change, from: t(lang, 'notif.memory'), href: '/inbox', quickMemory: v.kind === 'memory_approval' && !v.needsTier })),
       ...(await pendingJoins(a)).map((v) => mk({ key: `join:${v.id}`, kind: 'join', id: v.id, text: t(lang, 'notif.joinText', { name: v.name }), from: t(lang, 'notif.join'), href: '/organisation' })),
       ...(x.offer ? [mk({ key: 'offer', kind: 'offer', id: 'offer', text: t(lang, 'inbox.mem.offer'), from: t(lang, 'notif.account'), href: '/inbox' })] : []),
-    ];
+    ]).filter((n) => (gone.get(n.key) ?? -1) < (n.at ?? 0) || !gone.has(n.key)); // a line this person deleted stays gone until it asks for attention again
   }
 
   async function trail(a: Actor, id: string) {
@@ -281,7 +287,8 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
       const door = jar[COOKIE] ? '/login' : '/signup';
       return redirect(res, !post && url.pathname === '/organisation' ? `${door}?next=${encodeURIComponent(url.pathname + url.search)}` : door);
     }
-    c.paused = await allPaused(a.dal); c.admin = a.role === 'admin'; // one banner on every page while everything automatic is paused
+    useModel(await modelIdFor(a.dal)); // this business's chosen assistant for the rest of this request (and the work it starts); the host's model when none
+    c.paused = await allPaused(a.dal); c.admin = a.role === 'admin'; c.locked = !(await clientsOpen(a)); // Clients stays shut until the business page is filled in (founder, 24 Nov 2026); // one banner on every page while everything automatic is paused
     if (url.pathname === '/logout' && post) {
       await logout(a);
       return redirect(res, '/login', { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Max-Age=0` });
@@ -315,7 +322,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         return show(400, { error: /mfa required/.test(e.message) ? t(lang, 'org.needMfa') : e.message, open: url.pathname === '/organisation/create' ? 'create' : url.pathname === '/organisation/join' ? 'join' : url.pathname === '/organisation/leave' ? 'leave' : undefined });
       }
     }
-    if (post && url.pathname === '/notifications/read') { const f = await form(req); await markNotices(a, f.getAll('key'), f.get('state') === 'unread' ? 'unread' : 'read'); return redirectTo(res, safeBack(f.get('go')) ?? back ?? '/chat'); }
+    if (post && url.pathname === '/notifications/read') { const f = await form(req); await markNotices(a, f.getAll('key'), f.get('state') === 'unread' ? 'unread' : f.get('state') === 'hidden' ? 'hidden' : 'read'); return redirectTo(res, safeBack(f.get('go')) ?? back ?? '/chat'); }
     // The live channel: topic names only, no data. The page then asks for itself as this person, so every permission check still applies.
     if (!post && url.pathname === '/events') { startLive(); return liveConnect(res, a.dal.tenantId, a.profileId, (f) => req.on('close', f)); }
 
@@ -346,7 +353,7 @@ export function createApp(db: Queryable, storage: Storage, deps: ChatDeps = real
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${x.filename}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
         return void res.end(x.json);
       }
-      if (['chat', 'business', 'memory', 'operations', 'settings', 'search', 'mybusiness'].includes(tab) || /^(chat|business|mybusiness|memory|operations|settings|jobs|screens|search|artifacts|organisation\/settings)(\/|$)/.test(url.pathname.slice(1))) {
+      if (['chat', 'business', 'memory', 'operations', 'settings', 'search', 'mybusiness', 'marketing', 'money', 'admin'].includes(tab) || /^(chat|business|mybusiness|marketing|money|admin|memory|operations|settings|jobs|screens|search|artifacts|organisation\/settings)(\/|$)/.test(url.pathname.slice(1))) {
         const r = await tabRoute({ a, c, url, post, req, form: () => form(req), deps, storage });
         if (r && 'stream' in r) { res.writeHead(200, { 'content-type': r.stream.type, 'cache-control': 'private, no-store, no-transform', 'x-content-type-options': 'nosniff', 'x-accel-buffering': 'no' }); res.on('close', r.stream.abort); Readable.fromWeb(r.stream.body as never).on('error', () => res.end()).pipe(res); return; } // a live screen, passed on as it comes
         if (r && 'file' in r) { res.writeHead(200, { 'content-type': r.file.type, 'content-disposition': `${r.file.inline ? 'inline' : 'attachment'}; filename="${r.file.name.replace(/[^\w.\- ]+/g, '_')}"`, 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox", 'cache-control': 'private, no-store' }); return void res.end(r.file.bytes); }
@@ -492,7 +499,9 @@ export const listen = (db: Queryable, storage: Storage, port = 0, deps?: ChatDep
     s.on('close', () => wss.close());
     s.on('upgrade', (req, socket, head) => {
       const deny = (line: string) => { socket.write(`HTTP/1.1 ${line}\r\nConnection: close\r\n\r\n`); socket.destroy(); };
-      const m = new RegExp(`^/screens/(${UUID})/live$`).exec(new URL(req.url ?? '/', 'http://x').pathname);
+      const path = new URL(req.url ?? '/', 'http://x').pathname;
+      if (path === '/connector') return acceptConnector(db, req, socket, head); // the owner's computer, signed in by its key (connector/hub.ts)
+      const m = new RegExp(`^/screens/(${UUID})/live$`).exec(path);
       if (!m) return deny('404 Not Found');
       const origin = req.headers.origin; if (origin) { let host = ''; try { host = new URL(origin).host; } catch { /* not an address */ } if (host !== req.headers.host) return deny('403 Forbidden'); } // a page on another site cannot open it
       void authenticate(db, cookies(req)[COOKIE] ?? '').then((a) => wss.handleUpgrade(req, socket, head, (ws) => void serveLive(a, m[1], ws)), () => deny('401 Unauthorized'));

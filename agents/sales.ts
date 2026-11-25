@@ -150,7 +150,7 @@ export async function releaseQuote(a: Actor, quoteId: string) {
 
 // A message to the client (an order confirmation or a payment reminder), written from an approved quote with a fixed template: no model
 // writes it, so it can only say what the quote says. It is a draft with a card; nothing is sent from here.
-export async function draftClientMessage(a: Actor, m: { clientId: string; kind: 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting' | 'payment_request' | 'checkin' | 'renewal'; quoteId: string; text: string; note?: string }) {
+export async function draftClientMessage(a: Actor, m: { clientId: string; kind: 'confirmation' | 'reminder' | 'update' | 'followup' | 'reply' | 'meeting' | 'payment_request' | 'checkin' | 'renewal'; quoteId: string; text: string; note?: string; unchecked?: number }) {
   await gate(a, 'sales');
   const [client] = await a.dal.find<{ name: string; type: string }>('counterparties', { id: m.clientId });
   if (client?.type !== 'client') throw new AccountError('no such client');
@@ -161,7 +161,7 @@ export async function draftClientMessage(a: Actor, m: { clientId: string; kind: 
   if (m.text.includes('{code}')) { code = await fileOutput(a, { kind: m.kind, ref: `message:${id}`, title: `${KINDS[m.kind].one} for ${client.name}`, folder: folderFor(m.kind, { client: client.name }) }).catch(() => undefined); m = { ...m, text: m.text.split('\n').filter((l) => code || !l.includes('{code}')).join('\n').replaceAll('{code}', code ?? '') }; }
   const out = await emit(a, 'sales', {
     id, kind: 'message_draft', outputType: 'message', v: NONE,
-    content: { client_id: m.clientId, kind: m.kind, quote_id: m.quoteId, text: m.text },
+    content: { client_id: m.clientId, kind: m.kind, quote_id: m.quoteId, text: m.text, ...(m.unchecked !== undefined && { unchecked: m.unchecked }) }, // unchecked: how many claims the platform could not trace (a reply goes by itself only at 0)
     card: {
       step: 'message_review',
       change: `Approve this ${what} for ${client.name}?${m.note ? ` ${m.note}` : ''}`, before: null, after: { text: m.text },

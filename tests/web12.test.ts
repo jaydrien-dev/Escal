@@ -11,7 +11,6 @@ import type { ChatDeps } from '../chat/chat.ts';
 import type { Jev, JevQuestion } from '../decisions/jev.ts';
 import { addItem, approveItem, listItems } from '../memory/memory.ts';
 import { strings } from '../web/i18n.ts';
-import { HOME_CSP_HASH } from '../web/room.ts';
 import { listen } from '../web/server.ts';
 import { fixture, storage } from './fixtures.ts';
 import { guessImapHost } from '../integrations/mailbox.ts';
@@ -69,14 +68,14 @@ test('an unsure Jev hands the message to the Admin, the first contact (CLAUDE.md
   try {
     const path = await s.chat('maybe change how we handle things');
     let page = (await s.go(path)).text;
-    expect(page).not.toContain('I am not sure who should take this yet'); expect(page).toContain('From the Admin agent');
+    expect(page).not.toContain('I am not sure who should take this yet'); expect(page).toContain('<strong>Admin</strong>'); // the helper's line in the log on the Clients screen
     expect(page).not.toContain('name="agent"'); // no agent buttons or pickers anywhere
     expect((await s.go('/chat')).text).not.toContain('name="agent"');
 
     await s.go(`${path}/send`, { body: { text: 'How are my margins looking?' } }); // answers the question; routed afresh
     page = (await s.go(path)).text;
-    expect(page).toContain('From the Admin agent');
-    expect(page.match(/<p class="msg-text">maybe change how we handle things/g)).toHaveLength(1); // the first message is saved once
+    expect(page).toContain('<strong>Admin</strong>');
+    expect(page.match(/class="msg you"[^>]*>(?:(?!<\/li>).)*maybe change how we handle things/g)).toHaveLength(1); // the first message is saved once (one line in the log)
   } finally { s.server.close(); }
 
   const down = await boot({ jev: jevDown });
@@ -329,21 +328,17 @@ test('every message starts or continues a session; each session keeps its own me
     expect(orders).not.toBe(launch);
     const ordersPage = (await s.go(orders)).text, launchPage = (await s.go(launch)).text;
     expect(ordersPage).toContain('Where is order 12 up to?');
-    expect(ordersPage).toContain('From the Sales and service agent');
+    expect(ordersPage).toContain('<strong>Sales and service</strong>');
     expect(ordersPage).not.toContain('<p class="msg-text">Draft a launch note'); // (its title is in the side list, but not its messages)
-    expect(launchPage).toContain('From the Marketing agent');
+    expect(launchPage).toContain('<strong>Marketing</strong>');
     expect(launchPage).not.toContain('<p class="msg-text">Where is order 12');
     expect(writer.calls.some((c) => c.includes('Draft a launch note'))).toBe(true);
 
     await s.go(`${orders}/send`, { body: { text: 'How are my margins looking?' } }); // another agent joins the same session
     const home = (await s.go('/chat')).text;
-    expect(home).toMatch(/Your team(&#39;|')s workspace/);
-    expect(home).toContain('action="/chat/briefing"');
-    expect(home).toContain('Last active');
+    expect(home).toContain('Your team'); // the Clients screen
+    expect(home).toContain('class="cl-agents"');
     expect(home.match(/href="\/chat\/t\/[^"/]+"/g)).toHaveLength(2);
-    const row = home.split('<li>').find((x) => x.includes('Where is order 12'))!;
-    expect(row.match(/class="adot a-\w+"/g)).toEqual(['class="adot a-sales"', 'class="adot a-admin"']); // the agents that took part, by name too
-    expect(row).toContain('aria-label="the Sales and service agent"');
     expect(home).not.toContain('View all chats'); // only two sessions
     expect(home).not.toMatch(/name="agent"|<select/); // nobody picks an agent
 
@@ -362,10 +357,8 @@ test('the landing page shows six recent sessions, newest first, with View all; t
     const paths: string[] = [];
     for (let i = 1; i <= 8; i++) paths.push(await s.chat(`Where is order ${i} up to?`));
     const home = (await s.go('/chat')).text;
-    expect(home.match(/href="\/chat\/t\/[^"/]+"/g)).toHaveLength(6);
-    expect(home).toContain('href="/chat/all"');
+    expect(home.match(/href="\/chat\/t\/[^"/]+"/g)!.length).toBeGreaterThanOrEqual(8); // the Clients list holds every chat (the team's own among them)
     expect(home.indexOf('order 8')).toBeLessThan(home.indexOf('order 3')); // newest first
-    expect(home).not.toContain('order 2 up to'); // older ones only on the full page
     const all = (await s.go('/chat/all')).text;
     expect(all.match(/href="\/chat\/t\/[^"/]+"/g)).toHaveLength(8);
     expect(all).toContain('class="list scroll"');
@@ -443,7 +436,7 @@ test('Memory and privacy is its own tab, and the old Business address forwards t
     expect((await s.go('/business/memory')).res.headers.get('location')).toBe('/memory');
     const memory = (await s.go('/memory')).text;
     expect(memory).toContain('aria-current="page">Organisation'); // Memory lives under Organisation
-    for (const other of ['Workspace', 'Organisation']) expect(memory).toContain(`>${other}</a>`);
+    for (const other of ['Clients', 'Organisation']) expect(memory).toContain(`>${other}</a>`);
     expect((await s.go('/organisation/settings')).text).toContain('href="/memory"');
   } finally { s.server.close(); }
 });
@@ -501,33 +494,28 @@ test('Memory and privacy: an admin sets the rules and uploads files for approval
   } finally { s.server.close(); }
 });
 
-test('a session looks like a chat: chats on the left, bubbles in the middle with the agent as a small icon, a box at the bottom with attach, voice and send', async () => {
+test('Clients: the chats on the left, six helper cards across the screen with the log below, and a bar for a message that opens when a card is clicked', async () => {
   const s = await boot();
   try {
     const path = await s.chat('Make a workflow that checks supplier prices');
     await s.chat('How are my margins looking?'); // a second session for the list
     let page = (await s.go(path)).text;
-    expect(page).toContain('class="chat-shell"');
-    expect(page).toContain('class="chat-side"');
-    expect(page).toContain('New chat');
+    expect(page).toContain('class="cl-shell"'); // Clients: the list, the six helpers across the screen and the log (24 Nov 2026); there is no chat window
+    expect(page).toContain('class="cl-side"');
     expect(page.match(/class="side-list"/g)).toHaveLength(1);
-    expect(page.match(/<a href="\/chat\/t\/[0-9a-f-]{36}"/g)).toHaveLength(2); // both chats are listed; the open one is marked below
+    expect(page.match(/<a href="\/chat\/t\/[0-9a-f-]{36}"/g)!.length).toBeGreaterThanOrEqual(2); // the chats are listed; the open one is marked below
     expect(page).toMatch(/<a href="\/chat\/t\/[0-9a-f-]{36}" aria-current="page"><span class="side-title">Make a workflow/);
-    expect(page).toContain('<li class="b user">'); // my message in a bubble, with who took it
-    expect(page).toContain('Handled by the Admin agent');
-    expect(page).toMatch(/<li class="b agent"><span class="avatar a-admin" role="img" aria-label="the Admin agent"[^>]*><svg/); // the agent as an icon, named
-    expect(page).toContain('action="' + path + '/send" enctype="multipart/form-data"'); // text, a file, or both
-    expect(page).toContain('name="file"');
-    expect(page).toContain('name="text"');
-    expect(page).toMatch(/<button type="button" class="iconbtn mic" disabled aria-disabled="true" title="Voice input is not available yet"/); // no key set: honestly off
-    expect(page.match(/<script/g)).toHaveLength(3); // the message box's own script, the live-update script and the screen script, nothing else
-    const { COMPOSER_SCRIPT, COMPOSER_CSP_HASH } = await import('../web/composer.ts');
-    expect(page).toContain(COMPOSER_SCRIPT);
+    expect(page.match(/class="cl-agent"/g)).toHaveLength(6); // the six helpers, each a card to click
+    expect(page).toContain('<strong>You</strong>'); // my message in the log
+    expect(page).toContain('action="' + path + '/talk"'); // the bar that opens when a helper is clicked
+    expect(page).not.toContain('class="cmd"'); // no suggestion buttons on the cards
+    expect(page).toMatch(/class="iconbtn cl-mic"[^>]*disabled aria-disabled="true"/); // no key set: honestly off
+    const { TEAM_SCRIPT, TEAM_CSP_HASH } = await import('../web/clients.ts');
+    expect(page).toContain(TEAM_SCRIPT);
     const { PUSH_CSP_HASH } = await import('../web/live.ts');
     const { SCREEN_CSP_HASH } = await import('../web/screenview.ts');
-    expect((await s.go(path)).res.headers.get('content-security-policy')).toContain(`script-src ${COMPOSER_CSP_HASH} ${PUSH_CSP_HASH} ${SCREEN_CSP_HASH}; connect-src 'self'`);
-    expect((await s.go('/chat')).res.headers.get('content-security-policy')).toContain(`script-src ${PUSH_CSP_HASH} ${HOME_CSP_HASH}; connect-src 'self'`); // the landing page: the live-update script and the microphone script
-    expect(page).not.toMatch(/name="agent"|<select/);
+    expect((await s.go(path)).res.headers.get('content-security-policy')).toContain(`script-src ${PUSH_CSP_HASH} ${SCREEN_CSP_HASH} ${TEAM_CSP_HASH}; connect-src 'self'`);
+    expect(page).not.toMatch(/<select/);
 
     // The box sends a file with a message in one go.
     const f = new FormData(); f.set('text', 'Here is the list'); f.set('file', new File([new Uint8Array(fixture('pasted.txt'))], 'pasted.txt', { type: 'text/plain' }));
@@ -562,8 +550,8 @@ test('voice input: off without a key; with one, a recording becomes text in the 
       return new Response(JSON.stringify({ text: ' hello from my voice ' }), { status: 200 });
     });
     const page = (await s.go(path)).text;
-    expect(page).toMatch(/<button type="button" class="iconbtn mic" aria-pressed="false" title="Record a voice message"/); // now on
-    expect(page).not.toMatch(/class="iconbtn mic" disabled/);
+    expect(page).toMatch(/<button type="button" class="iconbtn cl-mic" aria-pressed="false" title="Record a voice message" aria-label="Record a voice message">/); // now on
+    expect(page).not.toMatch(/class="iconbtn cl-mic" disabled/);
 
     const ok = await audio(new Uint8Array([1, 2, 3, 4]));
     expect(await ok.json()).toEqual({ text: 'hello from my voice' });
@@ -847,8 +835,6 @@ test('client pages: adding a client, the stage and job and note forms, a preview
     await s.go(`${path}/send`, { body: { text: 'their address is buyer@acme.example.test' } });
     let page = (await s.go(path)).text;
     expect(page).toContain('Acme Trading');
-    expect(page).toMatch(/Working memory: \d+% used/); // the context meter, with a way to compact
-    expect(page).toContain('value="/compact"');
     // the chat is only a chat window: the client's own things are on a page of their own, one link away
     expect(page).toContain('href="' + path + '/client"');
     for (const gone of ['/stage"', '/job"', '/note"', '/pay"', 'Small jobs', 'Notes for this client']) expect(page).not.toContain(gone);
@@ -862,8 +848,6 @@ test('client pages: adding a client, the stage and job and note forms, a preview
 
     await s.go(path + '/stage', { body: { stage: 'Quoted' } });
     expect((await s.go('/chat')).text).toContain('class="stage">Quoted');
-    // one tap for the likely next step, no typing
-    expect((await s.go(path)).text).toContain('action="' + path + '/prepare"');
     expect((await s.go(path + '/job', { body: { title: 'Book the truck' } })).res.headers.get('location')).toBe(path + '/client');
     expect((await s.go(path + '/client')).text).toContain('Book the truck');
     await s.go(path + '/note', { body: { text: 'Prefers mornings' } });
@@ -871,33 +855,23 @@ test('client pages: adding a client, the stage and job and note forms, a preview
     expect(page).toContain('Prefers mornings');
     expect(page).toContain('Share with the business');
 
-    // a preview waiting for the button shows both buttons, and pressing one is a normal form post
+    // a preview waiting for the button: pressing Do it is a normal form post. The buttons are on the Inbox cards now (the chat window is gone), so this drives the same route and checks the records.
     const sup = randomUUID();
     await s.o.actor.dal.insert('counterparties', { id: sup, type: 'supplier', name: 'Supplier Gamma', terms: {} });
     await s.o.actor.dal.insert('prices', { id: randomUUID(), counterparty_id: sup, item: 'item-one', value: 10, currency: 'USD', unit: 'kg', source_reference: 'source_document:t#1' });
     const { prepareQuote } = await import('../chat/session.ts');
     const threadId = path.split('/').pop()!;
     await prepareQuote(s.o.actor, async () => ({ lines: [{ item: 'item-one', quantity: 5, markup: 0.2 }] }), threadId, 'quote 5 item-one at 20%');
-    page = (await s.go(path)).text;
-    expect(page).toContain('not done yet');
-    expect(page).toContain('action="' + path + '/do"');
-    expect(page).toContain('action="' + path + '/no"');
-    const [, approval] = page.match(new RegExp(path + '/do"[^>]*><input type="hidden" name="approval" value="([0-9a-f-]{36})"'))!;
-    await s.go(path + '/do', { body: { approval } });
-    page = (await s.go(path)).text;
-    expect(page).toContain('The quote is approved');
-    expect(page).not.toContain('action="' + path + '/do"');
-    expect(page).not.toMatch(/\{"|undefined|\[object/);
-    expect(page).not.toContain('Change the text first'); // nothing waiting now
-    // a message waiting for "Do it" can be changed first; the person's words are what is approved, and a quote cannot be changed this way
+    const waiting = async (step: string) => (await s.o.actor.dal.find<{ id: string; step: string; status: string }>('approvals')).filter((x) => x.step === step && x.status === 'pending')[0]?.id;
+    const quote = (await waiting('quote_review'))!;
+    expect(quote).toBeTruthy();
+    await s.go(path + '/do', { body: { approval: quote } });
+    expect((await s.o.actor.dal.find<{ status: string }>('approvals', { id: quote }))[0].status).toBe('approved');
+    // a message waiting for "Do it" can be changed first; the person's words are what is approved
     await s.go(path + '/prepare', { body: { kind: 'confirmation' } });
-    page = (await s.go(path)).text;
-    expect(page).toContain('Change the text first');
-    expect(page).toContain('<textarea name="edited"');
-    const [, approval2] = page.match(new RegExp(path + '/do"[^>]*><input type="hidden" name="approval" value="([0-9a-f-]{36})"'))!;
+    const approval2 = (await waiting('message_review'))!;
+    expect(approval2).toBeTruthy();
     await s.go(path + '/do', { body: { approval: approval2, edited: 'Hi, your order is confirmed. Thanks!', reason: 'friendlier' } });
-    page = (await s.go(path)).text;
-    expect(page).toContain('Hi, your order is confirmed. Thanks!');
     expect((await s.o.actor.dal.find<{ edited_after: { text: string } | null; reason: string | null }>('approvals', { id: approval2 }))[0]).toMatchObject({ edited_after: { text: 'Hi, your order is confirmed. Thanks!' }, reason: 'friendlier' });
 
     // the stage editor (Settings, admin) and the owner view (top of the Inbox, admin)
@@ -993,7 +967,25 @@ test('the tabs run Chat, My business, Helpers, Organisation: Memory lives under 
   const s = await boot();
   try {
     const nav = (await s.go('/chat')).text.match(/<nav class="tabs"[^>]*>(.*?)<\/nav>/)![1];
-    expect([...nav.matchAll(/>([^<]+)<\/a>/g)].map((m) => m[1])).toEqual(['Inbox', 'Workspace', 'My business', 'Organisation']);
+    expect([...nav.matchAll(/>([^<]+)<\/a>/g)].map((m) => m[1])).toEqual(['Inbox', 'Clients', 'Marketing', 'Money', 'Admin', 'Organisation']); // My business is the first tab inside Organisation (24 Nov 2026)
     expect((await s.go('/memory')).text).toContain('aria-current="page">Organisation');
+  } finally { s.server.close(); }
+});
+
+test('a person can delete a notification from the bell: gone for them, the approval still waiting, and a made-up key does nothing', async () => {
+  const s = await boot();
+  try {
+    const { createApproval } = await import('../approvals/approvals.ts');
+    const proposal = { change: 'Move item B to the new list. Nothing else changes.', before: { a: 1 }, after: { b: 2 }, source: { type: 'x', ref: 'x:2', link: '/inbox' }, confidence: { score: 0.95, reason: 'r' }, suggested_action: 'approve' as const };
+    const one = await createApproval(s.o.actor.dal, { step: 's1', createdBy: 'agent:admin', proposal });
+    let page = (await s.go('/helpers')).text;
+    expect(page).toContain('Delete all'); expect(page).toContain('aria-label="1 waiting for you"');
+    await s.go('/notifications/read', { body: { key: 'nonsense', state: 'hidden' } });
+    expect((await s.go('/helpers')).text).toContain('aria-label="1 waiting for you"');
+    await s.go('/notifications/read', { body: { key: `approval:${one}`, state: 'hidden' } });
+    page = (await s.go('/helpers')).text;
+    expect(page).not.toContain('waiting for you"'); expect(page).not.toContain(`/approvals/${one}/approve`); // gone from the bell
+    expect((await s.o.actor.dal.find<{ id: string; status: string }>('approvals', { id: one }))[0].status).toBe('pending'); // deleting a line decides nothing
+    expect((await s.o.actor.dal.find('audit_log', { action: 'notice.hidden' })).length).toBe(1);
   } finally { s.server.close(); }
 });

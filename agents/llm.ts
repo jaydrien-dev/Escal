@@ -3,10 +3,17 @@
 // before it is trusted (CLAUDE.md). It never decides anything typed (routing, classification, confidence, risk): Jev does.
 // No SDK, so no new dependency.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 // What to record as the model version on audit entries and outputs. Throws when the setup is incomplete, so a missing model
 // can never be recorded as some other model.
+// A business may think with another model than the host's default (config/models.ts). It is kept per request or background pass, so one
+// business's choice never reaches another's work: the store is entered right after sign-in and at the start of each business's pass.
+const chosen = new AsyncLocalStorage<{ id?: string }>();
+export const useModel = (id: string | undefined): void => chosen.enterWith({ id });
+export const withModel = <T>(id: string | undefined, fn: () => T): T => chosen.run({ id }, fn);
 export function modelName(): string {
-  const m = process.env.LLM_MODEL?.trim();
+  const m = chosen.getStore()?.id || process.env.LLM_MODEL?.trim();
   if (!m) throw new Error('LLM_MODEL is not set');
   return m;
 }

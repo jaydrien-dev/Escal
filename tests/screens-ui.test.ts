@@ -53,41 +53,38 @@ test.skipIf(!findBrowser())('layouts and tabs, a labelled cursor, take over by c
     await page.click('button[type=submit], button.primary, form button'); await page.waitForLoadState('load');
     await page.evaluate(() => localStorage.removeItem('escal.screen'));
 
-    // 1. The panel is always there (Side by default), and a screen that is already running is switched to by itself: no button to press.
+    // 1. The panel is always there, and a screen that is already running is switched to by itself: no button to press. (The layout buttons are gone: the Clients screen has no chat window to share the screen with.)
     await page.goto(`${base}/chat/t/${thread}`);
-    expect(await page.locator('.chat-shell').getAttribute('data-layout')).toBe('side');
     expect(await page.locator('.screen-panel').isVisible()).toBe(true);
-    expect(await page.locator('[data-layout=off]').count(), 'there is no Off: the screen stays in the chat').toBe(0);
-    await page.waitForFunction(() => { const i = document.querySelector('.screen-stage .screen-pic') as HTMLImageElement | null, c = document.querySelector('.screen-stage .screen-canvas') as HTMLCanvasElement | null; return (!!i && !i.hidden && i.naturalWidth > 0) || (!!c && !c.hidden && c.width > 0); }, undefined, { timeout: 15_000 });
+    expect(await page.locator('button[data-layout]').count(), 'no layout buttons any more').toBe(0);
+    await page.waitForFunction(() => { const i = document.querySelector('.screen-stage .screen-pic') as HTMLImageElement | null, c = document.querySelector('.screen-stage .screen-canvas') as HTMLCanvasElement | null; return (!!i && !i.hidden && i.naturalWidth > 0) || (!!c && !c.hidden && c.width > 0); }, null, { timeout: 20_000 });
     expect(await page.locator('.screen-home').isVisible(), 'Home gives way to the helper that started').toBe(false);
     expect(await page.locator('.screen-tab').first().textContent(), 'Home is always the first tab').toBe('Home');
-    const pb = (await page.locator('.screen-panel').boundingBox())!, mb = (await page.locator('.chat-main').boundingBox())!;
-    expect(pb.x, 'the screen is left of the chat').toBeLessThan(mb.x); expect(pb.width).toBeGreaterThan(300);
     await page.screenshot({ path: join(SHOTS, 'screens-side.png') });
 
-    // 1b. Home is one tap away: the six helpers with what each does and phrases to start with; a phrase goes into the message box with the blank part selected.
+    // 1b. Home is one tap away: the six helpers as cards across the screen (no suggestion buttons), still when idle and pulsing when working, with the log below.
     await page.locator('.screen-tab', { hasText: 'Home' }).click();
     await page.locator('.screen-home').waitFor();
-    expect(await page.locator('.helpcard').count()).toBe(6);
-    for (const n of ['Sales and service', 'Research', 'Admin', 'Secretary', 'Marketing']) expect(await page.locator('.helpcard strong', { hasText: n }).count()).toBeGreaterThan(0);
-    expect(await page.locator('.helpcard .cmd').count()).toBe(18);
-    expect(await page.locator('.facts').textContent()).toContain('Ask first');
-    // 1c. The top of Home is the live view, the cards are at the bottom; what the helpers do is drawn from their state rows (blinking = acting, still = idle).
+    expect(await page.locator('.cl-agent').count()).toBe(6);
+    for (const n of ['Sales and service', 'Research', 'Admin', 'Secretary', 'Marketing']) expect(await page.locator('.cl-agent .cl-name', { hasText: n }).count()).toBeGreaterThan(0);
+    expect(await page.locator('.cmd').count(), 'no suggestion buttons').toBe(0);
     const { postState } = await import('../agents/team.ts');
     await postState(a.dal, thread, 'sales', 'talking', 'admin');
     await postState(a.dal, thread, 'research', 'doing', 'Find out who Acme is');
-    await page.waitForSelector('.flow-actor[data-agent=research][data-state=doing]', { timeout: 15000 });
-    expect(await page.locator('.flow-actor[data-agent=sales] .flow-cap').textContent()).toContain('talking with');
-    expect(await page.locator('.flow-actor[data-agent=admin]').getAttribute('data-state'), 'a helper doing nothing is idle').toBe('idle');
-    expect(await page.locator('.flow-actor[data-agent=research] .avatar').evaluate((e) => getComputedStyle(e).animationName), 'acting helpers blink').toBe('flowblink');
-    expect(await page.locator('.flow-actor[data-agent=admin] .avatar').evaluate((e) => getComputedStyle(e).animationName), 'idle helpers do not').toBe('none');
-    expect((await page.locator('.home-flow').boundingBox())!.y).toBeLessThan((await page.locator('.home-bottom').boundingBox())!.y);
-    expect(await page.locator('.flow-event').count()).toBeGreaterThan(0);
+    await page.waitForSelector('.cl-agent[data-agent=research][data-state=working]', { timeout: 15000 });
+    expect(await page.locator('.cl-agent[data-agent=admin]').getAttribute('data-state'), 'a helper doing nothing is idle').toBe('idle');
+    expect(await page.locator('.cl-agent[data-agent=research]').evaluate((e) => getComputedStyle(e).animationName), 'working helpers pulse').toBe('clpulse');
+    expect(await page.locator('.cl-agent[data-agent=admin]').evaluate((e) => getComputedStyle(e).animationName), 'idle helpers do not').toBe('none');
+    expect(await page.locator('.cl-log li').count()).toBeGreaterThan(0);
     await page.screenshot({ path: join(SHOTS, 'screens-home.png') });
-    await page.locator('.helpcard[data-agent=research] .cmd').first().click();
-    expect(await page.locator('#msg').inputValue()).toContain('Research: go to');
-    expect(await page.evaluate(() => { const t = document.getElementById('msg') as HTMLTextAreaElement; return t.value.slice(t.selectionStart, t.selectionEnd); }), 'the blank part is selected so typing replaces it').toBe('\u2026');
-    await page.locator('#msg').fill('');
+    // a click on a card opens the bar for a message to that helper; Shift-click adds another
+    await page.locator('.cl-agent[data-agent=research]').click();
+    expect(await page.locator('.cl-bar').isVisible()).toBe(true);
+    await page.locator('.cl-agent[data-agent=sales]').click({ modifiers: ['Shift'] });
+    expect(await page.locator('.cl-who').textContent()).toContain('Research');
+    expect(await page.locator('.cl-who').textContent()).toContain('Sales');
+    await page.locator('.cl-clear').click();
+    expect(await page.locator('.cl-bar').isVisible()).toBe(false);
     await page.locator('.screen-tab', { hasText: 'Research' }).click();
     await page.waitForFunction(() => { const i = document.querySelector('.screen-stage .screen-pic') as HTMLImageElement | null, c = document.querySelector('.screen-stage .screen-canvas') as HTMLCanvasElement | null; return (!!i && !i.hidden && i.naturalWidth > 0) || (!!c && !c.hidden && c.width > 0); }, undefined, { timeout: 15_000 });
 
@@ -143,16 +140,6 @@ test.skipIf(!findBrowser())('layouts and tabs, a labelled cursor, take over by c
     const before = liveLog.length; await page.mouse.move(cv.x + 20, cv.y + 20); await page.keyboard.press('x'); await sleep(200);
     expect(liveLog.length, 'handed back: what is done on the screen is not sent').toBe(before);
 
-    // 6. The choice is remembered, and "Wide" drops the chat list for the screen.
-    await page.click('[data-layout=theater]');
-    expect(await page.locator('.chat-side').isVisible()).toBe(false);
-    await page.screenshot({ path: join(SHOTS, 'screens-wide.png') });
-    await page.reload(); expect(await page.locator('.chat-shell').getAttribute('data-layout')).toBe('theater');
-    await page.click('[data-layout=top]');
-    const tb = (await page.locator('.screen-panel').boundingBox())!, cb = (await page.locator('.chat-main').boundingBox())!;
-    expect(tb.y, 'the screen is above the chat').toBeLessThan(cb.y);
-    await page.screenshot({ path: join(SHOTS, 'screens-top.png') });
-
     // 7. A screen opens on its own page too (there is no Helpers page with tiles any more).
     await page.goto(`${base}/screens/${runId}`);
     await page.locator('.screen-full[data-fixed] .screen-pic').waitFor();
@@ -173,9 +160,9 @@ test.skipIf(!findBrowser())('layouts and tabs, a labelled cursor, take over by c
     const pp = await phone.newPage(); await pp.goto(`${base}/login`);
     await pp.fill('input[name=email]', 'a@x.test'); await pp.fill('input[name=password]', PW); await pp.fill('input[name=code]', totpNow(o.secret));
     await pp.click('button[type=submit], button.primary, form button'); await pp.waitForLoadState('load');
-    await pp.goto(`${base}/chat/t/${thread}`); await pp.click('[data-layout=side]');
-    const s1 = (await pp.locator('.screen-panel').boundingBox())!, s2 = (await pp.locator('.chat-main').boundingBox())!;
-    expect(s1.y).toBeLessThan(s2.y); expect(s1.x + s1.width).toBeLessThanOrEqual(391);
+    await pp.goto(`${base}/chat/t/${thread}`);
+    const s1 = (await pp.locator('.screen-panel').boundingBox())!;
+    expect(s1.x + s1.width).toBeLessThanOrEqual(391); // on a phone the screen fits the width
     await pp.screenshot({ path: join(SHOTS, 'screens-phone.png') });
   } finally { stop = true; await closeScreen(a, runId).catch(() => undefined); await browser.close(); await helper.close().catch(() => undefined); await site.close(); server.close(); }
 }, 120_000);

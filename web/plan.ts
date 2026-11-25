@@ -8,7 +8,7 @@ import { summaryLine } from './inbox.ts';
 // morning is a single press; anything a person wants to read first is unticked, and each line links to its chat. Every item still goes through the ordinary
 // "Do it" of its own client (same checks, same audit, the same emails when sending is on), so nothing here is a shortcut around approval: it is the same
 // approval, pressed for several at once. Only items the person may decide appear.
-export interface PlanItem { approvalId: string; threadId: string; client: string; summary: string; outward: boolean; preview: string /* the preview text itself, for a small thumbnail */ }
+export interface PlanItem { key?: string; approvalId: string; threadId: string; client: string; summary: string; outward: boolean; preview: string /* the preview text itself, for a small thumbnail */ }
 
 export async function planItems(a: Actor, approvals: ApprovalRow[]): Promise<PlanItem[]> {
   const out: PlanItem[] = [];
@@ -18,16 +18,18 @@ export async function planItems(a: Actor, approvals: ApprovalRow[]): Promise<Pla
   for (const ap of approvals) {
     if (ap.kind !== 'change' || (ap.status !== 'pending' && ap.status !== 'escalated')) continue;
     const ref = ap.proposal.source.ref ?? '';
-    let clientId: string | undefined, to: string[] = [];
+    let clientId: string | undefined, to: string[] = [], what = 'quote';
     if (ref.startsWith('quote:')) { clientId = (await a.dal.find<{ client_id: string }>('quotes', { id: ref.slice(6) }))[0]?.client_id; if (clientId) to = [clientId]; }
     else if (ref.startsWith('message:')) {
       const c = (await a.dal.find<{ content: { client_id?: string; supplier_ids?: string[]; kind?: string } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content;
-      clientId = c?.client_id; to = c?.supplier_ids?.length ? c.supplier_ids : clientId ? [clientId] : [];
+      what = c?.kind ?? 'message'; clientId = c?.client_id; to = c?.supplier_ids?.length ? c.supplier_ids : clientId ? [clientId] : [];
       if (c?.kind === 'meeting') clientId = undefined; // a meeting follow-up is not a client preview
     }
     const thread = clientId ? threads.find((t) => t.client_id === clientId)?.id : undefined;
     if (!clientId || !thread) continue;
-    out.push({ approvalId: ap.id, threadId: thread, client: parties.get(clientId)?.name ?? 'A client', summary: summaryLine(ap.proposal.change), preview: ap.proposal.change, outward: sending && to.some((id) => !!parties.get(id)?.email) });
+    const same = out.findIndex((x) => x.key === `${clientId}|${what}`);
+    if (same >= 0) out.splice(same, 1); // one card per client and kind: a second preview of the same thing replaces the first (the later one is the current one)
+    out.push({ key: `${clientId}|${what}`, approvalId: ap.id, threadId: thread, client: parties.get(clientId)?.name ?? 'A client', summary: summaryLine(ap.proposal.change), preview: ap.proposal.change, outward: sending && to.some((id) => !!parties.get(id)?.email) });
   }
   return out;
 }

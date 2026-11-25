@@ -40,7 +40,7 @@ test('Settings: connect, status, folders, pull, revoke work on the page, and no 
     const pull = await go(`/settings/mailboxes/${conn.id}/pull`, {});
     expect(pull.text).toContain('Offline mode is on');
     const fromHome = await go('/chat/pull', {}); // the same pull from the workspace home: the problem is said in plain words there too
-    expect(fromHome.text).toContain('Offline mode is on'); expect(fromHome.text).toContain('action="/chat/briefing"');
+    expect(fromHome.text).toContain('Offline mode is on');
     expect(page).toContain(`/settings/mailboxes/${conn.id}/testmail`); // the button that adds synthetic test emails to a folder called Escal-test
     const testmail = await go(`/settings/mailboxes/${conn.id}/testmail`, {});
     expect(testmail.res.status).toBe(400);

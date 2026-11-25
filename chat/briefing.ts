@@ -9,8 +9,8 @@ import type { TenantDal } from '../tenancy/dal.ts';
 // brief for that client's chat: every helper reads it, and anything it grants goes without a "Do it" (chat/autopilot.ts), within its limit and its time. Anything outside it waits.
 // A mini-briefing is the same card with one question. Nothing here sends or decides; a briefing is never raised while one is already waiting in that chat.
 export const BRIEFING = 'briefing';
-/** What a brief may let the team do by itself. Written replies are never in the list (free text in the business's name). */
-export const GRANTABLE = ['quote', 'payment_request', 'supplier_order', 'confirmation', 'reminder', 'followup', 'update', 'checkin', 'supplier_chase', 'meeting', 'renewal'] as const;
+/** What a brief or the owner's allowance may let the team do by itself. Replies and posts (free text in the business's name, 24 Nov 2026) go only with a daily cap, a longer hold and only when every check passed (chat/autopilot.ts). */
+export const GRANTABLE = ['quote', 'payment_request', 'supplier_order', 'confirmation', 'reminder', 'followup', 'update', 'checkin', 'supplier_chase', 'meeting', 'renewal', 'reply', 'post'] as const;
 /** Kinds that move money or commit the business: they need a per-item limit in the brief, or they stay with a person. */
 export const MONEY = new Set<string>(['quote', 'payment_request', 'supplier_order']);
 

@@ -22,13 +22,13 @@ const TOOL_RULES = 'You have tools: search_records (facts, notes, prices and the
 
 export interface LoopResult { text: string; calls: number; unsupported: string[]; refs: string[] }
 
-export async function answerWithTools(a: Actor, d: { brain: Brain; st?: Storage }, o: { rules: string; agent: string; text: string; history: Turn[]; threadId?: string | null }): Promise<LoopResult> {
+export async function answerWithTools(a: Actor, d: { brain: Brain; st?: Storage; start?: ToolCtx['start'] }, o: { rules: string; agent: string; text: string; history: Turn[]; threadId?: string | null }): Promise<LoopResult> {
   const pack = await buildPack(a, d.st, { agent: o.agent, text: o.text, threadId: o.threadId });
   const system = `${o.rules}\n${TOOL_RULES}\n${await brief(a, o.threadId)}${await lessonsBlock(a.dal, o.agent)}`;
   const past = o.history.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.content}`).join('\n');
   const first = `Context pack for this request:\n${pack.text}\n\n${past ? `Earlier in this chat:\n${past}\n\n` : ''}Message: ${o.text}`;
   const messages: ChatMsg[] = [{ role: 'user', content: first }];
-  const ctx: ToolCtx = { a, st: d.st, threadId: o.threadId, agent: o.agent, seen: new Set(pack.refs), calcs: [] };
+  const ctx: ToolCtx = { a, st: d.st, threadId: o.threadId, agent: o.agent, seen: new Set(pack.refs), calcs: [], start: d.start };
   const material: string[] = [pack.text, past, o.text];
   const specs = CHAT_TOOLS.map((t) => t.spec);
   const guard = new RepeatGuard();

@@ -354,7 +354,7 @@ export async function prepareReply(a: Actor, threadId: string, mail: string, w: 
   const th = await sessionThread(a, threadId);
   const client = await getClient(a, th.client_id);
   const { text, issues, calls } = await writeClientReply(a, w, client.name, mail, threadId);
-  const r = await draftClientMessage(a, { clientId: th.client_id, kind: 'reply', quoteId: '', text, note: checkLine(issues) || undefined });
+  const r = await draftClientMessage(a, { clientId: th.client_id, kind: 'reply', quoteId: '', text, note: checkLine(issues) || undefined, unchecked: issues.length });
   await appendAudit(a.dal, { actor: 'agent:sales', action: 'client.reply_drafted', entity: `counterparty:${th.client_id}`, after: { approval: r.approvalId, calls, unchecked: issues.length } });
   await post(a, threadId, 'agent', `${client.name} wrote in. Here is a reply, not done yet:
 

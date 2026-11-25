@@ -15,3 +15,7 @@ backups/
 
 # stray empty file
 riter talks#module talks#
+desktop/connector.cjs
+desktop/node_modules/
+data-damaged-*/
+data-restored/

@@ -154,6 +154,16 @@ export const AUTOPILOT_MIN_RATE = 0.95;
 export const AUTOPILOT_DELAY_MINUTES = 10;
 export const AUTOPILOT_MAX_PER_RUN = 10;
 export const AUTOPILOT_MAX_PER_DAY = 20; // per kind, a placeholder limit; over it, items wait for a person
+
+// Founder, 24 Nov 2026 (the self-running audit): written replies and posts may go by themselves once the owner has allowed them (never by earned trust alone), with a daily cap and a longer hold
+// (the undo window: the owner can still say "Not this" until it goes). A kind the owner keeps rejecting or editing stops by itself. A routine message nobody answered for AUTOPILOT_SILENCE_HOURS goes
+// (the owner can switch that off in Settings); money kinds, replies and posts never go by silence.
+export const AUTOPILOT_LONG_KINDS = ['reply', 'post'] as const;
+export const AUTOPILOT_HOLD_LONG_MINUTES = 30;
+export const AUTOPILOT_MAX_LONG_PER_DAY = 10;
+export const AUTOPILOT_SILENCE_HOURS = 24;
+export const AUTOPILOT_UNSTEADY_WINDOW = 4; // of a kind's last decisions...
+export const AUTOPILOT_UNSTEADY_BAD = 2;    // ...this many rejected or edited stops it until people approve it cleanly again
 // A cap on the helpers' computer in time rather than model calls (14 Nov 2026): a job can use little model and a lot of machine. Placeholder; an admin changes it in Settings.
 export const DAILY_COMPUTER_MINUTES = 0; // 0 = no limit (founder, 20 Nov 2026); // raised from 60 while the founder tests (15 Nov 2026); an admin can change it in Settings
 

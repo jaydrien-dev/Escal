@@ -223,8 +223,8 @@ test('the other tabs have with the badge and the shell', async () => {
       expect(html).toContain('Early version');
       const current = tab === 'business' ? null : tab; // the helpers-and-rules page is reached from User settings and lights no tab
       if (current) expect(html).toContain(`aria-current="page">${t('en', `tab.${current === 'memory' ? 'organisation' : current}`)}`);
-      for (const other of ['Workspace', 'Organisation']) expect(html).toContain(`>${other}</a>`);
-      expect(html.match(/<nav class="tabs"[^>]*>(.*?)<\/nav>/)![1].match(/<a /g)).toHaveLength(4);
+      for (const other of ['Clients', 'Marketing', 'Money', 'Admin', 'Organisation']) expect(html).toContain(`>${other}</a>`);
+      expect(html.match(/<nav class="tabs"[^>]*>(.*?)<\/nav>/)![1].match(/<a /g)).toHaveLength(6); // Inbox, Clients, Marketing, Money, Admin, Organisation (My business is the first tab inside Organisation)
     }
     expect((await s.go('/nope')).res.status).toBe(404);
   } finally { s.server.close(); }
@@ -235,15 +235,14 @@ test('My business: starting with "help me find an idea" opens a chat where the A
   try {
     await s.signIn('a@x.test', totpNow(s.o.secret));
     const empty = (await s.go('/mybusiness')).text;
-    expect(empty).toContain('Help me find an idea');
-    expect(empty).toContain('I already have an idea');
+    expect(empty).toContain('class="bz-chat"'); expect(empty).toContain('Surprise me instead'); // there is always a chat with the Admin here (24 Nov 2026)
+    expect(empty).toContain('surprise me'); // its first line says you can ask for a surprise
     const started = await s.go('/mybusiness/start', { method: 'POST', body: { mode: 'ideation' } });
-    expect(started.res.headers.get('location')).toMatch(/^\/chat\/t\//);
-    const chat = (await s.go(started.res.headers.get('location')!)).text;
-    expect(chat).toContain('I will do most of the asking');
+    expect(started.res.headers.get('location')).toBe('/mybusiness'); // the canvas has its own chat box (24 Nov 2026)
     const page = (await s.go('/mybusiness')).text;
+    expect(page).toContain('I will do most of the asking'); // the Admin spoke first, in the chat box beside the canvas
     expect(page).toContain('fills in by itself'); // started: the choices are gone, the page waits for the conversation
-    expect(page).not.toContain('Help me find an idea');
+    expect(page).toContain('Surprise me instead');
     expect((await s.go('/mybusiness/stage', { method: 'POST', body: {} })).res.status).toBeGreaterThanOrEqual(300); // nothing is written down yet, so no move
   } finally { s.server.close(); }
 });

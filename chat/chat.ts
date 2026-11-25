@@ -324,6 +324,12 @@ export async function sessions(a: Actor): Promise<Session[]> {
 }
 
 // The box on the Chat landing page: the first message opens a new session, named after it, and is routed like any other.
+/** The team's own chat (not about a client): where the helpers' states and the owner's messages to them show when no client is open. Made once. */
+export async function teamThread(a: Actor): Promise<string> {
+  const mine = (await a.dal.find<{ id: string; title: string | null; client_id: string | null; deleted_at: unknown }>('chat_threads')).find((x) => x.title === 'The team' && !x.client_id && !x.deleted_at);
+  return mine?.id ?? newThread(a, { title: 'The team', agent: null });
+}
+
 export async function startSession(a: Actor, d: ChatDeps, text: string): Promise<string> {
   const t = text.trim();
   if (!t) fail('Write a message first.');

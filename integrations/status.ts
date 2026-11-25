@@ -7,6 +7,7 @@ import { listWorkplace } from './files.ts';
 import { listMailboxes } from './mailbox.ts';
 import { keysSet } from '../marketing/connections.ts';
 import { hasOwnKey, keyProblem } from '../accounting/stripe.ts';
+import { computerOf, hasConnectorKey } from '../connector/hub.ts';
 
 // What the business is connected to, and how each connection is doing (founder, 16 Nov 2026): one list near the top of Settings. Every state is read from what is really set up and really last happened,
 // never assumed: a mailbox with an error says so, a switch that is off says it is off, a service the host has not set up says nobody has. No secret is ever shown, only whether it is there.
@@ -53,6 +54,9 @@ export async function connectorStatuses(dal: TenantDal, env: Record<string, stri
   // Payments (accounting helper): read only; a key that could move money is refused, and says so here.
   const ownKey = await hasOwnKey({ dal } as never).catch(() => false);
   out.push(ownKey ? (await isEnabled(dal, 'accounting') ? row('stripe', 'connected', { key: 'conn.d.stripeReady' }) : row('stripe', 'off', { key: 'conn.d.stripeOff' })) : !has(env.STRIPE_API_KEY) ? row('stripe', 'not_set_up', { key: 'conn.d.stripeMissing' }) : keyProblem(env.STRIPE_API_KEY) ? row('stripe', 'attention', { key: 'conn.d.stripeRefused' }) : !(await isEnabled(dal, 'accounting')) ? row('stripe', 'off', { key: 'conn.d.stripeOff' }) : row('stripe', 'connected', { key: 'conn.d.stripeReady' }));
+  // The owner's own computer (desktop app): connected only while its socket is open; a key with no computer on is something to notice, not an error.
+  const pc = computerOf(dal.tenantId);
+  out.push(pc ? row('desk', 'connected', { key: 'conn.d.deskOn', params: { n: String(pc.folders.length) } }, { href: '/settings#computer' }) : (await hasConnectorKey(dal).catch(() => false)) ? row('computer', 'off', { key: 'conn.d.deskOff' }, { href: '/settings#computer' }) : row('computer', 'not_set_up', { key: 'conn.d.deskNone' }, { href: '/settings#computer' }));
   out.push(await isEnabled(dal, 'whatsapp') ?row('whatsapp', 'not_set_up', { key: 'conn.d.whatsappHold' }) : row('whatsapp', 'off', { key: 'conn.d.whatsappHold' }));
 
   // Other connections an admin made (a web page allow-list, and so on).

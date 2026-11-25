@@ -101,6 +101,15 @@ export async function digestFor(a: Actor, base: string, now = new Date()): Promi
   const dls = await deadlinesFor(a, now);
   for (const d of dls.slice(0, DEADLINES_IN_EMAIL)) lines.push({ text: d.late ? `MISSED: ${d.title}, was due ${d.due}` : `Due ${d.n === 0 ? 'today' : `in ${d.n} day${d.n === 1 ? '' : 's'}`} (${d.due}): ${d.title}`, url: `${base}/settings/money`, tap: false });
   if (dls.length > DEADLINES_IN_EMAIL) lines.push({ text: `${dls.length - DEADLINES_IN_EMAIL} more deadline${dls.length - DEADLINES_IN_EMAIL === 1 ? '' : 's'}`, url: `${base}/settings/money`, tap: false });
+  // What the team did by itself in the last day (admins): counts by kind, never a name or a value. The owner's main check once more goes by itself.
+  if (a.role === 'admin') {
+    const since = now.getTime() - 86_400_000, log = await a.dal.find<{ action: string; at: Date | string; after: { kind?: string } | null }>('audit_log');
+    const by = new Map<string, number>();
+    for (const e of log) if (e.action === 'autopilot.done' && +new Date(e.at) >= since && e.after?.kind) by.set(e.after.kind, (by.get(e.after.kind) ?? 0) + 1);
+    if (by.size) lines.push({ text: `In the last day your team did ${[...by.values()].reduce((x, y) => x + y, 0)} thing(s) by itself: ${[...by].map(([k, n]) => `${n} ${k.replace('_', ' ')}`).join(', ')}. You can stop any kind in Settings.`, url: `${base}/settings`, tap: false });
+    const odd = [...new Set(log.filter((e) => e.action === 'autopilot.unsteady' && +new Date(e.at) >= since).map((e) => e.after?.kind).filter(Boolean))];
+    if (odd.length) lines.push({ text: `Stopped by itself because you kept changing or rejecting it: ${odd.join(', ')}. It starts again after you approve it cleanly.`, url: inbox, tap: false });
+  }
   const safe = await safeApprovals(a);
   if (safe.length) lines.push({ text: `${safe.length} routine change${safe.length === 1 ? '' : 's'} to approve`, url: a.role === 'employee' ? await makeLink(a.dal, a.profileId, 'approve_safe', base, null, now) : inbox, tap: a.role === 'employee' });
   const memory = await memoryInbox(a);

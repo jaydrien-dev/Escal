@@ -3,7 +3,7 @@ import { hasOwnKey, hasWebhookSecret } from '../accounting/stripe.ts';
 import { accountingOn, fromMinor, moneyView as seenView, ymd } from '../accounting/accounting.ts';
 import { stageList } from '../chat/clients.ts';
 import { t } from './i18n.ts';
-import { esc, page, type Ctx } from './pages.ts';
+import { esc, page, type Ctx, type Tab } from './pages.ts';
 
 // Money (founder, 13 Nov 2026): what clients owe the business and what the business owes suppliers, from records the platform holds. No payment service is
 // connected, so this is the team's word: a client is owed-by from Confirmed until the team marks them Paid, a supplier order is owed from the day it was approved
@@ -54,7 +54,7 @@ export async function moneyView(a: Actor, now = new Date()): Promise<MoneyView> 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const amounts = (xs: { currency: string; total: number }[]) => xs.map((x) => `${fmt(x.total)} ${x.currency}`).join(' + ') || '-';
 
-export function moneyPage(c: Ctx, v: MoneyView, ok?: string, err?: string): string {
+export function moneyPage(c: Ctx, v: MoneyView, ok?: string, err?: string, opts: { tab?: Tab; head?: string } = {}): string {
   const age = (d: number | null) => (d === null ? '' : t(c.lang, 'money.days', { n: d }));
   const rec = v.receivables.map((r) => `<li>${r.threadId ? `<a href="/chat/t/${esc(r.threadId)}">${esc(r.name)}</a>` : esc(r.name)} <span class="stage">${esc(r.stage)}</span><br><strong>${esc(amounts(r.amounts))}</strong> <span class="muted">${esc(age(r.days))}</span></li>`).join('');
   const pay = v.payables.map((p) => `<li>${esc(p.supplier)} <span class="muted">${esc(t(c.lang, 'money.for', { client: p.client }))}</span><br><strong>${esc(amounts([{ currency: p.currency, total: p.total }]))}</strong> <span class="muted">${esc(age(p.days))}</span>`
@@ -71,10 +71,10 @@ export function moneyPage(c: Ctx, v: MoneyView, ok?: string, err?: string): stri
     + (v.acc.hook ? `<form method="post" action="/settings/money/stripe/hook/remove" class="inline"><button>${esc(t(c.lang, 'money.hook.remove'))}</button></form>` : '') : '';
   const seen = v.acc.on ? `<h2>${esc(t(c.lang, 'money.dl.title'))}</h2>${dl ? `<ul class="list">${dl}</ul>` : `<p class="muted">${esc(t(c.lang, 'money.dl.none'))}</p>`}<h2>${esc(t(c.lang, 'money.seen.title', { n: v.acc.days }))}</h2>`
     + (v.acc.totals.length ? `<ul class="list">${v.acc.totals.map((x) => `<li>${esc(x.currency)}: ${esc(t(c.lang, 'money.seen.line', { in: x.in, out: x.out }))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t(c.lang, 'money.seen.none'))}</p>`) + `<p class="muted">${esc(t(c.lang, 'money.seen.note'))}</p>${stripe}` : `<p class="muted">${esc(t(c.lang, 'money.accOff'))}</p><form method="post" action="/settings/money/accounting"><button class="primary">${esc(t(c.lang, 'money.accOn'))}</button></form>`;
-  return page(c, t(c.lang, 'money.title'), `<h1>${esc(t(c.lang, 'money.title'))}</h1>${ok ? `<p class="banner" role="status">${esc(ok.startsWith('money.stripe.read:') ? t(c.lang, 'money.stripe.readDone', { n: ok.split(':')[1] }) : t(c.lang, ok))}</p>` : ''}${err ? `<p class="banner error" role="alert">${esc(err)}</p>` : ''}<p class="muted">${esc(t(c.lang, 'money.note'))}</p>`
+  return page(c, t(c.lang, 'money.title'), `${opts.head ?? ''}<h1>${esc(t(c.lang, 'money.title'))}</h1>${ok ? `<p class="banner" role="status">${esc(ok.startsWith('money.stripe.read:') ? t(c.lang, 'money.stripe.readDone', { n: ok.split(':')[1] }) : t(c.lang, ok))}</p>` : ''}${err ? `<p class="banner error" role="alert">${esc(err)}</p>` : ''}<p class="muted">${esc(t(c.lang, 'money.note'))}</p>`
     + (v.setUp ? '' : `<p class="banner error">${esc(t(c.lang, 'money.setup'))}</p>`)
     + seen
     + `<h2>${esc(t(c.lang, 'money.owedToYou'))}: ${esc(amounts(v.totals.receivable))}</h2>${rec ? `<ul class="list">${rec}</ul>` : `<p class="muted">${esc(t(c.lang, 'money.noneIn'))}</p>`}`
     + `<h2>${esc(t(c.lang, 'money.youOwe'))}: ${esc(amounts(v.totals.payable))}</h2>${pay ? `<ul class="list">${pay}</ul>` : `<p class="muted">${esc(t(c.lang, 'money.noneOut'))}</p>`}`
-    + `<p><a href="/organisation/settings">${esc(t(c.lang, 'audit.back'))}</a></p>`, 'settings');
+    + (opts.tab ? '' : `<p><a href="/organisation/settings">${esc(t(c.lang, 'audit.back'))}</a></p>`), opts.tab ?? 'settings');
 }

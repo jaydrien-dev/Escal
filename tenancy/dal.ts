@@ -55,6 +55,8 @@ const TABLES: Record<string, string[]> = {
   snoozes: ['id', 'kind', 'ref_id', 'until', 'created_by', 'created_at'],
   filing_codes: ['id', 'kind', 'year', 'seq', 'code', 'ref', 'title', 'folder', 'filed_by'],
   repeat_rules: ['id', 'client_id', 'every_days', 'month_day', 'next_on', 'status', 'created_by', 'created_at'],
+  connector_keys: ['id', 'key_hash', 'created_by', 'created_at', 'revoked_at', 'last_seen_at'],
+  local_jobs: ['id', 'kind', 'agent', 'folder', 'brief', 'minutes', 'status', 'summary', 'change', 'counts', 'created_by', 'finished_at'],
   briefing_items: ['id', 'thread_id', 'agent', 'question', 'answer', 'status', 'closed', 'created_at'],
   form_requests: ['id', 'run_id', 'thread_id', 'title', 'spec', 'status', 'answered_by', 'answered_at', 'created_at'],
   supplier_orders: ['id', 'client_id', 'quote_id', 'supplier_id', 'items', 'total', 'currency', 'status', 'approval_id', 'created_at', 'approved_at', 'paid_at', 'paid_by'],

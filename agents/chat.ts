@@ -6,8 +6,8 @@ import { answerWithTools } from './chatloop.ts';
 import { appendAudit } from '../audit/audit.ts';
 import { writeChecked, type Checked } from './checks.ts';
 import { AGENT_NAME, emit, gate, type Agent } from './core.ts';
-import { chosenStage } from '../plan/plan.ts';
-import { IDEATION_RULES, PLAN_RULES, PLAYBOOK } from '../strategy/playbook.ts';
+import { chosenStage, ideaMode } from '../plan/plan.ts';
+import { IDEATION_RULES, PLAN_RULES, PLAYBOOK, SURPRISE_RULES } from '../strategy/playbook.ts';
 import { runResearch, startResearch } from './research.ts';
 import { agentResearcher, inSlot, startFromChat, type TeamDeps } from './team.ts';
 import { earlier, type Writer } from './writer.ts';
@@ -60,7 +60,7 @@ export async function agentChat(a: Actor, agent: Agent, text: string, w: Writer,
     const stage = await chosenStage(a);
     if (stage) rulesText = `${rulesText ?? rules(agent)}
 
-${stage === 'ideation' ? `${IDEATION_RULES}
+${stage === 'ideation' ? `${(await ideaMode(a)) === 'surprise' ? SURPRISE_RULES : IDEATION_RULES}
 
 ${PLAYBOOK}` : PLAN_RULES}`;
   }
@@ -68,7 +68,7 @@ ${PLAYBOOK}` : PLAN_RULES}`;
   // If that path fails (the model is down, or ran out of room) the plain path below still answers.
   if (team?.chatTools) {
     try {
-      const got = await answerWithTools(a, { brain: team.brain, st: team.st }, { rules: rulesText ?? rules(agent), agent, text, history, threadId: sessionId });
+      const got = await answerWithTools(a, { brain: team.brain, st: team.st, start: (who, goal, th, context) => startFromChat(a, team, who as Agent, goal, th, context) }, { rules: rulesText ?? rules(agent), agent, text, history, threadId: sessionId });
       await emit(a, agent, { kind: 'chat_reply', v: { model: 'chat-tools', prompt: 'chatloop-v1' }, content: { message: text, reply: got.text, calls: got.calls, unchecked: got.unsupported }, memoryItemIds: got.refs.filter((r) => r.startsWith('memory_item:')).map((r) => r.slice(12)) });
       await appendAudit(a.dal, { actor: 'agent:' + agent, action: 'chat.answered_with_tools', entity: `profile:${a.profileId}`, after: { calls: got.calls, unchecked: got.unsupported.length, thread: sessionId ?? null } });
       return got.text;

@@ -12,7 +12,7 @@ import { listItems } from '../memory/memory.ts';
 const TABLES = [
   'counterparties', 'prices', 'price_changes', 'order_confirmations', 'quotes', 'correction_events', 'glossary_entries',
   'approvals', 'agent_outputs', 'strategy_nodes', 'strategy_recommendations',
-  'chat_threads', 'client_access', 'session_jobs', 'client_payments', 'chat_messages', 'chat_summaries', 'meeting_actions', 'loop_alerts', 'artifacts', 'loop_runs', 'supplier_orders', 'filing_codes', 'repeat_rules', 'goals', 'deadlines', 'requirements', 'requirement_flags', 'errands', 'lessons', 'objectives', 'moves', 'owner_links', 'money_records', 'portals', 'portal_runs', 'portal_recipes', 'form_requests', 'snoozes', 'agent_tasks', 'privacy_rules', 'web_sites', 'audit_log',
+  'chat_threads', 'client_access', 'session_jobs', 'client_payments', 'chat_messages', 'chat_summaries', 'meeting_actions', 'loop_alerts', 'artifacts', 'loop_runs', 'supplier_orders', 'filing_codes', 'repeat_rules', 'goals', 'deadlines', 'requirements', 'requirement_flags', 'errands', 'lessons', 'objectives', 'moves', 'owner_links', 'money_records', 'portals', 'portal_runs', 'portal_recipes', 'form_requests', 'local_jobs', 'snoozes', 'agent_tasks', 'privacy_rules', 'web_sites', 'audit_log',
 ];
 
 export async function exportAll(a: Actor, now = new Date()): Promise<{ filename: string; json: string }> {
@@ -32,7 +32,7 @@ export async function exportAll(a: Actor, now = new Date()): Promise<{ filename:
 // outside sites and their runs, queued jobs, the audit history (it stays with the business it happened in) and uploaded documents (the files
 // are not in an export). Memory comes back without its link to a document. Dates the platform sets itself (created_at) start again from now.
 // ponytail: not one transaction. A failure part-way leaves a part-filled business: restore into a fresh one.
-const NOT_RESTORED = new Set(['client_access', 'owner_links', 'portals', 'portal_runs', 'portal_recipes', 'form_requests', 'agent_tasks', 'audit_log']);
+const NOT_RESTORED = new Set(['client_access', 'owner_links', 'portals', 'portal_runs', 'portal_recipes', 'form_requests', 'local_jobs', 'agent_tasks', 'audit_log']);
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
 export async function restoreAll(a: Actor, raw: string): Promise<Record<string, number>> {

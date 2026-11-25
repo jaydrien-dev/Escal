@@ -115,7 +115,7 @@ test('the daily limit holds: nothing over it goes by itself', async () => {
 test('the owner\'s standing allowance: named kinds go with no warm-up, money kinds only under the per-item limit; nothing is set by default', async () => {
   const a = await setup();
   const { allowance, setAllowance } = await import('../chat/autopilot.ts');
-  expect(await allowance(a.dal)).toEqual({ kinds: [], limit: 0, currency: 'MYR', daily: 0 });
+  expect(await allowance(a.dal)).toEqual({ kinds: [], limit: 0, currency: 'MYR', daily: 0, silence: true });
   const c = await client(a, 'Ledger'); // its quote is approved by a person
   await prepareMessage(a, c.threadId, 'reminder'); // no history: it would normally wait
   const reminder = await lastApproval(a, c.threadId);
@@ -123,8 +123,8 @@ test('the owner\'s standing allowance: named kinds go with no warm-up, money kin
   await prepareQuote(a, parse, d.threadId, 'quote 100 WIDGET-A at 20%'); // 480 in total
   const quote = await lastApproval(a, d.threadId);
   expect(await sweepAutopilot(a.dal, later)).toBe(0); // nothing granted yet
-  await setAllowance(a, ['reminder', 'quote', 'reply'], 100, 'USD'); // a written reply can never be granted: dropped
-  expect((await allowance(a.dal)).kinds).toEqual(['reminder', 'quote']);
+  await setAllowance(a, ['reminder', 'quote', 'reply'], 100, 'USD'); // a written reply may now be granted (24 Nov 2026), so it is kept; something that is not a kind at all is dropped
+  expect((await allowance(a.dal)).kinds).toEqual(['reminder', 'quote', 'reply']);
   expect(await sweepAutopilot(a.dal, later)).toBe(1); // the reminder goes; the quote is over 100
   expect(await status(a, reminder)).toBe('approved');
   expect(await status(a, quote)).toBe('pending');

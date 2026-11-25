@@ -19,7 +19,7 @@ export async function flowOf(a: Actor, threadId: string, now = new Date()): Prom
   const actors: Flow['actors'] = {};
   const parse = (m: Row) => { const [kind = 'thinking', ...rest] = m.content.split(':'); return { kind, detail: rest.join(':') }; };
   for (const m of rows) actors[m.agent!] = now.getTime() - +new Date(m.created_at) < ACTIVE_MS ? parse(m) : { kind: 'idle', detail: '' };
-  for (const w of await workingIn(a, threadId, true)) actors[w.agent] = { kind: 'doing', detail: w.goal.slice(0, 80) }; // a job that is really running beats an old state
+  for (const w of await workingIn(a, threadId, true)) actors[w.agent] = { kind: 'doing', detail: w.goal.slice(0, 400) }; // a job that is really running beats an old state
   const events: Flow['events'] = rows.map((m) => ({ agent: m.agent, ...parse(m), at: new Date(m.created_at).toISOString() }));
   if (th?.client_id) for (const e of await a.dal.find<{ at: Date | string; after: { stage?: string } | null }>('audit_log', { action: 'client.stage_changed', entity: `counterparty:${th.client_id}` })) events.push({ agent: null, kind: 'stage', detail: e.after?.stage ?? '', at: new Date(e.at).toISOString() });
   return { stages: await stageList(a), stage: client?.stage ?? null, client: client?.name ?? null, actors, events: events.sort((x, y) => +new Date(y.at) - +new Date(x.at)).slice(0, EVENTS) };

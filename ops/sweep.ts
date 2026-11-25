@@ -19,6 +19,8 @@ import { sweepRepeatsOften } from '../chat/repeat.ts';
 import { proposePricesOften } from '../extraction/priceproposal.ts';
 import { proposeLessonsOften } from '../agents/lessons.ts';
 import { listTenantIds, TenantDal, type Queryable } from '../tenancy/dal.ts';
+import { useModel } from '../agents/llm.ts';
+import { modelIdFor } from '../config/models.ts';
 import type { ChatDeps } from '../chat/chat.ts';
 
 // The background pass: once a minute, for every business, the helpers' standing checks, the sweeps that PREPARE previews, the operator and the waiting jobs.
@@ -28,6 +30,7 @@ export function startSweep(db: Queryable, d: ChatDeps, mail?: Mailer, base?: str
   const busy = new Set<string>();
   const pass = async (id: string) => {
     const dal = new TenantDal(db, id);
+    useModel(await modelIdFor(dal)); // this business's chosen assistant, for everything this pass starts (undefined: the host's model)
     beat(dal.tenantId); // the Helpers tab says when the background pass last visited
     if (await allPaused(dal)) return; // the big red button: nothing automatic runs
     await runLoops(dal, d).catch(() => 0); // the helpers' recurring checks put alerts in the Inbox; they never send or change anything

@@ -5,7 +5,7 @@ const COLOUR = '(#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})($|[^0-9a-zA-Z
 const message = 'No raw colour values in web code. Use a design token (var(--name)).';
 
 export default tseslint.config(
-  { ignores: ['node_modules/**', 'design/**'] },
+  { ignores: ['node_modules/**', 'design/**', 'desktop/**'] }, // desktop: the Electron shell (CommonJS) and its generated connector bundle
   ...tseslint.configs.recommended,
   {
     files: ['web/**'],

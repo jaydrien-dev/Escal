@@ -24,7 +24,7 @@ export function signupPage(c: Ctx, o: { error?: string; next?: string; name?: st
 }
 
 /** The two tabs of the Organisation page. The second one (all the business's settings) is for admins. */
-export const orgTabs = (c: Ctx, cur: 'overview' | 'settings' | 'memory', admin: boolean) => { const l = (href: string, id: string, key: string) => `<a href="${href}"${cur === id ? ' aria-current="page"' : ''}>${esc(t(c.lang, key))}</a>`; return `<nav class="seg orgtabs" aria-label="${esc(t(c.lang, 'tab.organisation'))}">${l('/organisation', 'overview', 'org.overview')}${admin ? l('/organisation/settings', 'settings', 'org.settingsTitle') : ''}${l('/memory', 'memory', 'tab.memory')}</nav>`; };
+export const orgTabs = (c: Ctx, cur: 'mybusiness' | 'overview' | 'settings' | 'memory', admin: boolean) => { const l = (href: string, id: string, key: string) => `<a href="${href}"${cur === id ? ' aria-current="page"' : ''}>${esc(t(c.lang, key))}</a>`; return `<nav class="seg orgtabs" aria-label="${esc(t(c.lang, 'tab.organisation'))}">${l('/mybusiness', 'mybusiness', 'tab.mybusiness')}${l('/organisation', 'overview', 'org.overview')}${admin ? l('/organisation/settings', 'settings', 'org.settingsTitle') : ''}${l('/memory', 'memory', 'tab.memory')}</nav>`; };
 
 export interface OrgView { state: OrgState; join: JoinStatus; asks: JoinAsk[]; base: string; created?: boolean; prefill?: string; open?: 'create' | 'join' | 'leave'; members?: Member[]; now?: Date; warning?: boolean }
 

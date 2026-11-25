@@ -1,3 +1,4 @@
+import { canvasCss, clientsCss, landingCss } from './canvas-css.ts';
 import { cssVariables } from './tokens.ts';
 
 // Colours come from the Ledger variables only. Sizes are in rem so text can scale to 200%.
@@ -13,7 +14,9 @@ a{color:var(--brand)}
 .skip{position:absolute;left:var(--space-2);top:-6rem;background:var(--surface-0);padding:var(--space-2);z-index:10}
 .skip:focus{top:var(--space-2)}
 .app{min-height:100vh}
-main{padding:var(--space-4);padding-bottom:calc(var(--space-8) + 4.5rem);max-width:60rem;overflow-wrap:anywhere}
+main{padding:var(--space-4) clamp(var(--space-4),3vw,var(--space-8));padding-bottom:calc(var(--space-8) + 4.5rem);max-width:none;overflow-wrap:anywhere}
+/* A page of plain text keeps a readable line; grids, canvases and cards use the whole width (founder, 24 Nov 2026: the right side of every page was empty). */
+main>p,main>ul,main>ol,main>form,main>h1,main>h2,main>.banner,main>.summary{max-width:60rem}
 .tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--surface-0);border-top:0.0625rem solid var(--border-subtle);z-index:5}
 .tabs a{flex:1;min-height:3.5rem;display:flex;align-items:center;justify-content:center;text-align:center;padding:var(--space-1) var(--space-2);color:var(--body);text-decoration:none;font-size:var(--label-size);line-height:var(--label-line);font-weight:var(--label-weight);border-top:0.25rem solid transparent}
 .tabs a[aria-current=page]{color:var(--brand);border-top-color:var(--brand);font-weight:700}
@@ -384,4 +387,4 @@ a.btn.leave,button.leave{background:var(--danger);border-color:var(--danger);col
 
 `;
 
-export const css = cssVariables() + base + ops + chat;
+export const css = cssVariables() + base + ops + chat + canvasCss + clientsCss + landingCss;

@@ -52,7 +52,7 @@ test.skipIf(!findBrowser())('the form card in a real browser: placement, scrolli
       const remember = (await card.locator('.remember').boundingBox())!, done = (await card.locator('button.primary').boundingBox())!;
       expect(remember.x + remember.width / 2, `${name}: remember is left of Done`).toBeLessThan(done.x);
       expect(done.y + done.height, `${name}: Done is visible without scrolling`).toBeLessThanOrEqual(vp.height);
-      expect(await page.locator('textarea[name=text]').isVisible(), `${name}: the message box is still there`).toBe(true);
+      expect(await page.locator('.cl-agent').count(), `${name}: the helper cards are still on the screen`).toBe(6); // the question card does not replace the team board
       expect(await card.locator('input[type=password]').inputValue()).toBe(''); // a secret is never prefilled
       await ctx.close();
     }

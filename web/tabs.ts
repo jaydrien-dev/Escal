@@ -14,14 +14,17 @@ import { getOrganisation, updateOrganisation } from '../accounts/organisation.ts
 import { AGENT_NAME, AGENTS, allPaused, pausedAgents, setAgentPaused, setAllPaused, type Pausable } from '../agents/core.ts';
 import { loopStates, setLoopOn } from '../agents/loops.ts';
 import { setMarginThreshold } from '../agents/sales.ts';
-import { recentTasks } from '../agents/team.ts';
+import { recentTasks, startFromChat, startTask } from '../agents/team.ts';
+import { surpriseGoal } from '../strategy/surprise.ts';
 import { sttEnabled } from '../chat/transcribe.ts';
 import { clientJobs, draftStatusUpdate, getJob, jobLinks, jobTimes, moveClient, whatBlocksClosing } from '../chat/jobs.ts';
 import { homeHints } from './suggest.ts';
 import { applySeed, makeSeed } from '../seed/seed.ts';
 import { LOST, broughtInBy, getClient, peopleWithAccess, pickUp, setClientEmail, setStages, shareClient, stageList, unshareClient } from '../chat/clients.ts';
 import { draftText, addJob, addNote, bulkWaiting, prepareMessage, doAll, doIt, sendingOn, setSending, finishJob, listJobs, listNotes, listPayments, markPayment, checkPayment, notThis, paymentsNeedCheck, promoteNote, setPaymentsNeedCheck, waitingApprovals, markSupplierPaid } from '../chat/session.ts';
-import { deleteSession, messages, newThread, send, sessions, startSession, thread, type ChatDeps } from '../chat/chat.ts';
+import { deleteSession, messages, newThread, send, sessions, startSession, teamThread, thread, type ChatDeps } from '../chat/chat.ts';
+import { teamData, TEAM } from './clients.ts';
+import { areaHead, areaPage, type Area } from './areas.ts';
 import { activeRepeat, setRepeat, stopRepeat } from '../chat/repeat.ts';
 import { FLAGS, isEnabled, setFlag } from '../config/flags.ts';
 import { allowance, allowRoutine, autopilotList, autopilotOn, setAllowance, setAutopilot, setKindRevoked } from '../chat/autopilot.ts';
@@ -42,7 +45,7 @@ import { fileNew, filingCsv, filingJson, filingView, MONTH, monthView, previousM
 import { describe, interpret, lookup, SOURCES, type Query, type Source } from '../memory/lookup.ts';
 import { bizView, myBusinessPage } from './mybusiness.ts';
 import { setStep, type StepStatus } from '../compliance/errands.ts';
-import { beginBusiness, ideaChosen, startRunning } from '../plan/plan.ts';
+import { beginBusiness, ensureBizThread, ideaChosen, startRunning, switchToSurprise } from '../plan/plan.ts';
 import { removeStripeKey, removeWebhookSecret, saveStripeKey, saveWebhookSecret, syncStripe } from '../accounting/stripe.ts';
 import { artifactFile, getArtifact, listArtifacts } from '../artifacts/artifacts.ts';
 import { connectorStatuses } from '../integrations/status.ts';
@@ -77,7 +80,9 @@ import { flowOf } from './flow.ts';
 import { chosenModel, modelChoices, setModelChoice } from '../config/models.ts';
 import { alertEmail, computerLimit, dailyLimit, moneyLimit, setMoneyLimit, spendToday, setAlertEmail, setComputerLimit, setDailyLimit, setSpendCaps, spendCaps, setUtcOffset, utcOffsetMinutes } from '../config/usage.ts';
 import { t } from './i18n.ts';
-import type { Ctx } from './pages.ts';
+import { esc, page as shellPage, type Ctx } from './pages.ts';
+import { setSiteAllow } from '../portals/allow.ts';
+import { hasConnectorKey, computerOf, listLocalJobs, newConnectorKey, sendLocalJob } from '../connector/hub.ts';
 import { businessPage, chatPage, deletePage, inviteDonePage, memoryPage, orgSettingsPage, userSettingsPage, jobPage, type BusinessView, type ChatView, type JobView, type MemoryView, type ItemView, type Notice, type SettingsView } from './tab-pages.ts';
 
 // Routes and data for Chat, Business and Settings. Every change goes through the existing service functions,
@@ -88,7 +93,7 @@ export interface Route { a: Actor; c: Ctx; url: URL; post: boolean; req: Incomin
 export type Reply = { status: number; html: string } | { to: string } | { stream: { body: ReadableStream<Uint8Array>; type: string; abort: () => void } } | { file: { name: string; bytes: Buffer; type: string; inline?: boolean } };
 
 const USER_PATH = /^\/settings\/(profile|password|signout-all|mfa|away)(\/|$)/;
-const OK_KEYS = ['profile.saved', 'goals.added', 'goals.removed', 'pause.nowOn', 'pause.nowOff', 'import.ready', 'trust.asked', 'away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied'];
+const OK_KEYS = ['profile.saved', 'goals.added', 'goals.removed', 'pause.nowOn', 'pause.nowOff', 'import.ready', 'trust.asked', 'away.set', 'away.ended', 'loops.nowOn', 'loops.nowOff', 'wf.turnedOn', 'wf.nowReal', 'wf.nowPractice', 'sites.added', 'sites.removed', 'chat.fileReceived', 'priv.saved', 'priv.ruleAdded', 'priv.ruleRemoved', 'diagram.made', 'settings.saved', 'wf.asked', 'wf.rolledBack', 'members.roleChanged', 'members.roleOffered', 'members.suspended', 'members.reinstated', 'members.offerAccepted', 'mfa.enabled', 'agents.nowPaused', 'agents.nowOn', 'conn.revoked', 'mail.connected', 'wp.connected', 'connect.done', 'wp.picksSaved', 'mail.foldersSaved', 'ops.asked', 'mem.verified', 'mem.corrected', 'mem.correctionAsked', 'mem.archived', 'mem.restored', 'mem.tidied', 'desk.sent'];
 const pausable = (k: string): k is Pausable => (AGENTS as readonly string[]).includes(k);
 const agentKey = (k: string) => k;
 // A saved setting comes back to where it lives (17 Nov 2026): personal ones to User settings, member changes to the Organisation page, the rest to Organisation settings.
@@ -214,7 +219,7 @@ async function settingsView(a: Actor, mfaSecret?: string, choosing?: { id: strin
     admin: a.role === 'admin', mfaEnabled: a.mfaEnabled, mfaSecret, warning: await adminWarning(a.dal),
     members: (await a.dal.find<{ id: string; name: string; email: string; status: string }>('profiles')).map((p) => ({ ...p, role: roles.get(p.id) ?? 'employee', me: p.id === a.profileId })),
     memoryAccess: s.memory_approval ?? 'any_employee', margin: s.margin_threshold ?? null, priceMove: s.price_move_threshold ?? null,
-    languages: (org?.languages as string[] | undefined) ?? ['en'], dailyLimit: await dailyLimit(a.dal), models: a.role === 'admin' ? { names: Object.keys(modelChoices()), current: await chosenModel(a) } : undefined, money: a.role === 'admin' ? { limit: await moneyLimit(a.dal), spent: await spendToday(a.dal) } : undefined, spendCaps: a.role === 'admin' ? await spendCaps(a.dal) : undefined, computerMinutes: await computerLimit(a.dal), alertEmail: a.role === 'admin' ? (await alertEmail(a.dal)) ?? '' : undefined, utcHours: (await utcOffsetMinutes(a.dal)) / 60, company: a.role === 'admin' ? await getCompany(a) : undefined, fx: a.role === 'admin' ? Object.values(Object.fromEntries((await listFx(a)).map((r) => [`${r.from}${r.to}`, r]))) : [], stages: await stageList(a), paymentsNeedCheck: await paymentsNeedCheck(a), sendingOn: await sendingOn(a), autopilotOn: await autopilotOn(a.dal), allowance: await allowance(a.dal), bill: a.role === 'admin' ? await billFor(a.dal, new Date().toISOString().slice(0, 7)) : undefined, otherAdmins: a.role === 'admin' ? (await orgMembers(a)).filter((m) => m.role === 'admin' && m.status === 'active' && !m.me).map((m) => ({ id: m.id, name: m.name })) : [], autopilotKinds: await autopilotList(a.dal), connectors: await connectorStatuses(a.dal),
+    languages: (org?.languages as string[] | undefined) ?? ['en'], dailyLimit: await dailyLimit(a.dal), computer: a.role === 'admin' ? { key: await hasConnectorKey(a.dal), on: computerOf(a.dal.tenantId), jobs: (await listLocalJobs(a.dal, 5)).map((j) => ({ id: j.id, what: j.kind === 'agent' ? `${j.agent}` : 'list', folder: j.folder, status: j.status, summary: j.summary, change: j.change })) } : undefined, models: a.role === 'admin' ? { names: Object.keys(modelChoices()), current: await chosenModel(a) } : undefined, money: a.role === 'admin' ? { limit: await moneyLimit(a.dal), spent: await spendToday(a.dal) } : undefined, spendCaps: a.role === 'admin' ? await spendCaps(a.dal) : undefined, computerMinutes: await computerLimit(a.dal), alertEmail: a.role === 'admin' ? (await alertEmail(a.dal)) ?? '' : undefined, utcHours: (await utcOffsetMinutes(a.dal)) / 60, company: a.role === 'admin' ? await getCompany(a) : undefined, fx: a.role === 'admin' ? Object.values(Object.fromEntries((await listFx(a)).map((r) => [`${r.from}${r.to}`, r]))) : [], stages: await stageList(a), paymentsNeedCheck: await paymentsNeedCheck(a), sendingOn: await sendingOn(a), autopilotOn: await autopilotOn(a.dal), allowance: await allowance(a.dal), bill: a.role === 'admin' ? await billFor(a.dal, new Date().toISOString().slice(0, 7)) : undefined, otherAdmins: a.role === 'admin' ? (await orgMembers(a)).filter((m) => m.role === 'admin' && m.status === 'active' && !m.me).map((m) => ({ id: m.id, name: m.name })) : [], autopilotKinds: await autopilotList(a.dal), connectors: await connectorStatuses(a.dal),
     connections: await listConnections(a.dal),
     away: await awayView(a),
     profile: await (async () => { const [p] = await a.dal.find<{ name: string; email: string; phone: string | null }>('profiles', { id: a.profileId }); return p ? { name: p.name, email: p.email, phone: p.phone } : undefined; })(),
@@ -240,12 +245,34 @@ const num = (raw: string | null, c: Ctx) => {
 
 export async function tabRoute(r: Route): Promise<Reply | undefined> {
   const { a, c, url } = r, p = url.pathname, id = (m: RegExpMatchArray | null) => m?.[1] ?? '';
-  const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|upload|stage|undo|share|unshare|promote|job|note|pay|paycheck|do|doall|no|client|email|prepare|repeat|endbrief|delete))?$`));
+  const thr = p.match(new RegExp(`^/chat/t/(${UUID})(?:/(send|upload|stage|undo|share|unshare|promote|job|note|pay|paycheck|do|doall|no|client|email|prepare|repeat|endbrief|delete|talk|flow))?$`));
   const jobDone = p.match(new RegExp(`^/chat/t/(${UUID})/job/(${UUID})/done$`));
+  const teamId = !r.post && p === '/chat' && !c.locked ? await teamThread(a) : null; // Clients itself shows the team's own chat
   const page = async (tab: 'chat' | 'business' | 'memory' | 'settings', n?: Notice, status = 200): Promise<Reply> => ({
-    status, html: tab === 'memory' ? memoryPage(c, await memoryView(a, url, r.deps.ask), n) : tab === 'chat' ? chatPage(c, { ...(await chatView(a, thr?.[1] ?? null, p === '/chat/all', thr?.[2] === 'client')), forms: thr ? await openForms(a, thr[1]) : [], jobs: thr ? await jobsView(a, thr[1]) : [], prefill: url.searchParams.get('say')?.slice(0, 300) }, n) : tab === 'business' ? businessPage(c, await businessView(a), n) : USER_PATH.test(p) || p === '/settings' ? userSettingsPage(c, await settingsView(a), url.searchParams.get('q') ?? '', n) : orgSettingsPage(c, await settingsView(a), url.searchParams.get('q') ?? '', n),
+    status, html: tab === 'memory' ? memoryPage(c, await memoryView(a, url, r.deps.ask), n) : tab === 'chat' ? chatPage(c, { ...(await chatView(a, thr?.[1] ?? teamId, p === '/chat/all', thr?.[2] === 'client')), forms: thr ? await openForms(a, thr[1]) : [], jobs: thr ? await jobsView(a, thr[1]) : [], team: (thr?.[1] ?? teamId) && thr?.[2] !== 'client' ? await teamData(a, c, (thr?.[1] ?? teamId)!) : undefined, prefill: url.searchParams.get('say')?.slice(0, 300) }, n) : tab === 'business' ? businessPage(c, await businessView(a), n) : USER_PATH.test(p) || p === '/settings' ? userSettingsPage(c, await settingsView(a), url.searchParams.get('q') ?? '', n) : orgSettingsPage(c, await settingsView(a), url.searchParams.get('q') ?? '', n),
   });
   const tab = p.slice(1) as 'chat' | 'business' | 'memory' | 'settings';
+  const area = !r.post ? /^\/(marketing|money|admin)$/.exec(p)?.[1] as Area | undefined : undefined;
+  if (c.locked && !r.post && (p === '/chat' || p.startsWith('/chat/') || area)) return { to: '/mybusiness' }; // Clients, Marketing, Money and Admin stay shut until the business page is filled in
+  if (area) {
+    // Marketing, Money and Admin (founder, 24 Nov 2026): the helpers' cards and log on top, then what the area produces.
+    const voice = !!process.env.STT_API_KEY?.trim();
+    if (area !== 'money') return { status: 200, html: await areaPage(a, c, area, voice) };
+    const head = await areaHead(a, c, 'money', voice), ok = url.searchParams.get('ok') ?? '';
+    return { status: 200, html: a.role === 'admin' ? moneyPage(c, await moneyView(a), /^(money\.paid|money\.stripe\.(saved|removed)|money\.stripe\.read:\d{1,6})$/.test(ok) ? ok : undefined, (url.searchParams.get('err') ?? '').slice(0, 300) || undefined, { tab: 'money', head }) : shellPage(c, t(c.lang, 'tab.money'), `${head}<p class="muted">${esc(t(c.lang, 'area.money.admins'))}</p>`, 'money') };
+  }
+  // Clients (founder, 24 Nov 2026): /chat is the team's own chat with the six helpers across the screen; a client's page is the same screen for that client.
+  if (!r.post && thr?.[2] === 'flow') { const d = await teamData(a, c, thr[1]); return { file: { name: 'flow.json', bytes: Buffer.from(JSON.stringify(d)), type: 'application/json', inline: true } }; }
+  if (r.post && thr?.[2] === 'talk') {
+    // The bar at the bottom: one message to each helper picked. A named helper is honoured by the routing, so the helper's name goes first.
+    const f = await r.form(), text = String(f.get('text') ?? '').trim().slice(0, 4000), picked = [...new Set(f.getAll('agent').map(String))].filter((k) => (TEAM as readonly string[]).includes(k));
+    if (!text || !picked.length) return { to: `/chat/t/${thr[1]}` };
+    const directed = !!(await a.dal.find<{ client_id: string | null }>('chat_threads', { id: thr[1] }))[0]?.client_id || await hasRoom(a, thr[1]);
+    const run = (async () => { for (const k of picked) await send(a, directed ? { ...r.deps, noWork: true } : r.deps, `${k} agent, ${text}`, thr[1]); })();
+    run.catch(() => undefined);
+    await Promise.race([run, new Promise((ok) => setTimeout(ok, 1500))]); // a slow answer shows in the log by itself; a quick refusal is shown
+    return { to: `/chat/t/${thr[1]}` };
+  }
   if (!r.post && p === '/organisation/settings') return a.role === 'admin' ? { status: 200, html: orgSettingsPage(c, await settingsView(a), url.searchParams.get('q') ?? '', notice(r)) } : { to: '/organisation' };
   if (!r.post && p === '/operations') return { to: '/business' };
   // The briefing room (founder, 21 Nov 2026): called from the workspace, the six helpers read the goal, the ones with a question pulse, the owner answers by voice or text, and ends it when all are clear.
@@ -305,7 +332,18 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     } catch (e) { if (e instanceof AccountError) return { to: `/settings/money?err=${encodeURIComponent(e.message)}` }; throw e; }
   }
   if (!r.post && p === '/settings/portals') return a.role === 'admin' ? { status: 200, html: portalsPage(c, await portalsView(a), url.searchParams.get('ok') ? { ok: url.searchParams.get('ok')! } : undefined) } : { to: '/settings' };
-  if (r.post && p === '/mybusiness/start') { const mode = (await r.form()).get('mode'); return { to: `/chat/t/${await beginBusiness(a, mode === 'plan' ? 'plan' : 'ideation')}` }; }
+  if (r.post && p === '/mybusiness/start') { const mode = (await r.form()).get('mode'); const th = await beginBusiness(a, mode === 'plan' ? 'plan' : mode === 'surprise' ? 'surprise' : 'ideation');
+    if (mode === 'surprise') { // the Admin and Research go and find a gap and fill the whole page (strategy/surprise.ts); it runs in the background and the page fills in by itself
+      const goal = surpriseGoal(((await getOrganisation(a))?.country as string | null | undefined) ?? null);
+      if (r.deps.team) await startFromChat(a, r.deps.team, 'admin', goal, th, 'Case: surprise me'); else await startTask(a, 'admin', goal, { threadId: th, context: 'Case: surprise me' });
+    }
+    return { to: '/mybusiness' }; } // the canvas has its own chat box
+  if (r.post && p === '/mybusiness/surprise') {
+    const th = await switchToSurprise(a);
+    const goal = surpriseGoal(((await getOrganisation(a))?.country as string | null | undefined) ?? null);
+    if (r.deps.team) await startFromChat(a, r.deps.team, 'admin', goal, th, 'Case: surprise me'); else await startTask(a, 'admin', goal, { threadId: th, context: 'Case: surprise me' });
+    return { to: '/mybusiness' };
+  }
   if (r.post && p === '/mybusiness/run') { await requireAdmin(a); try { await startRunning(a); } catch (e) { if (e instanceof AccountError) return { to: `/mybusiness?err=${encodeURIComponent(e.message)}` }; throw e; } return { to: '/chat' }; }
   if (r.post && p === '/mybusiness/errand/step') {
     const f = await r.form();
@@ -313,7 +351,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     return { to: '/mybusiness' };
   }
   if (r.post && p === '/mybusiness/stage') { await ideaChosen(a); return { to: '/mybusiness' }; }
-  if (!r.post && p === '/mybusiness') return { status: 200, html: myBusinessPage(c, await bizView(a)) };
+  if (!r.post && p === '/mybusiness') { await ensureBizThread(a); return { status: 200, html: myBusinessPage(c, await bizView(a)) }; } // there is always a chat with the Admin here
   if (!r.post && p === '/search') return { status: 200, html: searchPage(c, await searchAll(a, url.searchParams.get('q') ?? '')) };
   // The filing system, kept by the Admin helper: the tree, and two downloads so the business can always take its filing with it.
   // A quote as a document to print or save as a PDF (client-facing numbers only).
@@ -472,8 +510,13 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
         void meeting.finished?.catch(() => undefined); // the minutes are written while the person does something else
         if (r.deps.assist && !meeting.handled) void processPending(a, r.storage, r.deps.assist).then(() => proposePricesAll(a.dal)).catch(() => undefined);
       }
-      if (text || !hasFile) await send(a, directed ? { ...r.deps, noWork: true } : r.deps, text, thr[1]);
-      return hasFile ? done(`/chat/t/${thr[1]}`, 'chat.fileReceived') : { to: `/chat/t/${thr[1]}` };
+      const back = String(fd.get('next') ?? url.searchParams.get('next') ?? '') === '/mybusiness'; // the My business chat box sends from its own page and comes back to it
+      if (text || !hasFile) {
+        const run = send(a, directed ? { ...r.deps, noWork: true } : r.deps, text, thr[1]);
+        if (back) { run.catch((e) => a.dal.insert('chat_messages', { id: randomUUID(), role: 'agent', author: null, content: e instanceof AccountError ? e.message : 'Something went wrong on my side and I could not answer. Nothing was changed. Please try again.', label: null, agent: 'admin', thread_id: thr[1] }).catch(() => undefined)); await Promise.race([run, new Promise((ok) => setTimeout(ok, 1500))]); } // a slow answer arrives by itself (live update); a quick refusal is shown
+        else await run;
+      }
+      return back ? { to: '/mybusiness' } : hasFile ? done(`/chat/t/${thr[1]}`, 'chat.fileReceived') : { to: `/chat/t/${thr[1]}` };
     }
     if (thr?.[2] === 'upload') {
       const file = (await upload(r)).get('file');
@@ -547,7 +590,7 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     if (p === '/settings/stages') { await setStages(a, ((await r.form()).get('stages') ?? '').split(/\r?\n/)); return done('/settings', 'settings.saved'); }
     if (p === '/settings/autopilot/kind') { const f = await r.form(); await setKindRevoked(a, String(f.get('kind')), f.get('stop') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/allowance/routine') { await allowRoutine(a); return done('/settings', 'settings.saved'); }
-    if (p === '/settings/allowance') { const f = await r.form(); await setAllowance(a, f.getAll('kind').map(String), Number(f.get('limit') || 0), String(f.get('currency') || 'MYR'), Number(f.get('daily') || 0)); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/allowance') { const f = await r.form(); await setAllowance(a, f.getAll('kind').map(String), Number(f.get('limit') || 0), String(f.get('currency') || 'MYR'), Number(f.get('daily') || 0), f.get('silence') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/autopilot') { await setAutopilot(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/sending') { await setSending(a, (await r.form()).get('on') === '1'); return done('/settings', 'settings.saved'); }
     if (p === '/settings/away') {
@@ -573,6 +616,8 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
       await addPortal(a, { name: f.get('name') ?? '', url: f.get('url') ?? '', username: f.get('username') ?? '', password: f.get('password') ?? '', extraOrigins: (f.get('extra') ?? '').split(/\s+/).filter(Boolean), understood: f.get('understood') === '1' });
       return { to: '/settings/portals?ok=portals.added' };
     }
+    const pa = p.match(new RegExp(`^/settings/portals/(${UUID})/allow$`));
+    if (pa) { await setSiteAllow(a, pa[1], (await r.form()).getAll('word').map(String)); return { to: '/settings/portals?ok=settings.saved' }; }
     const ps = p.match(new RegExp(`^/settings/portals/(${UUID})/(paused|approved|retired)$`));
     if (ps) { await setPortalStatus(a, ps[1], ps[2] as 'paused' | 'approved' | 'retired'); return { to: '/settings/portals' }; }
     const pr = p.match(new RegExp(`^/settings/portals/recipe/(${UUID})/(approve|retire)$`));
@@ -595,6 +640,8 @@ export async function tabRoute(r: Route): Promise<Reply | undefined> {
     if (p === '/settings/alert-email') { await setAlertEmail(a, (await r.form()).get('email') ?? ''); return done('/settings', 'settings.saved'); }
     if (p === '/settings/spend-caps') { const f = await r.form(); const n = (k: string) => (f.get(k) ?? '').trim() === '' ? null : Number(f.get(k)); await setSpendCaps(a, { action: n('action'), day: n('day') }); return done('/settings', 'settings.saved'); }
     if (p === '/settings/money-limit') { await setMoneyLimit(a, Number((await r.form()).get('amount') || 0)); return done('/settings', 'settings.saved'); }
+    if (p === '/settings/computer/key') { const key = await newConnectorKey(a); return { status: 200, html: shellPage(c, t(c.lang, 'desk.title'), `<h1>${esc(t(c.lang, 'desk.title'))}</h1><p>${esc(t(c.lang, 'desk.keyNote'))}</p><p><code>${esc(key)}</code></p><p><a href="/organisation/settings">${esc(t(c.lang, 'settings.save'))}</a></p>`, 'settings') }; }
+    if (p === '/settings/computer/list') { await sendLocalJob(a, { kind: 'list_folder', folder: (await r.form()).get('folder') ?? '' }); return done('/settings', 'desk.sent'); }
     if (p === '/settings/model') { await setModelChoice(a, (await r.form()).get('model') ?? ''); return done('/settings', 'settings.saved'); }
     if (p === '/settings/limit') { await setDailyLimit(a, Number((await r.form()).get('limit'))); return done('/settings', 'settings.saved'); }
     if (p === '/settings/openweb') { await setOpenWeb(a, (await r.form()).get('on') === 'yes'); return done('/settings', 'settings.saved'); }

@@ -15,10 +15,10 @@ const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;
 export const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => ENTITIES[c]);
 
 // Four tabs (founder, 8 and 14 Nov 2026): Inbox, Chat, Helpers, Settings. Memory and privacy, and the helpers and rules, are pages reached from Settings.
-export const TABS = ['inbox', 'chat', 'mybusiness', 'organisation'] as const; // the Helpers tab was removed on 21 Nov 2026 (founder); the Helpers page was removed entirely the same day // the Inbox is the first tab and the landing page again (founder, 19 Nov 2026: the owner mostly approves; Chat is for hands-on work)
-export type Tab = (typeof TABS)[number] | 'helpers' | 'settings' | 'memory' | 'inbox' | 'business' | 'search' | 'artifacts' | 'account';
+export const TABS = ['inbox', 'chat', 'marketing', 'money', 'admin', 'organisation'] as const; // My business is the first tab of Organisation (founder, 24 Nov 2026); "chat" is the Clients tab // the Helpers tab was removed on 21 Nov 2026 (founder); the Helpers page was removed entirely the same day // the Inbox is the first tab and the landing page again (founder, 19 Nov 2026: the owner mostly approves; Chat is for hands-on work)
+export type Tab = (typeof TABS)[number] | 'mybusiness' | 'helpers' | 'settings' | 'memory' | 'inbox' | 'business' | 'search' | 'artifacts' | 'account';
 
-export interface Ctx { lang: Lang; path: string; waiting?: number; notes?: Note[]; paused?: boolean; admin?: boolean }
+export interface Ctx { lang: Lang; path: string; waiting?: number; notes?: Note[]; paused?: boolean; admin?: boolean; locked?: boolean }
 export interface CardData { ap: ApprovalRow; names: Map<string, string> }
 
 const THEME = colour('brand');
@@ -30,8 +30,8 @@ const show = (v: unknown): string => v === null || v === undefined ? '—'
   : typeof v === 'object' ? Object.entries(v).map(([k, x]) => `${human(k)}: ${show(x)}`).join(', ') : String(v);
 
 export function page(c: Ctx, title: string, body: string, activeTab?: Tab): string {
-  const active = activeTab === 'business' || activeTab === 'artifacts' ? 'account' : activeTab === 'settings' || activeTab === 'memory' || activeTab === 'helpers' ? 'organisation' : activeTab; // pages reached from User settings keep no tab lit; business-wide pages belong to the Organisation tab
-  const nav = active === undefined ? '' : `<nav class="tabs" aria-label="${esc(t(c.lang, 'nav.label'))}">${TABS.map((x) =>
+  const active = activeTab === 'business' || activeTab === 'artifacts' ? 'account' : activeTab === 'settings' || activeTab === 'memory' || activeTab === 'helpers' || activeTab === 'mybusiness' ? 'organisation' : activeTab; // pages reached from User settings keep no tab lit; business-wide pages belong to the Organisation tab
+  const nav = active === undefined ? '' : `<nav class="tabs" aria-label="${esc(t(c.lang, 'nav.label'))}">${TABS.map((x) => (x === 'chat' || x === 'marketing' || x === 'money' || x === 'admin') && c.locked ? `<span class="locked" aria-disabled="true" title="${esc(t(c.lang, 'cl.locked'))}">${esc(t(c.lang, `tab.${x}`))}</span>` :
     `<a href="/${x}"${x === active ? ' aria-current="page"' : ''}${x === 'chat' && c.notes?.some((n) => n.briefing) ? ` class="pulse" title="${esc(t(c.lang, 'briefing.pulse'))}"` : ''}>${esc(t(c.lang, `tab.${x}`))}${x === 'inbox' && c.waiting ? ` <span class="count" aria-label="${esc(t(c.lang, 'inbox.waitingN', { n: c.waiting }))}">${c.waiting}</span>` : ''}</a>`).join('')}</nav>`;
   const langs = LANGS.map((l) => `<a href="${esc(c.path)}?lang=${l}" lang="${l}"${l === c.lang ? ' aria-current="true"' : ''}>${LANG_NAMES[l]}</a>`).join('');
   const out = active === undefined ? '' : `<form method="post" action="/logout"><button>${esc(t(c.lang, 'logout'))}</button></form>`;

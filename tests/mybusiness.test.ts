@@ -47,7 +47,7 @@ test.skipIf(!findBrowser())('My business fits a phone and a desktop, and the fiv
       await p.setContent(html);
       expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${name}: no sideways scroll`).toBe(true);
       const tops = await p.$$eval('nav.tabs a', (as) => as.map((a) => Math.round(a.getBoundingClientRect().top)));
-      expect(tops).toHaveLength(4);
+      expect(tops).toHaveLength(6);
       if (name === 'phone') expect(new Set(tops).size, 'the tabs share one row on a phone').toBe(1);
       const words = await p.$$eval('nav.tabs a', (as) => as.map((a) => [a.textContent!.trim(), a.getBoundingClientRect().height]));
       if (name === 'phone') for (const [w, h] of words as [string, number][]) expect(h, `"${w}" is not broken across lines`).toBeLessThan(70);

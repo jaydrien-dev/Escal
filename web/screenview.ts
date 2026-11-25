@@ -88,7 +88,7 @@ $$('[data-dy]',pad).forEach(function(k){k.addEventListener('click',function(){po
 return{note:say,set:setId,stop:function(){live=false;clearTimeout(timer);unstream()},start:function(){if(!live){live=true;go(0)}},id:function(){return id}}}
 $$('.screen[data-mode="tile"]').forEach(function(r){var v=View(r);v.set(r.getAttribute('data-id'))});
 $$('.screen[data-mode="full"][data-fixed]').forEach(function(r){var v=View(r);v.set(r.getAttribute('data-id'))});
-var stage=$('.screen-stage[data-thread]'),shell=$('.chat-shell');
+var stage=$('.screen-stage[data-thread]'),shell=$('.chat-shell')||$('.cl-shell');
 if(stage&&shell){
 var root=$('.screen',stage),v=View(root),bar=$('.screen-tabs',stage),home=$('.screen-home',stage),note=$('.home-note',stage),T=JSON.parse(stage.getAttribute('data-text')||'{}'),N=JSON.parse(stage.getAttribute('data-names')||'{}'),picked='home',known={},info={},ended={},list=[],listTimer=0,asked='';
 var sw=$$('[data-layout]');
@@ -162,8 +162,8 @@ function homePanel(c: Ctx, h: HomeFacts): string {
 }
 
 /** The chat's screen panel: always there. A Home tab (always first, always visible) and one tab for each helper that is using a screen; a new screen is switched to by itself, and Home comes back when it ends. */
-export function screenStage(c: Ctx, threadId: string, home: HomeFacts = { sending: false, usage: null }): string {
-  return `<section class="screen-panel screen-stage" data-thread="${esc(threadId)}" ${attr(c)} aria-label="${esc(t(c.lang, 'screen.title'))}"><div class="screen-tabs" role="tablist"><button type="button" class="screen-tab on">${esc(t(c.lang, 'screen.js.home'))}</button></div>${homePanel(c, home)}${view(c, { id: '', mode: 'full', hidden: true })}</section>`;
+export function screenStage(c: Ctx, threadId: string, home: HomeFacts = { sending: false, usage: null }, homeHtml?: string): string {
+  return `<section class="screen-panel screen-stage" data-thread="${esc(threadId)}" ${attr(c)} aria-label="${esc(t(c.lang, 'screen.title'))}"><div class="screen-tabs" role="tablist"><button type="button" class="screen-tab on">${esc(t(c.lang, 'screen.js.home'))}</button></div>${homeHtml !== undefined ? `<div class="screen-home">${homeHtml}</div>` : homePanel(c, home)}${view(c, { id: '', mode: 'full', hidden: true })}</section>`;
 }
 export function layoutSwitch(c: Ctx): string {
   return `<div class="layouts" role="group" aria-label="${esc(t(c.lang, 'screen.layout'))}"><span class="muted">${esc(t(c.lang, 'screen.title'))}</span>`

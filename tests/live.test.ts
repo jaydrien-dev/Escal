@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { expect, test } from 'vitest';
 import { totpNow } from '../accounts/crypto.ts';
-import { raiseBriefing } from '../chat/briefing.ts';
 import { createClient } from '../chat/clients.ts';
 import { onWrite, TenantDal } from '../tenancy/dal.ts';
 import { listen } from '../web/server.ts';
@@ -99,7 +98,7 @@ test('the live channel needs a signed-in person, and the pages carry the zones a
     expect(home.text).toContain('data-live-zone="side"');
     const th = await createClient(s.o.actor, 'Acme', { email: 'a@acme.test' });
     const chat = await s.go(`/chat/t/${th.threadId}`);
-    for (const z of ['data-live-zone="chat"', 'data-live-zone="side"', 'data-live-zone="ctx"', `data-base="/chat/t/${th.threadId}"`]) expect(chat.text).toContain(z); // a client's workspace has the briefing room, not a typing box    expect(chat.res.headers.get('content-security-policy')).toContain(PUSH_CSP_HASH);
+    for (const z of ['data-live-zone="side"', 'data-live-zone="forms"']) expect(chat.text).toContain(z); // the client list and the helpers' questions update live (24 Nov 2026: no chat window) // a client's workspace has the briefing room, not a typing box    expect(chat.res.headers.get('content-security-policy')).toContain(PUSH_CSP_HASH);
     expect(chat.res.headers.get('content-security-policy')).toContain("connect-src 'self'");
     expect(chat.text).not.toMatch(/\{"|undefined|\[object/);
   } finally { s.server.close(); }
@@ -176,32 +175,27 @@ test('a job opened for a client has a page: the link on the client page opens it
   } finally { s.server.close(); }
 });
 
-test('a client workspace is steered by briefings: the room opens from one button, there is no typing box, typed messages are refused, Stop closes it, the tab pulses for a waiting briefing, and the helper cards show a state', async () => {
+test('a client page on Clients: six helper cards that say what each is doing, no briefing room and no typing box; the bar sends to the helper picked, and the flow is a small JSON', async () => {
   const s = await boot();
   try {
     const th = await createClient(s.o.actor, 'Acme', { email: 'a@acme.test' }), me = `/chat/t/${th.threadId}`;
     const page = (await s.go(me)).text;
-    expect(page).toContain('data-room="open"'); expect(page).toContain('class="room"'); expect(page).toContain(`${me}/endbrief`);
-    expect(page).toContain('class="composer"'); // a small box is back (24 Nov): ask, answer, decide; the briefing button stays beside it
-    expect(page).toContain('class="card-state"'); // each of the six helper cards says what that helper is doing
+    expect(page).not.toContain('data-room="open"'); expect(page).not.toContain('class="composer"'); // briefings and the typing box left the client's page (24 Nov 2026)
+    expect(page.match(/class="cl-agent"/g)).toHaveLength(6); expect(page).toContain('class="cl-cap"'); // each of the six helper cards says what that helper is doing
     const before = (await s.o.actor.dal.find('chat_messages', { thread_id: th.threadId })).length;
-    await s.go(`${me}/send`, { text: 'quote him 500 of item-one' });
-    expect((await s.o.actor.dal.find('chat_messages', { thread_id: th.threadId })).length).toBeGreaterThan(before); // a typed message is taken, not refused
-    expect(JSON.parse((await s.go(`${me}/room/state`)).text)).toMatchObject({ open: false }); // the room is closed until it is called
-    expect(JSON.parse((await s.go(`${me}/room/start`, { text: 'Win the order' })).text).error).toContain('no model'); // no model set up: said plainly, nothing pretended
-    const id = (await raiseBriefing(s.o.actor.dal, th.threadId, { scope: 'goal', goal: 'x', questions: [{ key: 'a', ask: 'A?' }] }))!;
-    expect((await s.go('/inbox')).text).toMatch(/<a href="\/chat" class="pulse"/); // the Workspace tab pulses while a briefing card waits
-    await s.go(`${me}/endbrief`, {});
-    expect((await s.o.actor.dal.find<{ status: string }>('approvals', { id }))[0].status).toBe('rejected'); // Stop closes it
-    expect((await s.go('/inbox')).text).not.toContain('class="pulse"');
+    await s.go(`${me}/talk`, { agent: 'admin', text: 'quote him 500 of item-one' });
+    expect((await s.o.actor.dal.find('chat_messages', { thread_id: th.threadId })).length).toBeGreaterThan(before); // the message reached the thread, addressed to the helper picked
+    const flow = JSON.parse((await s.go(`${me}/flow`)).text) as { states: Record<string, { state: string }>; log: string };
+    expect(Object.keys(flow.states).sort()).toEqual(['accounting', 'admin', 'marketing', 'research', 'sales', 'secretary']); expect(flow.log).toContain('quote him 500 of item-one');
+    expect((await s.go(`${me}/talk`, { text: 'nobody picked' })).res.status).toBe(303); // no helper picked: nothing is sent
   } finally { s.server.close(); }
 });
 
-test('the workspace home: pull clients from email, start a briefing from a big box, and delete a session (hidden, never erased)', async () => {
+test('Clients: pull clients from email, the briefing route still answers plainly, and a session can be deleted (hidden, never erased)', async () => {
   const s = await boot();
   try {
     const home = (await s.go('/chat')).text;
-    expect(home).toMatch(/Your team(&#39;|')s workspace/); expect(home).toContain('action="/chat/pull"'); expect(home).toContain('action="/chat/briefing"'); expect(home).toContain('class="bigbox"');
+    expect(home).toContain('Your team'); expect(home).toContain('action="/chat/pull"'); expect(home).not.toContain('class="bigbox"'); // no briefing box on Clients
     expect(home).not.toContain('action="/chat/client"'); expect(home).not.toContain('name="email"'); expect(home).not.toContain('What would you like to do?');
     const none = await s.go('/chat/pull', {});
     expect(none.res.status).toBe(400); expect(none.text).toContain('No mailbox is connected'); // said plainly, nothing pretended

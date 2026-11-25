@@ -4,6 +4,7 @@ import { adminActor } from '../agents/operator.ts';
 import { startSwarm } from '../agents/swarm.ts';
 import type { ExtraTool, TeamDeps } from '../agents/team.ts';
 import { appendAudit } from '../audit/audit.ts';
+import { getApproval } from '../approvals/approvals.ts';
 import { fence, orderLike } from '../config/untrusted.ts';
 import { CASE_FRESH_HOURS, MAX_CASES_PER_RUN } from '../config/asks.ts';
 import type { Actor } from '../accounts/accounts.ts';
@@ -30,7 +31,22 @@ export function caseTools(_a: Actor, threadId: string | null, d: { quoter?: Quot
     },
     async run(args) {
       const kind = String(args.kind);
+      // Never a second preview of what already waits, nor a new quote for an email that was already quoted and approved (found live, 23 Nov: the team, restarted by a briefing, made the same quote and reply twice more).
+      const msgs = await _a.dal.find<{ seq: number | string; role: string; author: string | null; content: string; approval_id: string | null; created_at: Date | string }>('chat_messages', { thread_id: threadId });
+      for (const m of msgs) {
+        if (!m.approval_id) continue;
+        const ap = await getApproval(_a.dal, m.approval_id).catch(() => undefined);
+        if (!ap || (ap.status !== 'pending' && ap.status !== 'escalated')) continue;
+        const ref = ap.proposal.source.ref ?? '';
+        const waits = ref.startsWith('quote:') ? 'quote' : ref.startsWith('message:') ? (await _a.dal.find<{ content: { kind?: string } }>('agent_outputs', { id: ref.slice(8) }))[0]?.content?.kind : undefined;
+        if (waits === kind) return `Not made: a ${kind} preview for this client is already waiting in this chat. Do not make another. Say that it waits for a person to press "Do it" or "Not this".`;
+      }
       if (kind === 'quote') {
+        const mail = msgs.filter(isClientMail).sort((x, y) => Number(x.seq) - Number(y.seq)).at(-1);
+        const th = (await _a.dal.find<{ client_id: string | null }>('chat_threads', { id: threadId }))[0];
+        const mine = new Set((await _a.dal.find<{ id: string; client_id: string; status: string }>('quotes', { client_id: th?.client_id ?? '' })).filter((q) => q.status === 'approved').map((q) => `quote:${q.id}`));
+        const done = (await _a.dal.find<{ action: string; entity: string; at: Date | string }>('audit_log', { action: 'quote.approved' })).filter((e) => mine.has(e.entity)).map((e) => +new Date(e.at));
+        if (mail && done.some((t) => t > +new Date(mail.created_at))) return 'Not made: a quote for this client was already approved after their last email. Do not make another; say so, and a person can ask for a new one if the client changed the request.';
         if (!d.quoter) return 'Error: quotes cannot be prepared right now. Say in the chat what is needed instead.';
         const request = String(args.request ?? '').trim().slice(0, 2000);
         if (!request) return 'Error: give the request in words.';

@@ -6,7 +6,6 @@ import { chromium } from 'playwright-core';
 import { expect, test } from 'vitest';
 import { totpNow } from '../accounts/crypto.ts';
 import { findBrowser } from '../evals/portal/browser.ts';
-import { chatPage, type ChatView } from '../web/tab-pages.ts';
 import { inboxPage } from '../web/pages.ts';
 import { listen } from '../web/server.ts';
 import { storage } from './fixtures.ts';
@@ -64,11 +63,7 @@ test.skipIf(!findBrowser())('the extras are small, open only when asked, and fit
       const th = (await page.locator('.thumb').first().boundingBox())!;
       expect(th.width).toBeLessThan(48); expect(th.height).toBeLessThan(60);
       await page.screenshot({ path: join(SHOTS, `polish-${name}-plan.png`) });
-      const view: ChatView = { mode: 'session', hasMore: false, voice: false, sessions: [], current: { id: crypto.randomUUID(), title: 'Ann Lee', sends: true, client: undefined },
-        messages: [{ role: 'agent', agent: 'sales', label: null, content: 'Quote QUO-2026-0001 for Ann Lee\n500 x item-one @ 12.00 = 6,000.00 MYR', waiting: crypto.randomUUID() }] };
-      await page.setContent(chatPage(C, view));
-      expect(await page.locator('.consq .tag').textContent()).toBe('Not sent yet');
-      await page.screenshot({ path: join(SHOTS, `polish-${name}-chat.png`) });
+      // (the quote preview with its "Not sent yet" line moved to the Inbox card: the chat window is gone)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no sideways scroll').toBe(true);
     }
   } finally { delete process.env.SUPPORT_EMAIL; await browser.close(); server.close(); }

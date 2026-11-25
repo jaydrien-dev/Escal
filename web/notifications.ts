@@ -18,7 +18,7 @@ export interface Note {
   briefing?: boolean; alertKey?: string; link?: string | null; quickMemory?: boolean; suggestReject?: boolean;
 }
 
-export const NOTE_KEY = /^(alert|approval|chat|memory|work|task|join):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^offer$/;
+export const NOTE_KEY = /^(alert|approval|chat|memory|work|task|join|room|stuck):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^offer$/;
 
 // --- read and unread: per person, kept as audit lines (append-only, nothing new to migrate). The latest line for a key wins.
 // ponytail: reads every read/unread line of this person on each page; keep a small table if a person has thousands.
@@ -29,7 +29,13 @@ export async function readKeys(a: Actor): Promise<Map<string, number>> {
   for (const r of rows) { const k = r.entity.replace(/^notice:/, ''); if (r.action === 'notice.read') read.set(k, +new Date(r.at)); else read.delete(k); }
   return read;
 }
-export async function markNotices(a: Actor, keys: string[], state: 'read' | 'unread'): Promise<void> {
+/** Lines this person deleted from their list (nothing is erased: a line the helpers raise again later comes back). key -> when it was deleted. */
+export async function hiddenKeys(a: Actor): Promise<Map<string, number>> {
+  const gone = new Map<string, number>();
+  for (const r of await a.dal.find<{ actor: string; entity: string; at: Date | string }>('audit_log', { action: 'notice.hidden' })) if (r.actor === a.profileId) gone.set(r.entity.replace(/^notice:/, ''), Math.max(gone.get(r.entity.replace(/^notice:/, '')) ?? 0, +new Date(r.at)));
+  return gone;
+}
+export async function markNotices(a: Actor, keys: string[], state: 'read' | 'unread' | 'hidden'): Promise<void> {
   for (const k of new Set(keys.filter((x) => NOTE_KEY.test(x)))) await appendAudit(a.dal, { actor: a.profileId, action: `notice.${state}`, entity: `notice:${k}` });
 }
 
@@ -50,21 +56,22 @@ export function notifications(c: Ctx, notes: Note[]): string {
     return '';
   };
   const row = (n: Note) => {
-    const flag = (state: 'read' | 'unread', label: string, go = '', cls = '') => `<form method="post" action="/notifications/read?back=${back}" class="inline"><input type="hidden" name="key" value="${esc(n.key)}"><input type="hidden" name="state" value="${state}">${go ? `<input type="hidden" name="go" value="${esc(go)}">` : ''}<button${cls ? ` class="${cls}"` : ''}>${esc(label)}</button></form>`;
+    const flag = (state: 'read' | 'unread' | 'hidden', label: string, go = '', cls = '') => `<form method="post" action="/notifications/read?back=${back}" class="inline"><input type="hidden" name="key" value="${esc(n.key)}"><input type="hidden" name="state" value="${state}">${go ? `<input type="hidden" name="go" value="${esc(go)}">` : ''}<button${cls ? ` class="${cls}"` : ''}>${esc(label)}</button></form>`;
     const cat = catOf(n);
     return `<li class="nrow cat-${cat}${n.read ? '' : ' unread'}"><details><summary${n.urgent ? ' class="urgent"' : ''}><span class="nfrom"><span class="ncat">${esc(t(c.lang, `notif.cat.${cat}`))}</span> ${n.read ? '' : `<span class="udot" role="img" aria-label="${esc(t(c.lang, 'notif.unread'))}"></span>`}${esc(n.from)}</span><span class="ntext">${esc(n.text.slice(0, 160))}</span></summary>`
-      + `<div class="nact actions">${flag('read', t(c.lang, 'notif.open'), n.href, '')}${acts(n)}${n.read ? flag('unread', t(c.lang, 'notif.markUnread')) : flag('read', t(c.lang, 'notif.markRead'))}</div></details></li>`;
+      + `<div class="nact actions">${flag('read', t(c.lang, 'notif.open'), n.href, '')}${acts(n)}${n.read ? flag('unread', t(c.lang, 'notif.markUnread')) : flag('read', t(c.lang, 'notif.markRead'))}${flag('hidden', t(c.lang, 'notif.delete'), '', 'danger')}</div></details></li>`;
   };
   notes = [...notes].sort((x, y) => (y.at ?? 0) - (x.at ?? 0)); // newest first: a repeat brings the original to the top
   const unread = notes.filter((n) => !n.read);
   const allRead = unread.length ? `<form method="post" action="/notifications/read?back=${back}" class="inline">${unread.map((n) => `<input type="hidden" name="key" value="${esc(n.key)}">`).join('')}<input type="hidden" name="state" value="read"><button class="nmark">${esc(t(c.lang, 'notif.markAll'))}</button></form>` : '';
+  const clear = notes.length ? `<form method="post" action="/notifications/read?back=${back}" class="inline">${notes.map((n) => `<input type="hidden" name="key" value="${esc(n.key)}">`).join('')}<input type="hidden" name="state" value="hidden"><button class="nmark">${esc(t(c.lang, 'notif.deleteAll'))}</button></form>` : '';
   const list = (xs: Note[]) => xs.length ? `<ul class="nlist">${xs.map(row).join('')}</ul>` : `<p class="muted nempty">${esc(t(c.lang, 'notif.empty'))}</p>`;
   const label = t(c.lang, 'notif.title');
   // unread first, then the newest order the page already gave
   const ordered = [...unread, ...notes.filter((n) => n.read)];
   return `<details class="tool notif"><summary aria-label="${esc(label)}" title="${esc(label)}">${icon('bell')}${unread.length ? `<span class="count" aria-label="${esc(t(c.lang, 'inbox.waiting', { n: unread.length }))}">${unread.length}</span>` : ''}</summary>`
     + `<input type="checkbox" id="nv" class="nview" aria-hidden="true" tabindex="-1">`
-    + `<div class="npop" role="region" aria-label="${esc(label)}"><div class="nhead"><h2>${esc(label)}</h2>${allRead}</div>${list(ordered.slice(0, POPUP))}`
+    + `<div class="npop" role="region" aria-label="${esc(label)}"><div class="nhead"><h2>${esc(label)}</h2>${allRead}${clear}</div>${list(ordered.slice(0, POPUP))}`
     + (notes.length ? `<label for="nv" class="btn nall">${esc(t(c.lang, 'notif.viewAll'))}</label>` : '') + `</div>`
-    + `<aside class="ndrawer" aria-label="${esc(label)}"><div class="nhead"><h2>${esc(label)}</h2>${allRead}<label for="nv" class="btn">${esc(t(c.lang, 'notif.close'))}</label></div>${list(ordered)}</aside></details>`;
+    + `<aside class="ndrawer" aria-label="${esc(label)}"><div class="nhead"><h2>${esc(label)}</h2>${allRead}${clear}<label for="nv" class="btn">${esc(t(c.lang, 'notif.close'))}</label></div>${list(ordered)}</aside></details>`;
 }

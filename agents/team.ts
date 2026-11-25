@@ -15,6 +15,7 @@ import { recordPostResultTool, saveMarketingDocTool, savePostDraftTool } from '.
 import { ACCOUNTING_TOOLS } from './accounting-tools.ts';
 import { OBJECTIVE_TOOLS } from './objectives-tools.ts';
 import { COMPLIANCE_TOOLS } from './compliance-tools.ts';
+import { askOwnerComputerTool } from './local-tools.ts';
 import { proposeDirectionChangeTool, readBusinessPlanTool, updateBusinessPlanTool } from './plan-tools.ts';
 import type { TenantDal } from '../tenancy/dal.ts';
 import { mayRunAutomatically } from '../config/usage.ts';
@@ -334,8 +335,8 @@ const BASE = (agent: Agent, focus: string) => `You are the ${AGENT_NAME[agent]},
   + 'If you are stuck or the job is unclear, call ask_person with one clear question instead of guessing. When a job is about something only the person can do (registering the business, opening an account, tax registration, signing), do not finish until you have called save_errand with the steps: open the official public page first and cite its address, never write a fee, date or rule from memory, and use a professional step (an accountant or lawyer) where one is the right answer. A summary alone is not enough: the steps must be saved so the person sees them on My business. Do not repeat a tool call that failed twice. ' + HONEST;
 // ONE agent, six roles (founder, 16 Nov 2026: "all agents should have the same browser tools and literally everything as research ... can't we just have 1 main agent, and run numerous instances?"). Every role has the same tools,
 // the same turns and the same rules; a role is only a name, an icon and a focus (what the person asked this one to be good at). What keeps the business safe is the platform, not the role: read and report only, approval for everything that leaves or changes a record.
-const ALL_TOOLS: Tool[] = [useSite, useComputer, searchMemory, searchFiling, makeDiagramTool, makeDocumentTool, listArtifactsTool, readArtifactTool, savePostDraftTool, saveMarketingDocTool, recordPostResultTool, readBusinessPlanTool, updateBusinessPlanTool, proposeDirectionChangeTool, ...ACCOUNTING_TOOLS, ...OBJECTIVE_TOOLS, ...COMPLIANCE_TOOLS, readDocument, readWebPage, askChoice, askDates, askFile, compareOptions, listPrices, listPortals, usePortal, findFreeSlots, addCalendarEvent, delegate];
-const BROWSER = ' To look at a website, use use_site with its address and what to find (it opens a real browser a person can watch); if the person named no site, choose a well-known public one that suits the question. Use use_computer for bigger jobs such as fetching and comparing several pages or making a spreadsheet. If a tool says a switch is off, say which switch and who can turn it on, plainly, and do not pretend you looked. You can hand a self-contained piece to another helper with delegate when that is quicker.';
+const ALL_TOOLS: Tool[] = [useSite, useComputer, searchMemory, searchFiling, makeDiagramTool, makeDocumentTool, listArtifactsTool, readArtifactTool, savePostDraftTool, saveMarketingDocTool, recordPostResultTool, readBusinessPlanTool, updateBusinessPlanTool, proposeDirectionChangeTool, askOwnerComputerTool, ...ACCOUNTING_TOOLS, ...OBJECTIVE_TOOLS, ...COMPLIANCE_TOOLS, readDocument, readWebPage, askChoice, askDates, askFile, compareOptions, listPrices, listPortals, usePortal, findFreeSlots, addCalendarEvent, delegate];
+const BROWSER = ' To look at a website, use use_site with its address and what to find (it opens a real browser a person can watch); if the person named no site, choose a well-known public one that suits the question. Use use_computer for bigger jobs such as fetching and comparing several pages or making a spreadsheet. If a tool says a switch is off, say which switch and who can turn it on, plainly, and do not pretend you looked. You can hand a self-contained piece to another helper with delegate when that is quicker. Do not use google.com for searching (it blocks automated browsers); search with https://duckduckgo.com/html/?q=your+words instead. Give each use_site one narrow question, because a site job is stopped after about 10 minutes. If a site refuses you (403, a captcha, an error page), do not retry it: say it refused and go to another source.';
 const FOCUS: Record<Agent, string> = {
   research: 'Look into the topic in the business memory and on the public web, and report what the sources say.',
   sales: 'Work on enquiries, quotes and client matters from what is on record.',
@@ -389,7 +390,8 @@ export async function runTask(a: Actor, deps: TeamDeps, id: string, depth = 0): 
 
   const stopAsked = async () => (await a.dal.find('audit_log', { action: 'agent_task.stop_requested', entity: `agent_task:${id}` })).length > 0; // "Stop everything here" in the chat (chat/stop.ts)
   const taskStart = Date.now();
-  for (turns = 1; turns <= spec.maxTurns; turns++) {
+  const maxTurns = /surprise me/i.test(task.context ?? '') ? 30 : spec.maxTurns; // filling in the whole business page is many steps (founder, 24 Nov 2026: a job ran out of its 10 turns)
+  for (turns = 1; turns <= maxTurns; turns++) {
     if (await stopAsked()) return end('stopped', why('A person stopped this. Nothing it found so far is vouched for.'));
     // A whole job has a time limit too (TASK_MAX_MINUTES, default 30; 0 = none): turns can each take minutes, and a helper must never run for hours unseen. It stops and says so; the Inbox shows it.
     const taskLimit = (Number(process.env.TASK_MAX_MINUTES ?? 30) || 0) * 60_000;
@@ -403,14 +405,26 @@ export async function runTask(a: Actor, deps: TeamDeps, id: string, depth = 0): 
       } catch { /* a failed compaction never ends the job: it carries on with what it has */ }
     }
     let r;
-    try { r = await deps.brain({ system, messages, tools: tools.map((x) => x.spec), maxTokens: 4096 }); }
+    const ask = (maxTokens: number) => deps.brain({ system, messages, tools: tools.map((x) => x.spec), maxTokens });
+    try { r = await ask(4096); }
     catch (e) {
-      if (!(e instanceof CutOffError) && await retryOrFail(a.dal, task, 'the model could not be reached') === 'retry') { unlive(id); await deps.portals?.release?.(a, id).catch(() => undefined); return { ...task, status: 'queued', turns, model_calls: calls }; }
-      return end('failed', why(e instanceof CutOffError ? 'The model ran out of room on this job, so it came back with nothing.' : 'The model could not be reached.'));
+      let err: unknown = e;
+      // The model spent its allowance thinking (2 of the 21 unfinished jobs on 23 Nov): once more with more room before giving up.
+      if (e instanceof CutOffError) { calls++; try { r = await ask(12_000); } catch (e2) { err = e2; } }
+      if (!r) {
+        if (!(err instanceof CutOffError) && await retryOrFail(a.dal, task, 'the model could not be reached') === 'retry') { unlive(id); await deps.portals?.release?.(a, id).catch(() => undefined); return { ...task, status: 'queued', turns, model_calls: calls }; }
+        return end('failed', why(err instanceof CutOffError ? 'The model ran out of room on this job, so it came back with nothing.' : 'The model could not be reached.'));
+      }
     }
     calls++;
     if (narrate && r.content.trim()) await postState(a.dal, task.thread_id, task.agent, 'thinking'); // that it is thinking shows in the client's chat, not the words (founder, 20 Nov 2026)
+    if (narrate && r.toolCalls.length) await postState(a.dal, task.thread_id, task.agent, 'doing', r.toolCalls.map((x) => x.name.replace(/_/g, ' ')).join(', ').slice(0, 120)); // what it is doing this turn, shown beside the chat while it works
     messages.push({ role: 'assistant', content: r.content, ...(r.toolCalls.length && { tool_calls: r.toolCalls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: JSON.stringify(c.args) } })) }) });
+    if (narrate) { // what it thought and what it is doing this turn, in the chat where the person is looking (founder, 24 Nov 2026: "i cant see what the agent is doing")
+      const acts = r.toolCalls.filter((x) => x.name !== 'report').map((x) => { const v = Array.isArray(x.args.steps) ? x.args.steps.join(' / ') : [x.args.url, x.args.query, x.args.key, x.args.goal, x.args.question, x.args.title].find((y) => typeof y === 'string' && y); return `${x.name.replace(/_/g, ' ')}${v ? `: ${String(v).slice(0, 140)}` : ''}`; });
+      const line = [r.content.trim().slice(0, 500), acts.length ? `→ ${acts.join('; ')}` : ''].filter(Boolean).join('\n');
+      if (line) await a.dal.insert('chat_messages', { id: randomUUID(), role: 'agent', author: null, content: line, agent: task.agent, thread_id: task.thread_id });
+    }
     if (r.content.trim()) await save(); // the thought is on the Helpers tab the moment it is finished, not after the tools it asked for have run
     if (!r.toolCalls.length) {
       if (nudged) return end('failed', why('It came back without a report, so there is no result.'));
@@ -455,7 +469,7 @@ export async function runTask(a: Actor, deps: TeamDeps, id: string, depth = 0): 
           return { ...p, outcome, refs };
         });
         const open = done.filter((p) => !p.outcome);
-        if (open.length) { problems.push(`give an outcome (found, not_found or unclear) for step ${open.map((p) => p.n).join(', ')}`); lessons.push(LESSONS.unaccountedStep); }
+        if (open.length) { problems.push(`give an outcome (found, not_found or unclear) for step ${open.map((p) => p.n).join(', ')}, inside the report as steps: [{ "n": 1, "outcome": "found", "refs": ["a [ref] you read"] }, ...] with one entry for every step of your plan`); lessons.push(LESSONS.unaccountedStep); }
         const bare = done.filter((p) => p.outcome === 'found' && spec.evidence && !p.refs.some((x) => seen.has(x)));
         if (bare.length) { problems.push(`step ${bare.map((p) => p.n).join(', ')} says found but cites no source you read; say not_found if there is none`); lessons.push(LESSONS.foundWithoutSource); }
         if (problems.length) {
@@ -497,8 +511,8 @@ export async function runTask(a: Actor, deps: TeamDeps, id: string, depth = 0): 
     if (guard.streak >= MAX_FAILURE_STREAK) return end('stopped', { summary: `Its tools failed ${guard.streak} times in a row${lastError ? ` (the last error: "${lastError.slice(0, 160)}")` : ''}, so it stopped. A person should look at what it was asked to do.`, evidence: [], notes: ['This job is waiting for a person. Nothing was changed.'] });
     await save();
   }
-  turns = spec.maxTurns;
-  return end('stopped', why(`It used all ${spec.maxTurns} turns without reporting, so there is no result. Nothing it found is vouched for.`));
+  turns = maxTurns;
+  return end('stopped', why(`It used all ${maxTurns} turns without reporting, so there is no result. Nothing it found is vouched for.`));
 }
 
 // What a finished job says in the chat it was started from: its summary, the sources it really read, and the platform's own notes. A job that
@@ -519,7 +533,7 @@ async function postResult(dal: TenantDal, t: { id: string; agent: string; thread
 
 // Starts a job for a helper from a chat and returns at once; the result is posted to that chat when the job ends.
 export async function startFromChat(a: Actor, deps: TeamDeps, agent: Agent, goal: string, threadId: string, context?: string): Promise<void> {
-  const id = await startTask(a, agent, goal, { context, threadId });
+  const id = await startTask(a, agent, goal, { context: context ?? 'Case: asked for in this chat', threadId }); // "Case:" makes its steps show in the chat while it works
   if (await claimWorker(a.dal, agent, id) === null) return; // every worker of this helper is busy: the job waits in its list and is picked up in turn
   void inSlot(async () => { const done = await runTask(a, deps, id); await postResult(a.dal, { id, agent, thread_id: threadId }, done); }).catch(() => undefined);
 }

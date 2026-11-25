@@ -48,6 +48,51 @@ export async function setStage(a: Actor, to: Stage): Promise<void> {
   await appendAudit(a.dal, { actor: a.profileId, action: 'business.stage', entity: `tenant:${a.dal.tenantId}`, before: { stage: settings.business_stage ?? null }, after: { stage: to } });
 }
 
+/** This business's own chat with the Admin, made the first time My business is opened (there is always a box to talk in). It starts the idea stage unless the person already chose one. */
+export async function ensureBizThread(a: Actor): Promise<string> {
+  const have = await bizThreadId(a);
+  if (have) return have;
+  const id = randomUUID();
+  await a.dal.insert('chat_threads', { id, title: 'My business', agent: 'admin', created_by: a.profileId });
+  await a.dal.insert('chat_messages', { id: randomUUID(), role: 'agent', author: null, content: OPENING.open, agent: 'admin', thread_id: id });
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
+  const first = !(settings.business_stage && (STAGES as readonly string[]).includes(settings.business_stage as string));
+  await updateOrganisation(a, { settings: { ...settings, plan_thread: id, ...(first ? { business_stage: 'ideation', idea_mode: 'ideation' } : {}) } });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'chat.thread_created', entity: `chat_thread:${id}`, after: { agent: 'admin', for: 'my_business' } });
+  return id;
+}
+
+/** "Surprise me instead": while the idea is still being found, the person can hand it over to the Admin and Research. Only in the idea stage. */
+export async function switchToSurprise(a: Actor): Promise<string> {
+  if ((await stageOf(a)) !== 'ideation') throw new AccountError('The idea is already chosen, so it cannot be swapped for a surprise.');
+  const th = await bizThreadId(a);
+  if (!th) throw new AccountError('Start from My business first.');
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
+  await updateOrganisation(a, { settings: { ...settings, idea_mode: 'surprise' } });
+  await appendAudit(a.dal, { actor: a.profileId, action: 'business.surprise_chosen', entity: `chat_thread:${th}` });
+  return th;
+}
+
+/** How the idea is being found: the person's own ("ideation"), picked by the Admin ("surprise") or already had ("plan"). */
+export async function ideaMode(a: Actor): Promise<'ideation' | 'surprise' | 'plan' | null> {
+  const m = ((await getOrganisation(a))?.settings as { idea_mode?: string } | undefined)?.idea_mode;
+  return m === 'ideation' || m === 'surprise' || m === 'plan' ? m : null;
+}
+/** The chat of this business's plan (made when it was started here), or null. */
+export async function bizThreadId(a: Actor): Promise<string | null> {
+  const id = ((await getOrganisation(a))?.settings as { plan_thread?: string } | undefined)?.plan_thread;
+  return id && (await a.dal.find('chat_threads', { id })).length ? id : null;
+}
+
+/** The parts that must be written before the business can take clients. The owner and the notes are not needed: they may stay empty. */
+export const REQUIRED_PARTS = ['summary', 'customers', 'problem', 'offer', 'earns', 'reach', 'money', 'risks', 'next'] as const;
+export async function planComplete(a: Actor): Promise<boolean> { const p = await currentPlan(a); return !!p && REQUIRED_PARTS.every((k) => !!p.sections[k]?.text.trim()); }
+/** The Clients screen opens once the plan is complete, whatever else the business has (founder, 24 Nov 2026: an incomplete My business also disables Clients). */
+export async function clientsOpen(a: Actor): Promise<boolean> {
+  if (process.env.ONBOARDING_LOCK !== '1') return true; // the lock is a host setting: `npm start` turns it on (ops/start.ts); tests of other features leave it off
+  return planComplete(a);
+}
+
 export async function planVersions(a: Actor): Promise<Plan[]> {
   const rows = await a.dal.find<{ content: Plan }>('agent_outputs', { kind: 'plan_version' });
   return rows.map((r) => r.content).sort((x, y) => x.v - y.v);
@@ -68,7 +113,7 @@ export async function saveSection(a: Actor, o: { key: string; text: string; sour
     return { ok: false, needsTeam: true, reason: `"${SECTIONS[o.key].label}" is the direction of the business and already set. A change of direction is never made by one helper: the whole team judges it, then a person decides. Use propose_direction_change.` };
   }
   // "Surprise me" is the mistake of most idea tools: while exploring, no idea (a direction part) is written until the person's own words say enough about them.
-  if (SECTIONS[o.key].direction && (await stageOf(a)) === 'ideation') {
+  if (SECTIONS[o.key].direction && (await stageOf(a)) === 'ideation' && (await ideaMode(a)) !== 'surprise') { // "Surprise me" is the person's own choice (24 Nov 2026): the idea then rests on research the platform recorded, which the source check above still demands
     const known = new Set((cur?.sections.owner?.sources ?? []).filter((s) => s.startsWith('chat_message:'))).size;
     if (known < MIN_OWNER_FACTS) return { ok: false, reason: `Not yet. Before any idea goes into the plan, learn more about the person: so far ${known} thing(s) they said are on record in the "owner" part, and at least ${MIN_OWNER_FACTS} are needed (what they are good at, problems they have met, their time and money, where they live, who they know, why they want this). Ask them, one question at a time.` };
   }
@@ -96,16 +141,20 @@ onApproved(DIRECTION_STEP, async (a: Actor, decided: ApprovalRow) => {
 
 // A person starts: either exploring (the Admin leads) or with an idea already (straight to the plan). The Admin speaks first, in fixed words, so nobody faces an empty box.
 export const OPENING = {
+  open: 'Hello, I am your Admin helper. Tell me anything about the business you have in mind: a rough idea, a problem you have seen, what you are good at, or paste in notes and documents. We can debate ideas here. Or just say "surprise me" and I will research the market, find a gap and pick an idea for you to react to. I cannot promise any business will earn money.',
   ideation: 'Hello, I am your Admin helper. I will help you find a business that suits you, and I will do most of the asking: one question at a time, and nothing is decided without you. I will not hand you a made-up idea, and I cannot promise any business will earn money. To start: what kind of work have you done, or what are you good at?',
+  surprise: 'Hello, I am your Admin helper. You asked me to surprise you, so I will pick a business for you and check it before I show you. I will not make up facts about you and I cannot promise any business will earn money. I need three quick things to make it fit, one at a time. First: what are you good at, or what work have you done?',
   plan: 'Hello, I am your Admin helper. Tell me about your idea in your own words: what is it, and who is it for? I will ask the rest one question at a time and write it up on the My business page as we go. I cannot promise any business will earn money, but I can help you see clearly what it needs.',
 } as const;
-export async function beginBusiness(a: Actor, mode: 'ideation' | 'plan'): Promise<string> {
+export async function beginBusiness(a: Actor, mode: 'ideation' | 'plan' | 'surprise'): Promise<string> {
   if (!(mode in OPENING)) throw new AccountError('Choose how to start.');
   if (await currentPlan(a)) throw new AccountError('This business already has a plan.');
-  await setStage(a, mode);
+  await setStage(a, mode === 'plan' ? 'plan' : 'ideation');
   // The chat is made here, not through chat/chat.ts, which would make this file and the helpers import each other.
   const id = randomUUID();
-  await a.dal.insert('chat_threads', { id, title: mode === 'ideation' ? 'Finding my business idea' : 'My business plan', agent: 'admin', created_by: a.profileId });
+  await a.dal.insert('chat_threads', { id, title: mode === 'plan' ? 'My business plan' : mode === 'surprise' ? 'A business picked for me' : 'Finding my business idea', agent: 'admin', created_by: a.profileId });
+  const settings = ((await getOrganisation(a))?.settings ?? {}) as Record<string, unknown>;
+  await updateOrganisation(a, { settings: { ...settings, plan_thread: id, idea_mode: mode } }); // the business's own chat, shown beside the canvas
   await appendAudit(a.dal, { actor: a.profileId, action: 'chat.thread_created', entity: `chat_thread:${id}`, after: { agent: 'admin' } });
   await a.dal.insert('chat_messages', { id: randomUUID(), role: 'agent', author: null, content: OPENING[mode], agent: 'admin', thread_id: id });
   return id;

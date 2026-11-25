@@ -95,7 +95,7 @@ test('the Admin in an idea-finding chat is told to lead, one question at a time,
   await agentChat(a, 'admin', 'hello', writer);
   expect(seen[1]).toMatch(/ONE question at a time/);
   expect(seen[1]).toMatch(/Founder-market fit/);
-  expect(seen[1]).toMatch(/Never produce a "surprise me" idea/);
+  expect(seen[1]).toMatch(/Do not hand over an idea before you know them/);
   await setStage(a, 'plan');
   await agentChat(a, 'admin', 'hello', writer);
   expect(seen[2]).toMatch(/KEEPING THE BUSINESS PLAN/);

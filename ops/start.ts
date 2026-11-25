@@ -46,6 +46,7 @@ export async function firstAdmin(db: Db | PGlite, f: { email: string; password: 
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  process.env.ONBOARDING_LOCK ??= '1'; // Clients stays shut until the business page is filled in (founder, 24 Nov 2026); set ONBOARDING_LOCK=0 to open it
   // POSTGRES_URL: a real Postgres, shared with `npm run worker` (docs/run-locally.md). Without it the built-in database in DATA_DIR, one process only.
   const url = process.env.POSTGRES_URL;
   const db = url ? openPostgres(url, process.env.POSTGRES_ADMIN_URL) : await openDatabase(process.env.DATA_DIR ?? './data');
@@ -65,6 +66,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const hours = Number(process.env.BACKUP_HOURS ?? 24);
   if (hours > 0 && !url) startBackups(db as PGlite, process.env.BACKUP_DIR ?? './backups', hours, Number(process.env.BACKUP_KEEP ?? 7));
   // A host stops the app with SIGTERM: finish the request in hand, close the database cleanly, then exit.
-  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => { server.close(() => void db.close().finally(() => process.exit(0))); setTimeout(() => process.exit(0), 10_000).unref(); });
+  // The open live-update streams never end by themselves, so they are cut at once (found 24 Nov: the 10 second timer fired first and the database was left open, then damaged).
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGBREAK'] as const) process.once(sig, () => { server.close(() => void db.close().finally(() => process.exit(0))); server.closeAllConnections(); setTimeout(() => process.exit(0), 10_000).unref(); });
   console.log(`Escal is running at http://localhost:${(server.address() as { port: number }).port}  (data in ${process.env.DATA_DIR ?? './data'}, files in ${root})`);
 }

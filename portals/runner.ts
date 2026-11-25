@@ -8,6 +8,7 @@ import { llmDecide, runAgent, type Computer, type Decide } from '../evals/portal
 import { describeRead, readFileText, type Transcribe } from '../evals/portal/files.ts';
 import { askForm, chatForJob, type FormSpec } from '../chat/forms.ts';
 import { askForCode, WAIT_MS } from './handover.ts';
+import { pressAllowed, siteAllow } from './allow.ts';
 import type { MachineView } from './takeover.ts';
 import { captionOf, closeScreen, hideFromEmployees, openScreen, releaseScreen, screenNote, setActing, setAway, setScreenRun, setTakeable, stepGate, actGate, untilFree } from './screens.ts';
 import { holdMachine, takeHeld } from './pool.ts';
@@ -78,7 +79,7 @@ export async function runPortal(a: Actor, d: PortalDeps, req: RunRequest): Promi
   const ask = async (spec: FormSpec) => { if (spec.fields.some((f) => f.type === 'password')) hideFromEmployees(a, screenId); const t = await chat(); return waitingFor(() => askForm(a.dal, { spec, runId, threadId: t, waitMs: d.waitMs ?? WAIT_MS })); };
   // A check only a person can pass: a card in the chat asks, and the person clicks the chat's own live screen (the click takes over at once), then presses "Hand back" on the card. The browser can still open only the one site.
   // Before a button that sends, pays, orders, deletes or closes something is pressed: exactly what is about to happen, and one "Do it". No answer is a no.
-  const confirm = async (c: { button: string; url: string; typed: string[] }) => !!(await ask({ title: `Press "${c.button.slice(0, 60)}"?`, remember: null, fields: [], preview: { doLabel: 'Do it', lines: [`On ${c.url.slice(0, 200)}`, ...c.typed.map((x) => `Filled in - ${x}`), `Then press "${c.button.slice(0, 80)}".`, 'This can send, pay, order or change something on the site.'] } }));
+  const confirm = async (c: { button: string; url: string; typed: string[] }) => (pressAllowed(c.button, await siteAllow(a.dal, portal.id)) && await appendAudit(a.dal, { actor: 'agent:site', action: 'portal.button_allowed', entity: `portal:${portal.id}`, after: { button: c.button.slice(0, 60) } }).then(() => true, () => true)) || !!(await ask({ title: `Press "${c.button.slice(0, 60)}"?`, remember: null, fields: [], preview: { doLabel: 'Do it', lines: [`On ${c.url.slice(0, 200)}`, ...c.typed.map((x) => `Filled in - ${x}`), `Then press "${c.button.slice(0, 80)}".`, 'This can send, pay, order or change something on the site.'] } }));
   const takeOver = async (question: string): Promise<boolean> => {
     if (!m?.view) return false;
     setTakeable(a, screenId, true);
